@@ -94,6 +94,11 @@ async def render(request: RenderRequest):
         voice = get_voice(str(voice_id))
         if not voice:
             raise HTTPException(status_code=422, detail=f"Unknown voice '{voice_id}' for {speaker}.")
+        configured_gender = config.get("gender")
+        if configured_gender not in {"male", "female"}:
+            raise HTTPException(status_code=422, detail=f"Choose male or female for {speaker} before assigning a voice.")
+        if voice["gender"] != configured_gender:
+            raise HTTPException(status_code=422, detail=f"The selected voice {voice_id} is {voice['gender']}, but {speaker} is configured as {configured_gender}.")
         if request.language not in voice["trained_languages"]:
             raise HTTPException(status_code=422, detail=f"Voice {voice_id} is not listed as trained for {request.language}. Choose a language-trained voice.")
     try:

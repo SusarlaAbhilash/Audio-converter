@@ -90,7 +90,8 @@ function renderSpeakers() {
   });
 }
 function voiceOptions(language, gender) {
-  return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.trained_languages.includes(language) && (!gender || v.gender===gender)).map(v=>({value:v.id,label:`${v.name} · ${v.description}`}))];
+  if (!gender) return [{value:'',label:'Choose gender first'}];
+  return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.trained_languages.includes(language) && v.gender===gender).map(v=>({value:v.id,label:`${v.name} · ${v.description}`}))];
 }
 function makeSelect(labelText, field, current, options, speaker) {
   const label=document.createElement('label'); label.textContent=labelText;

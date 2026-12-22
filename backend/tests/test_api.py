@@ -83,3 +83,23 @@ def test_render_without_action_narration_does_not_require_narrator_voice(monkeyp
     })
     assert response.status_code == 200, response.text
     assert response.json()["segments"] == 1
+
+
+def test_render_rejects_male_voice_for_female_character():
+    response = client.post("/api/render", json={
+        "script": "NILA\\nHello.",
+        "language": "te",
+        "assignments": {"NILA": {"gender": "female", "voices": {"te": "Siddhant"}}}
+    })
+    assert response.status_code == 422
+    assert "is male, but NILA is configured as female" in response.json()["detail"]
+
+
+def test_render_requires_explicit_gender_for_each_character():
+    response = client.post("/api/render", json={
+        "script": "KARTHIK\\nHello.",
+        "language": "en",
+        "assignments": {"KARTHIK": {"voices": {"en": "Siddhant"}}}
+    })
+    assert response.status_code == 422
+    assert "Choose male or female" in response.json()["detail"]
