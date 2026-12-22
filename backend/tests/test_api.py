@@ -87,7 +87,7 @@ def test_render_without_action_narration_does_not_require_narrator_voice(monkeyp
 
 def test_render_rejects_male_voice_for_female_character():
     response = client.post("/api/render", json={
-        "script": "NILA\\nHello.",
+        "script": "NILA\nHello.",
         "language": "te",
         "assignments": {"NILA": {"gender": "female", "voices": {"te": "Siddhant"}}}
     })
@@ -97,7 +97,7 @@ def test_render_rejects_male_voice_for_female_character():
 
 def test_render_requires_explicit_gender_for_each_character():
     response = client.post("/api/render", json={
-        "script": "KARTHIK\\nHello.",
+        "script": "KARTHIK\nHello.",
         "language": "en",
         "assignments": {"KARTHIK": {"voices": {"en": "Siddhant"}}}
     })
