@@ -87,7 +87,7 @@ async def render(request: RenderRequest):
         raise HTTPException(status_code=422, detail="The screenplay contains no selected speech segments.")
     active_speakers = list(dict.fromkeys(segment["speaker"] or "NARRATOR" for segment in active_segments))
     for speaker in active_speakers:
-        config = request.assignments.get(speaker, request.assignments.get("NARRATOR", {}))
+        config = request.assignments.get(speaker, {})
         voice_id = config.get("voices", {}).get(request.language) or config.get("voice_id")
         if not voice_id:
             raise HTTPException(status_code=422, detail=f"Assign a {request.language} voice to {speaker} before rendering.")

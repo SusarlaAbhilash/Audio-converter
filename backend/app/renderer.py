@@ -29,7 +29,7 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
                          and not (segment["kind"] == "narration" and not include_narration)]
     for segment_index, segment in enumerate(selected_segments):
         speaker = segment.get("speaker") or "NARRATOR"
-        config = assignments.get(speaker) or assignments.get("NARRATOR") or {}
+        config = assignments.get(speaker) or {}
         language_voice = config.get("voices", {}).get(language) or config.get("voice_id")
         if not language_voice:
             raise ValueError(f"No {language} voice is assigned to {speaker}.")

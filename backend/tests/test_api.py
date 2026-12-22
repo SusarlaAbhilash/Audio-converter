@@ -103,3 +103,13 @@ def test_render_requires_explicit_gender_for_each_character():
     })
     assert response.status_code == 422
     assert "Choose male or female" in response.json()["detail"]
+
+ 
+def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
+    response = client.post("/api/render", json={
+        "script": "A warning light flashes.\n\nKARTHIK\nThe signal is back.",
+        "language": "en",
+        "assignments": {"NARRATOR": {"gender": "male", "voices": {"en": "Anirban"}}}
+    })
+    assert response.status_code == 422
+    assert "Assign a en voice to KARTHIK" in response.json()["detail"]
