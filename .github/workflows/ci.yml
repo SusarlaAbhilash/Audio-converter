@@ -19,3 +19,5 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: python -m compileall -q backend tools
       - run: python -m pytest -q
+      - run: node --check frontend/app.js
+      - run: bash -n start-model.sh
