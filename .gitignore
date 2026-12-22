@@ -1,0 +1,10 @@
+.venv/
+.maya-venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.env
+*.sqlite3
+/generated/*
+!generated/.gitkeep
+.huggingface/

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StudioVoice — English & Telugu Character Narration</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay to character narration</small></span></a>
+    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Checking local speech engine…</span></div>
+  </header>
+  <main class="shell">
+    <section class="intro">
+      <div><p class="eyebrow">ENGLISH · తెలుగు · MULTI-CHARACTER</p><h1>Give every character<br/><em>their own voice.</em></h1><p class="sub">Import a screenplay, identify speakers, assign a different voice to each character, and render a stitched narration track locally.</p></div>
+      <div class="step-pill"><span>01</span> Parse <b>→</b><span>02</span> Cast voices <b>→</b><span>03</span> Render audio</div>
+    </section>
+    <section class="notice" id="engineNotice"><strong>Speech engine setup required.</strong> The StudioVoice interface can run without a GPU, but audio generation needs the local Maya 2 Native model server. Follow the local model setup instructions in README.md.</section>
+    <section class="workspace">
+      <div class="panel script-panel">
+        <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Your script</h2></div><button class="ghost" id="sampleBtn">Load sample</button></div>
+        <textarea id="scriptInput" spellcheck="false" placeholder="Paste screenplay here. Use standard screenplay cues (KARTHIK on its own line) or inline cues (KARTHIK: dialogue). Telugu character cues are supported too."></textarea>
+        <div class="script-footer"><span id="charCount">0 characters</span><button class="primary" id="parseBtn">Parse screenplay <span>→</span></button></div>
+      </div>
+      <div class="panel assignment-panel">
+        <div class="panel-head"><div><span class="kicker">CAST & VOICES</span><h2>Character assignments</h2></div><span class="count" id="speakerCount">0 speakers</span></div>
+        <div id="speakerList" class="empty"><div class="empty-icon">♫</div><strong>No characters detected yet</strong><p>Paste your script and select Parse screenplay.</p></div>
+        <div class="panel-note">Every character keeps their own voice throughout the screenplay. Assign independent English and Telugu voices. Gender is a manual choice; the app will not guess from a character's name.</div>
+      </div>
+    </section>
+    <section class="panel render-panel">
+      <div class="panel-head"><div><span class="kicker">AUDIO RENDER</span><h2>Generate narration</h2></div><span class="count" id="segmentCount">0 segments</span></div>
+      <div class="render-controls">
+        <label>Output language<select id="outputLanguage"><option value="en">English</option><option value="te">తెలుగు (Telugu)</option></select></label>
+        <label>Pause between lines<select id="pauseMs"><option value="250">250 ms</option><option value="450" selected>450 ms</option><option value="700">700 ms</option><option value="1000">1 second</option></select></label>
+        <label class="check"><input type="checkbox" id="includeNarration" checked /> Include action narration</label>
+        <button class="primary" id="renderBtn" disabled>Generate WAV <span>→</span></button>
+      </div>
+      <p class="helper">The selected language controls speech synthesis; it does not translate the script. Use an English screenplay for English audio and its Telugu adaptation for Telugu audio.</p>
+      <div id="renderStatus" class="render-status" aria-live="polite"></div>
+      <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Download WAV ↓</a></div>
+    </section>
+    <section class="panel segments-panel">
+      <div class="panel-head"><div><span class="kicker">PARSED SCRIPT</span><h2>Dialogue and narration</h2></div><span class="count" id="parsedCount">Not parsed</span></div>
+      <div id="segments" class="segments-empty">Parsed dialogue and action blocks will appear here.</div>
+    </section>
+    <section class="panel lexicon-panel">
+      <div class="panel-head"><div><span class="kicker">PRONUNCIATION DICTIONARY</span><h2>Custom words & names</h2></div><span class="count" id="lexiconCount">Loading…</span></div>
+      <p class="helper">Add character names, locations and difficult words with a spoken form. Entries are stored locally in the StudioVoice database and applied before speech generation.</p>
+      <form id="lexiconForm" class="lexicon-form">
+        <label>Word or name<input id="lexTerm" required maxlength="160" placeholder="e.g. Visakhapatnam" /></label>
+        <label>Language<select id="lexLanguage"><option value="en">English</option><option value="te">Telugu</option></select></label>
+        <label>Spoken form<input id="lexSpoken" required maxlength="240" placeholder="e.g. vee-SAA-kha-pat-nam" /></label>
+        <button class="secondary" type="submit">Save pronunciation</button>
+      </form>
+      <div id="lexiconList" class="lexicon-list"></div>
+    </section>
+    <footer>StudioVoice · Self-hosted speech synthesis · Model weights are downloaded separately and are not stored in this source repository.</footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

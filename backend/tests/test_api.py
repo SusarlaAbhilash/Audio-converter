@@ -1,0 +1,60 @@
+from fastapi.testclient import TestClient
+from backend.app.main import app
+
+client = TestClient(app)
+
+
+def test_health_endpoint_is_responsive_even_without_model_server():
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert "tts_available" in response.json()
+
+
+def test_parse_endpoint_returns_character_map():
+    response = client.post("/api/parse", json={"script":"KARTHIK\nHello.\n\nNILA\nHi."})
+    assert response.status_code == 200
+    assert set(response.json()["speakers"]) == {"KARTHIK", "NILA"}
+
+
+def test_telugu_voice_filter_exposes_only_telugu_trained_voices():
+    response = client.get("/api/voices?language=te&gender=female")
+    assert response.status_code == 200
+    voices = response.json()["voice_slots"]
+    assert voices
+    assert all(v["gender"] == "female" and "te" in v["trained_languages"] for v in voices)
+
+
+def test_render_rejects_missing_voice_assignment_before_tts_call():
+    response = client.post("/api/render", json={"script":"KARTHIK\nHello.","language":"te","assignments":{}})
+    assert response.status_code == 422
+    assert "Assign a te voice" in response.json()["detail"]
+
+
+def test_render_creates_playable_wav_and_download_endpoint(monkeypatch):
+    import io
+    import wave
+    import numpy as np
+    import backend.app.main as main_module
+
+    class FakeEngine:
+        def synthesize(self, text, language, voice):
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
+                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
+            return buffer.getvalue()
+
+    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    response = client.post("/api/render", json={
+        "script": "KARTHIK\nHello there.",
+        "language": "en",
+        "assignments": {"KARTHIK": {"gender":"male", "voices":{"en":"Siddhant"}}},
+        "pause_ms": 0,
+    })
+    assert response.status_code == 200, response.text
+    job = response.json()
+    audio = client.get(job["file"])
+    assert audio.status_code == 200
+    assert audio.headers["content-type"].startswith("audio/wav")
+    assert audio.content[:4] == b"RIFF"

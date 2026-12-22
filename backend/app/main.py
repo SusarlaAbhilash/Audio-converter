@@ -1,0 +1,146 @@
+from __future__ import annotations
+import os
+import re
+import sqlite3
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from .parser import parse_screenplay
+from .voices import list_voices, get_voice
+from .lexicon import entries, upsert, delete, seed_lexicon
+from .speech.maya_http import MayaHTTP
+from .renderer import render_screenplay
+
+ROOT = Path(__file__).resolve().parents[2]
+FRONTEND = ROOT / "frontend"
+GENERATED = ROOT / "generated"
+GENERATED.mkdir(exist_ok=True)
+engine = MayaHTTP()
+app = FastAPI(title="StudioVoice", version="0.2.0", description="Local English and Telugu screenplay-to-audio studio")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    seed_lexicon()
+    yield
+
+
+app.router.lifespan_context = lifespan
+
+
+class ParseRequest(BaseModel):
+    script: str = Field(min_length=1, max_length=250_000)
+
+
+class RenderRequest(BaseModel):
+    script: str = Field(min_length=1, max_length=250_000)
+    assignments: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    language: str = Field(default="en", pattern="^(en|te)$")
+    pause_ms: int = Field(default=450, ge=0, le=3000)
+    include_narration: bool = True
+
+
+class PronunciationRequest(BaseModel):
+    term: str = Field(min_length=1, max_length=160)
+    language: str = Field(pattern="^(en|te)$")
+    spoken_form: str = Field(min_length=1, max_length=240)
+    ipa: str = Field(default="", max_length=240)
+    notes: str = Field(default="", max_length=500)
+
+
+@app.get("/api/health")
+def health():
+    tts = engine.health()
+    return {"status": "ok", "app": "StudioVoice", "version": app.version,
+            "speech_engine": "maya2-native-http", "tts_available": tts["available"], "tts": tts}
+
+
+@app.post("/api/parse")
+def parse(request: ParseRequest):
+    try:
+        return parse_screenplay(request.script)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/voices")
+def voices(language: str | None = None, gender: str | None = None, allow_cross_language: bool = False):
+    if language not in (None, "en", "te"):
+        raise HTTPException(status_code=422, detail="language must be en or te")
+    return {"languages": [{"id":"en","label":"English"},{"id":"te","label":"Telugu"}],
+            "model": "Maya 2 Native", "voice_slots": list_voices(language, gender, allow_cross_language)}
+
+
+@app.post("/api/render")
+async def render(request: RenderRequest):
+    parsed = parse_screenplay(request.script)
+    if not any(s["kind"] in {"dialogue", "narration"} for s in parsed["segments"]):
+        raise HTTPException(status_code=422, detail="The screenplay contains no speech segments.")
+    for speaker in parsed["speakers"]:
+        config = request.assignments.get(speaker, request.assignments.get("NARRATOR", {}))
+        voice_id = config.get("voices", {}).get(request.language) or config.get("voice_id")
+        if not voice_id:
+            raise HTTPException(status_code=422, detail=f"Assign a {request.language} voice to {speaker} before rendering.")
+        voice = get_voice(str(voice_id))
+        if not voice:
+            raise HTTPException(status_code=422, detail=f"Unknown voice '{voice_id}' for {speaker}.")
+        if request.language not in voice["trained_languages"]:
+            raise HTTPException(status_code=422, detail=f"Voice {voice_id} is not listed as trained for {request.language}. Choose a language-trained voice.")
+    try:
+        audio = await run_in_threadpool(render_screenplay, parsed, request.assignments, request.language, engine, request.pause_ms, request.include_narration)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503 if isinstance(exc, RuntimeError) else 422, detail=str(exc)) from exc
+    job_id = uuid.uuid4().hex
+    out_path = GENERATED / f"{job_id}.wav"
+    out_path.write_bytes(audio)
+    return {"job_id": job_id, "language": request.language, "file": f"/api/audio/{job_id}",
+            "download": f"/api/audio/{job_id}?download=true", "segments": parsed["dialogue_count"] + (parsed["narration_count"] if request.include_narration else 0),
+            "bytes": len(audio), "format": "wav", "sample_rate": 24000}
+
+
+@app.get("/api/audio/{job_id}")
+def get_audio(job_id: str, download: bool = False):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    path = GENERATED / f"{job_id}.wav"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Audio file not found")
+    return FileResponse(path, media_type="audio/wav", filename=f"studiovoice-{job_id}.wav" if download else None)
+
+
+@app.get("/api/lexicon")
+def get_lexicon(language: str | None = None):
+    if language not in (None, "en", "te"):
+        raise HTTPException(status_code=422, detail="language must be en or te")
+    return {"entries": entries(language)}
+
+
+@app.post("/api/lexicon")
+def add_pronunciation(request: PronunciationRequest):
+    try:
+        return upsert(request.term, request.language, request.spoken_form, request.ipa, request.notes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/api/lexicon")
+def remove_pronunciation(term: str, language: str):
+    if language not in {"en", "te"}:
+        raise HTTPException(status_code=422, detail="language must be en or te")
+    return {"deleted": delete(term, language)}
+
+
+@app.get("/")
+def index():
+    return FileResponse(FRONTEND / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
