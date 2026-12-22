@@ -1,7 +1,5 @@
 from __future__ import annotations
-import os
 import re
-import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,7 +22,6 @@ FRONTEND = ROOT / "frontend"
 GENERATED = ROOT / "generated"
 GENERATED.mkdir(exist_ok=True)
 engine = MayaHTTP()
-app = FastAPI(title="StudioVoice", version="0.2.0", description="Local English and Telugu screenplay-to-audio studio")
 
 
 @asynccontextmanager
@@ -33,7 +30,8 @@ async def lifespan(_app):
     yield
 
 
-app.router.lifespan_context = lifespan
+app = FastAPI(title="StudioVoice", version="0.2.0",
+              description="Local English and Telugu screenplay-to-audio studio", lifespan=lifespan)
 
 
 class ParseRequest(BaseModel):
@@ -75,16 +73,20 @@ def parse(request: ParseRequest):
 def voices(language: str | None = None, gender: str | None = None, allow_cross_language: bool = False):
     if language not in (None, "en", "te"):
         raise HTTPException(status_code=422, detail="language must be en or te")
-    return {"languages": [{"id":"en","label":"English"},{"id":"te","label":"Telugu"}],
+    return {"languages": [{"id": "en", "label": "English"}, {"id": "te", "label": "Telugu"}],
             "model": "Maya 2 Native", "voice_slots": list_voices(language, gender, allow_cross_language)}
 
 
 @app.post("/api/render")
 async def render(request: RenderRequest):
     parsed = parse_screenplay(request.script)
-    if not any(s["kind"] in {"dialogue", "narration"} for s in parsed["segments"]):
-        raise HTTPException(status_code=422, detail="The screenplay contains no speech segments.")
-    for speaker in parsed["speakers"]:
+    active_segments = [segment for segment in parsed["segments"]
+                       if segment["kind"] in {"dialogue", "narration"}
+                       and (request.include_narration or segment["kind"] != "narration")]
+    if not active_segments:
+        raise HTTPException(status_code=422, detail="The screenplay contains no selected speech segments.")
+    active_speakers = list(dict.fromkeys(segment["speaker"] or "NARRATOR" for segment in active_segments))
+    for speaker in active_speakers:
         config = request.assignments.get(speaker, request.assignments.get("NARRATOR", {}))
         voice_id = config.get("voices", {}).get(request.language) or config.get("voice_id")
         if not voice_id:
@@ -95,15 +97,16 @@ async def render(request: RenderRequest):
         if request.language not in voice["trained_languages"]:
             raise HTTPException(status_code=422, detail=f"Voice {voice_id} is not listed as trained for {request.language}. Choose a language-trained voice.")
     try:
-        audio = await run_in_threadpool(render_screenplay, parsed, request.assignments, request.language, engine, request.pause_ms, request.include_narration)
+        audio = await run_in_threadpool(render_screenplay, parsed, request.assignments, request.language, engine,
+                                        request.pause_ms, request.include_narration)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503 if isinstance(exc, RuntimeError) else 422, detail=str(exc)) from exc
     job_id = uuid.uuid4().hex
     out_path = GENERATED / f"{job_id}.wav"
     out_path.write_bytes(audio)
     return {"job_id": job_id, "language": request.language, "file": f"/api/audio/{job_id}",
-            "download": f"/api/audio/{job_id}?download=true", "segments": parsed["dialogue_count"] + (parsed["narration_count"] if request.include_narration else 0),
-            "bytes": len(audio), "format": "wav", "sample_rate": 24000}
+            "download": f"/api/audio/{job_id}?download=true",
+            "segments": len(active_segments), "bytes": len(audio), "format": "wav", "sample_rate": 24000}
 
 
 @app.get("/api/audio/{job_id}")

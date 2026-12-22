@@ -12,7 +12,7 @@ def test_health_endpoint_is_responsive_even_without_model_server():
 
 
 def test_parse_endpoint_returns_character_map():
-    response = client.post("/api/parse", json={"script":"KARTHIK\nHello.\n\nNILA\nHi."})
+    response = client.post("/api/parse", json={"script": "KARTHIK\nHello.\n\nNILA\nHi."})
     assert response.status_code == 200
     assert set(response.json()["speakers"]) == {"KARTHIK", "NILA"}
 
@@ -26,7 +26,7 @@ def test_telugu_voice_filter_exposes_only_telugu_trained_voices():
 
 
 def test_render_rejects_missing_voice_assignment_before_tts_call():
-    response = client.post("/api/render", json={"script":"KARTHIK\nHello.","language":"te","assignments":{}})
+    response = client.post("/api/render", json={"script": "KARTHIK\nHello.", "language": "te", "assignments": {}})
     assert response.status_code == 422
     assert "Assign a te voice" in response.json()["detail"]
 
@@ -49,7 +49,7 @@ def test_render_creates_playable_wav_and_download_endpoint(monkeypatch):
     response = client.post("/api/render", json={
         "script": "KARTHIK\nHello there.",
         "language": "en",
-        "assignments": {"KARTHIK": {"gender":"male", "voices":{"en":"Siddhant"}}},
+        "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}},
         "pause_ms": 0,
     })
     assert response.status_code == 200, response.text
@@ -58,3 +58,28 @@ def test_render_creates_playable_wav_and_download_endpoint(monkeypatch):
     assert audio.status_code == 200
     assert audio.headers["content-type"].startswith("audio/wav")
     assert audio.content[:4] == b"RIFF"
+
+
+def test_render_without_action_narration_does_not_require_narrator_voice(monkeypatch):
+    import io
+    import wave
+    import numpy as np
+    import backend.app.main as main_module
+
+    class FakeEngine:
+        def synthesize(self, text, language, voice):
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
+                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
+            return buffer.getvalue()
+
+    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    response = client.post("/api/render", json={
+        "script": "A light flashes in the room.\n\nKARTHIK\nHello.",
+        "language": "en",
+        "include_narration": False,
+        "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}}
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["segments"] == 1

@@ -1,7 +1,7 @@
 """Conservative screenplay parser for multi-character narration."""
 from __future__ import annotations
-
 import re
+import unicodedata
 from dataclasses import asdict, dataclass
 
 SCENE_RE = re.compile(r"^(?:INT\.|EXT\.|INT/EXT\.|I/E\.|FADE IN:?|FADE OUT\.?|CUT TO:|DISSOLVE TO:)", re.I)
@@ -21,12 +21,13 @@ def _is_cue(line: str) -> bool:
         return False
     if line.startswith("(") or line.endswith((".", "?", "!", ",", ";")):
         return False
-    # Latin names are conventionally uppercase; Telugu/other Unicode-script cues
-    # are accepted when short, unpunctuated and on a line of their own.
     if len(line.split()) <= 4 and re.fullmatch(r"[A-Z0-9][A-Z0-9 ._'()-]{0,47}", line) and re.search(r"[A-Z]", line):
-        return bool(re.search(r"[A-Z]", line))
-    words = line.split()
-    return 1 <= len(words) <= 4 and all(any(ch.isalpha() for ch in w) for w in words) and not re.search(r"[.!?,;:]", line)
+        return True
+    # Accept Telugu/other non-Latin script cues, but avoid normal Title Case
+    # English action prose being mistaken for speaker names.
+    letters = [ch for ch in line if ch.isalpha()]
+    non_latin = bool(letters) and all(not unicodedata.name(ch, "").startswith("LATIN ") for ch in letters)
+    return non_latin and 1 <= len(line.split()) <= 4 and not re.search(r"[.!?,;:]", line)
 
 
 @dataclass
@@ -83,19 +84,16 @@ def parse_screenplay(script: str) -> dict:
                 narration.append("")
             i += 1
             continue
-
         if SCENE_RE.match(line):
             flush_dialogue(); flush_narration()
             active_speaker = None; active_cue = None; delivery = None
             segments.append(Segment(len(segments) + 1, "scene_heading", None, line))
             i += 1; continue
-
         if TRANSITION_RE.match(line):
             flush_dialogue(); flush_narration()
             active_speaker = None; active_cue = None; delivery = None
             segments.append(Segment(len(segments) + 1, "transition", None, line))
             i += 1; continue
-
         inline = INLINE_RE.match(line)
         if inline and _is_cue(inline.group(1)):
             flush_dialogue(); flush_narration()
@@ -104,12 +102,10 @@ def parse_screenplay(script: str) -> dict:
             dialogue.append(inline.group(2).strip()); flush_dialogue()
             active_speaker = None
             i += 1; continue
-
         paren = PAREN_RE.match(line)
         if paren and (active_speaker or (i + 1 < len(lines) and _is_cue(lines[i + 1].strip()))):
             delivery = paren.group(1).strip()
             i += 1; continue
-
         if _is_cue(line):
             next_line = next((x.strip() for x in lines[i + 1:] if x.strip()), "")
             if next_line and not SCENE_RE.match(next_line) and not TRANSITION_RE.match(next_line):
@@ -120,7 +116,6 @@ def parse_screenplay(script: str) -> dict:
                 delivery = None
                 add_speaker(active_speaker)
                 i += 1; continue
-
         if active_speaker:
             dialogue.append(line)
         else:

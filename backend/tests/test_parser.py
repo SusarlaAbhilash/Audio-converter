@@ -49,3 +49,9 @@ def test_uppercase_action_sentence_is_not_detected_as_character():
     result = parse_screenplay("THE DOOR SLAMS SHUT AS LIGHTS FLASH\n\nKARTHIK\nI heard it.")
     assert "THE DOOR SLAMS SHUT AS LIGHTS FLASH" not in result["speakers"]
     assert "KARTHIK" in result["speakers"]
+
+
+def test_title_case_english_action_is_not_detected_as_character():
+    result = parse_screenplay("The door opens slowly\nKARTHIK\nWho is there?")
+    assert "The door opens slowly" not in result["speakers"]
+    assert "KARTHIK" in result["speakers"]
