@@ -90,8 +90,8 @@ class WanVideoWorker:
         if not generate.is_file():
             raise FileNotFoundError(f"Wan2.2 source was not found at {generate}.")
         WAN_MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        required = WAN_MODEL_DIR / "diffusion_pytorch_model.safetensors"
-        if not required.exists():
+        has_weights = any(WAN_MODEL_DIR.rglob("*.safetensors"))
+        if not has_weights:
             LOG.info("Downloading %s to persistent model directory %s", MODEL_ID, WAN_MODEL_DIR)
             snapshot_download(
                 repo_id=MODEL_ID,
