@@ -229,6 +229,12 @@ def build_character(name, profile, x_offset, seed_salt=0):
     for vertex in open_key.data:
         vertex.co.z = mouth.data.vertices[vertex.index].co.z * 2.5
         vertex.co.x = mouth.data.vertices[vertex.index].co.x * 1.10
+    smile_key = mouth.shape_key_add(name="Smile")
+    frown_key = mouth.shape_key_add(name="Frown")
+    for vertex in smile_key.data:
+        vertex.co.z += abs(vertex.co.x) * 0.32
+    for vertex in frown_key.data:
+        vertex.co.z -= abs(vertex.co.x) * 0.32
 
     capsule(name + "_UpperArm_L", pos(-0.34, 0, 2.34), pos(-0.66, 0, 1.88), 0.135, outfit, rig, "upper_arm.L")
     capsule(name + "_Forearm_L", pos(-0.66, 0, 1.88), pos(-0.70, -0.02, 1.43), 0.105, skin, rig, "forearm.L")
@@ -251,24 +257,33 @@ def animate_character(actor, shot, duration, fps=24, phase=0.0):
     total = max(2, int(duration * fps))
     text = str(shot.get("dialogue_text") or "")
     direction = str(shot.get("visual_direction") or shot.get("prompt") or "").lower()
-    is_walk = any(word in direction for word in ("walk", "walking", "run", "running", "chase", "approach", "leave", "enter", "crosses", "moves"))
+    combined = (direction + " " + text).lower()
+    is_run = any(word in combined for word in ("run", "running", "sprint", "chase"))
+    is_walk = is_run or any(word in combined for word in ("walk", "walking", "approach", "leave", "enter", "crosses", "moves"))
+    is_sit = any(word in combined for word in ("sit", "sits", "sitting", "seated"))
+    is_wave = any(word in combined for word in ("wave", "waves", "waving", "goodbye"))
+    is_point = any(word in combined for word in ("point", "points", "pointing", "indicate"))
+    is_fight = any(word in combined for word in ("fight", "punch", "hit", "strike", "attack"))
+    is_fall = any(word in combined for word in ("fall", "falls", "falling", "collapse", "collapses"))
     is_talk = bool(text)
-    frame = 1
+    happy = any(word in combined for word in ("happy", "smile", "laugh", "joy", "relief", "excited"))
+    sad = any(word in combined for word in ("sad", "cry", "fear", "worried", "angry", "furious", "shout"))
     for bone in rig.pose.bones:
         bone.rotation_euler = (0.0, 0.0, 0.0)
     for frame in (1, max(2, total // 2), total):
         bpy.context.scene.frame_set(frame)
         t = frame / max(1, total)
         bob = 0.025 * math.sin(t * math.tau * 2 + phase)
-        rig.pose.bones["hips"].location.z = bob
+        rig.pose.bones["hips"].location.z = bob - (0.28 if is_sit else 0.0)
+        rig.pose.bones["hips"].location.x = (t - 0.5) * 0.55 if is_walk else 0.0
         rig.pose.bones["hips"].keyframe_insert(data_path="location", frame=frame)
-        rig.pose.bones["spine"].rotation_euler.x = 0.025 * math.sin(t * math.tau + phase)
+        rig.pose.bones["spine"].rotation_euler.x = 0.48 if is_fall else (0.025 * math.sin(t * math.tau + phase))
         rig.pose.bones["spine"].keyframe_insert(data_path="rotation_euler", frame=frame)
         rig.pose.bones["head"].rotation_euler.x = 0.035 * math.sin(t * math.tau * 1.4 + phase)
         rig.pose.bones["head"].rotation_euler.z = 0.055 * math.sin(t * math.tau + phase)
         rig.pose.bones["head"].keyframe_insert(data_path="rotation_euler", frame=frame)
         if is_walk:
-            swing = math.sin(t * math.tau * 1.4 + phase) * 0.42
+            swing = math.sin(t * math.tau * (2.2 if is_run else 1.4) + phase) * (0.68 if is_run else 0.42)
             rig.pose.bones["thigh.L"].rotation_euler.x = swing
             rig.pose.bones["thigh.R"].rotation_euler.x = -swing
             rig.pose.bones["upper_arm.L"].rotation_euler.x = -swing * 0.75
@@ -277,8 +292,31 @@ def animate_character(actor, shot, duration, fps=24, phase=0.0):
             gesture = 0.12 + 0.14 * math.sin(t * math.tau * 1.8 + phase)
             rig.pose.bones["upper_arm.R"].rotation_euler.x = -gesture
             rig.pose.bones["forearm.R"].rotation_euler.x = -0.16 * abs(math.sin(t * math.tau * 1.8))
+        if is_sit:
+            rig.pose.bones["thigh.L"].rotation_euler.x = -0.48
+            rig.pose.bones["thigh.R"].rotation_euler.x = -0.48
+        if is_wave:
+            rig.pose.bones["upper_arm.R"].rotation_euler.z = -0.65
+            rig.pose.bones["forearm.R"].rotation_euler.x = -0.85 * abs(math.sin(t * math.tau * 2.5))
+        if is_point:
+            rig.pose.bones["upper_arm.R"].rotation_euler.z = -0.28
+            rig.pose.bones["forearm.R"].rotation_euler.x = -0.22
+        if is_fight:
+            rig.pose.bones["upper_arm.R"].rotation_euler.x = -0.65 * abs(math.sin(t * math.tau * 2.0))
+            rig.pose.bones["forearm.R"].rotation_euler.x = -0.95
         for bone_name in ("thigh.L", "thigh.R", "upper_arm.L", "upper_arm.R", "forearm.R"):
             rig.pose.bones[bone_name].keyframe_insert(data_path="rotation_euler", frame=frame)
+
+    if mouth.data.shape_keys:
+        keys = mouth.data.shape_keys.key_blocks
+        if happy:
+            keys["Smile"].value = 0.7
+        if sad:
+            keys["Frown"].value = 0.65
+        keys["Smile"].keyframe_insert(data_path="value", frame=1)
+        keys["Frown"].keyframe_insert(data_path="value", frame=1)
+        keys["Smile"].keyframe_insert(data_path="value", frame=total)
+        keys["Frown"].keyframe_insert(data_path="value", frame=total)
 
     if is_talk and mouth.data.shape_keys:
         key = mouth.data.shape_keys.key_blocks.get("TalkOpen")
