@@ -352,7 +352,7 @@ The shared final assembler now uses FFmpeg/NumPy on the CPU-only Conventional Ci
 
 The requested 244 kbps is not a supported standard AC-3 encoder bitrate; the build uses 224 kbps instead. The worker runs FFprobe on the finished MP4 and fails assembly if the two AC-3 streams, channel counts, sample rate or bitrates do not match the expected profile.
 
-The production panel can add up to 80 Audio Library cues. A cue records its asset ID (resolved and ownership-checked by the API), start time, optional duration, gain and spatial preset. Available presets include front centre, rear surround, rear-left, rear-right, left-to-right movement, right-to-left movement, diffuse rain/ambience and stereo music bed. Mono point-source cues use equal-power panning; stereo beds retain their left/right content. The main soundtrack can be positioned when it is mono; stereo masters stay stereo beds.
+The production panel can add up to 80 Audio Library cues. A cue records its asset ID (resolved and ownership-checked by the API), start time, optional duration, gain, LFE send and spatial preset. Available presets include front centre, rear surround, rear-left, rear-right, left-to-right movement, right-to-left movement, diffuse rain/ambience and stereo music bed. Mono point-source cues use equal-power panning; stereo beds retain their left/right content. The main soundtrack can be positioned when it is mono; stereo masters stay stereo beds.
 
 **No extra audio model or GPU is required.** FFmpeg is already installed by workers/conventional/Dockerfile; NumPy is already in backend/requirements.txt. Use real, appropriately licensed source audio uploaded to the user's Audio Library. The mixer does not create Foley/music/rain recordings.
 
