@@ -876,7 +876,7 @@ function updateProductionEngineNote() {
     ? "AI Cinema uses Wan 2.2 to generate each storyboard shot at 24 fps. It uses approved character references, stable per-shot seeds, saved English/Telugu voice assignments and per-shot TTS audio mixed into the final 5.1/stereo movie. It requires a private GPU worker with at least 24 GiB VRAM and a reachable private TTS service. Review generated shots for identity and scene continuity."
     : style === "3d"
       ? "Conventional Cinema 3D uses Blender to render 3D environments, articulated characters, animation actions, cinematic cameras and lighting. Use procedural actors or upload rigged GLB/glTF/FBX characters. Phoneme-level English/Telugu lip-sync is not yet provided."
-      : "Conventional Cinema uses a deterministic asset-based 2D/2.5D renderer for realistic reference artwork or 2D illustrations. Select 3D style to use the Blender 3D renderer.";
+      : "Conventional Cinema uses deterministic 2D/2.5D or Blender 3D rendering. Both cinema engines use the same multilingual subtitle pipeline: separate selectable MP4 tracks for English, Telugu and the other selected Indian languages.";
 }
 function render3DCharacterModelSelectors(models) {
   const container = $("productionCharacterModelMap");
@@ -1203,9 +1203,18 @@ async function watchProduction(jobId) {
   }
 }
 
+function selectedSubtitleLanguages() {
+  return [...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]:checked')].map((input) => input.value);
+}
+function setSubtitleLanguages(codes) {
+  const selected = new Set(codes);
+  document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]').forEach((input) => { input.checked = selected.has(input.value); });
+}
 async function startProduction() {
   const button = $("startProductionBtn");
   if (!input.value.trim()) return status("productionSubmitStatus", "Import or paste a screenplay before starting a movie.", true);
+  const subtitleLanguages = selectedSubtitleLanguages();
+  if (!subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
   await saveProject();
   button.disabled = true;
   status("productionSubmitStatus", "Saving screenplay and creating a persistent storyboard job…");
@@ -1220,6 +1229,7 @@ async function startProduction() {
         visual_style: $("productionVisualStyle").value,
         shot_duration: Number($("productionShotDuration").value),
         orientation: $("productionOrientation").value,
+        subtitle_languages: subtitleLanguages,
         audio_asset_id: $("productionAudioSelect").value || null,
         main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
         audio_cues: readSpatialAudioCues(),
@@ -1253,6 +1263,10 @@ async function cancelProduction(jobId, button) {
 }
 
 $("startProductionBtn").addEventListener("click", startProduction);
+$("selectAllSubtitleLanguages").addEventListener("click", () => {
+  setSubtitleLanguages([...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]')].map((input) => input.value));
+});
+$("defaultSubtitleLanguages").addEventListener("click", () => setSubtitleLanguages(["en-IN", "te-IN"]));
 $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
 $("addSpatialAudioCueBtn").addEventListener("click", () => {
   $("spatialAudioCueList").append(makeSpatialAudioCueRow());
