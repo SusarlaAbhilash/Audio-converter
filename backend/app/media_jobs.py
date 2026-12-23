@@ -152,7 +152,7 @@ def update_media_job(job_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     """Worker-side state update; only allow known job status fields."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise MediaJobError("Invalid media job ID.")
-    allowed = {"status", "progress", "assets", "error", "started_at", "completed_at", "model"}
+    allowed = {"status", "progress", "assets", "error", "started_at", "completed_at", "model", "seed", "render"}
     if set(updates) - allowed:
         raise MediaJobError("Media job update contains unsupported fields.")
     _, _, bucket_name = _configuration()
