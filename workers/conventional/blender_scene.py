@@ -505,6 +505,38 @@ def make_actor(config, index, position, animation, frames):
     return {"root": rig, "armatures": [rig], "actions": []}
 
 
+def add_image_backdrop(image_path):
+    """Place a user-owned still as a distant environment/backdrop plate."""
+    if not image_path or not Path(image_path).is_file():
+        return None
+    image = bpy.data.images.load(str(image_path), check_existing=True)
+    mat = bpy.data.materials.new("User supplied cinematic environment plate")
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    shader = nodes.get("Principled BSDF")
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    texture.interpolation = "Linear"
+    links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+    shader.inputs["Roughness"].default_value = 1.0
+    if "Emission" in shader.inputs:
+        links.new(texture.outputs["Color"], shader.inputs["Emission"])
+        if "Emission Strength" in shader.inputs:
+            shader.inputs["Emission Strength"].default_value = 0.35
+    bpy.ops.mesh.primitive_plane_add(
+        size=2,
+        location=(0, 31, 10),
+        rotation=(math.pi / 2, 0, 0),
+    )
+    plate = bpy.context.object
+    plate.name = "User supplied background plate"
+    plate.scale = (22, 13, 1)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    plate.data.materials.append(mat)
+    return plate
+
+
 def add_camera_and_lighting(shot, width, height, frame_count):
     shot_type = shot.get("shot_type", "action_coverage")
     if shot_type == "establishing":
@@ -570,7 +602,8 @@ def main():
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 
-    add_environment(heading, seed)
+    add_environment(heading, seed, " ".join([shot.get("visual_direction", ""), shot.get("prompt", "")]))
+    add_image_backdrop(config.get("background_image"))
     animation = classify_action(shot)
     cast = config.get("characters") or []
     speaker = (shot.get("speaker") or "").strip().casefold()
