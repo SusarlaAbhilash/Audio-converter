@@ -29,7 +29,10 @@ def download_gcs_uri(uri: str, destination: str | Path) -> Path:
     configured = os.environ["STUDIOVOICE_GCS_BUCKET"]
     if bucket_name != configured:
         raise ValueError("Media asset is outside the configured private bucket.")
-    if not object_name.startswith("studiovoice/"):
+    if not (
+        object_name.startswith("studiovoice/users/")
+        or object_name.startswith("studiovoice-tmp/productions/")
+      ):
         raise ValueError("Media asset is outside the StudioVoice namespace.")
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,7 +119,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
 
     scenes = project_database.list_scenes(job_id)
     shot_duration = int(job.get("shot_duration_seconds", 8))
-    max_output = int(os.environ.get("STUDIOVOICE_MAX_OUTPUT_BYTES", str(12 * 1024**3)))
+    max_output = int(os.environ.get("STUDIOVOICE_MAX_OUTPUT_BYTES", str(8 * 1024**3)))
     batch_size = int(os.environ.get("STUDIOVOICE_ASSEMBLY_BATCH_SHOTS", "8"))
     bucket = _bucket()
     temporary_prefix = f"studiovoice-tmp/productions/{job_id}/"
