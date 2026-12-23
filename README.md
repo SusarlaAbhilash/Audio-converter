@@ -17,6 +17,7 @@ StudioVoice is a browser-based creative workspace for screenplay narration and A
 - Audio uploads can include the corresponding screenplay/dialogue text as a stored attachment.
 - Generated narration WAVs are saved automatically to the Audio Library with the exact screenplay text used for that render.
 - Uploaded and generated MP4s are saved to the Video Library.
+- Large browser uploads use authenticated GCS resumable sessions; video/audio bytes go directly from the browser to Cloud Storage instead of passing through the Cloud Run API.
 - Media playback/download uses short-lived signed Cloud Storage URLs issued only after ownership verification.
 - Users can delete audio/video files from the library. The API deletes the object, attached script sidecar (if any) and manifest from the project bucket prefix. If Cloud Storage soft-delete retention is enabled, an administrator may retain recoverable data until its retention expiry.
 
@@ -131,7 +132,9 @@ Do not expose worker ports or make the Cloud Storage bucket public. The Cloud Ru
 | `GET /api/projects` | List the signed-in user's projects |
 | `POST /api/projects` | Create a project |
 | `GET/PUT/DELETE /api/projects/{project_id}` | Read/update/delete a project |
-| `POST /api/projects/{project_id}/media` | Upload audio, video, image or document |
+| `POST /api/projects/{project_id}/media/upload-session` | Create a user-scoped Cloud Storage resumable upload |
+| `POST /api/projects/{project_id}/media/{asset_id}/complete-upload` | Verify and register completed direct uploads |
+| `POST /api/projects/{project_id}/media` | Small multipart media upload |
 | `GET /api/projects/{project_id}/media` | List project assets by media type |
 | `DELETE /api/projects/{project_id}/media/{asset_id}` | Delete the asset and its sidecar text |
 | `POST /api/projects/{project_id}/characters/reference` | Upload and save a character reference |
