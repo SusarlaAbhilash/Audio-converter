@@ -42,3 +42,13 @@ def test_storyboard_supports_telugu_script_text():
     result = build_storyboard(script)
     assert result["scene_count"] == 1
     assert any("సిగ్నల్" in shot["dialogue_text"] for shot in result["scenes"][0]["shots"])
+
+
+def test_storyboard_bounds_very_long_words_for_firestore_documents():
+    long_word = "క" * 9000
+    script = "INT. ROOM - NIGHT\n\nKARTHIK\n" + long_word
+    result = build_storyboard(script, shot_duration=5)
+    dialogue_shots = [shot for shot in result["scenes"][0]["shots"] if shot["dialogue_text"]]
+    assert len(dialogue_shots) > 1
+    assert all(len(shot["dialogue_text"]) <= 2400 for shot in dialogue_shots)
+    assert "".join(shot["dialogue_text"].replace(" ", "") for shot in dialogue_shots) == long_word
