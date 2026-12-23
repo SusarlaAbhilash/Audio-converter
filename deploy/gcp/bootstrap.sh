@@ -14,6 +14,7 @@ TOPIC="${STUDIOVOICE_MEDIA_TOPIC:-studiovoice-media-jobs}"
 SUBSCRIPTION="${STUDIOVOICE_MEDIA_SUBSCRIPTION:-studiovoice-media-worker}"
 VIDEO_SUBSCRIPTION="${STUDIOVOICE_VIDEO_SUBSCRIPTION:-studiovoice-video-worker}"
 CONVENTIONAL_SUBSCRIPTION="${STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION:-studiovoice-conventional-worker}"
+AUDIO_SUBSCRIPTION="${STUDIOVOICE_AUDIO_SUBSCRIPTION:-studiovoice-audio-worker}"
 
 API_SA="${API_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 GPU_SA="${GPU_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
@@ -66,6 +67,11 @@ if ! gcloud pubsub subscriptions describe "$CONVENTIONAL_SUBSCRIPTION" >/dev/nul
     --topic="$TOPIC" --message-retention-duration=7d \
     --ack-deadline=600 --expiration-period=never
 fi
+if ! gcloud pubsub subscriptions describe "$AUDIO_SUBSCRIPTION" >/dev/null 2>&1; then
+  gcloud pubsub subscriptions create "$AUDIO_SUBSCRIPTION" \
+    --topic="$TOPIC" --message-retention-duration=7d \
+    --ack-deadline=600 --expiration-period=never
+fi
 
 if ! gcloud firestore databases describe --database="(default)" >/dev/null 2>&1; then
   gcloud firestore databases create \
@@ -82,7 +88,7 @@ gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
   --member="serviceAccount:$API_SA" --role="roles/firebaseauth.viewer" --quiet
 
 # Firestore database access for API and both durable background workers.
-for sa in "$API_SA" "$GPU_SA" "$CONVENTIONAL_SA"; do
+for sa in "$API_SA" "$GPU_SA" "$CONVENTIONAL_SA" "$SPEECH_SA"; do
   gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
     --member="serviceAccount:$sa" --role="roles/datastore.user" --quiet
 done
@@ -93,6 +99,8 @@ gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
   --member="serviceAccount:$GPU_SA" --role="roles/storage.objectAdmin"
 gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
   --member="serviceAccount:$CONVENTIONAL_SA" --role="roles/storage.objectAdmin"
+gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
+  --member="serviceAccount:$SPEECH_SA" --role="roles/storage.objectAdmin"
 
 gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
   --member="serviceAccount:$API_SA" --role="roles/pubsub.publisher" --quiet
@@ -103,6 +111,10 @@ gcloud pubsub subscriptions add-iam-policy-binding "$VIDEO_SUBSCRIPTION" \
 
 gcloud pubsub subscriptions add-iam-policy-binding "$CONVENTIONAL_SUBSCRIPTION" \
   --member="serviceAccount:$CONVENTIONAL_SA" --role="roles/pubsub.subscriber" --quiet
+gcloud pubsub subscriptions add-iam-policy-binding "$AUDIO_SUBSCRIPTION" \
+  --member="serviceAccount:$SPEECH_SA" --role="roles/pubsub.subscriber" --quiet
+gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
+  --member="serviceAccount:$SPEECH_SA" --role="roles/pubsub.publisher" --quiet
 
 
 # The API identity signs short-lived V4 URLs after verifying a user's ownership.
