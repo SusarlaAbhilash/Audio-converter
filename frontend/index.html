@@ -157,6 +157,33 @@
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
           </label>
         </div>
+        <section class="spatial-audio-panel" aria-labelledby="spatialAudioHeading">
+          <div class="spatial-audio-heading">
+            <div>
+              <span class="kicker">SURROUND SOUND DESIGN</span>
+              <h3 id="spatialAudioHeading">5.1 spatial audio + stereo fallback</h3>
+            </div>
+            <span class="count">Two selectable MP4 tracks</span>
+          </div>
+          <p class="helper">The finished MP4 contains AC-3 5.1 at 640 kbps and AC-3 stereo 2.0 at 224 kbps. Add real dialogue, music and Foley files from your Audio Library, then position or move them in the horizontal surround field.</p>
+          <label class="main-audio-position">
+            Main soundtrack position
+            <select id="productionMainAudioPosition">
+              <option value="0">Front centre</option>
+              <option value="180">Rear surround</option>
+              <option value="-135">Rear / surround left</option>
+              <option value="135">Rear / surround right</option>
+              <option value="-30">Front left</option>
+              <option value="30">Front right</option>
+            </select>
+          </label>
+          <div class="spatial-audio-list-heading">
+            <strong>Dialogue and sound-effect cues</strong>
+            <button id="addSpatialAudioCueBtn" class="secondary" type="button">＋ Add audio cue</button>
+          </div>
+          <div id="spatialAudioCueList" class="spatial-audio-cue-list"></div>
+          <p class="audio-format-note">A standard 5.1 soundtrack has no height speakers. Rain can be spread through the front and surround speakers, but true overhead placement needs a separate Atmos / height-channel format such as 5.1.2. Stereo files are kept as stereo beds unless you choose a mono spatial cue.</p>
+        </section>
         <div id="sceneImageUploadStatus" class="render-status" role="status" aria-live="polite"></div>
         <div id="productionEngineNote" class="engine-note">Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.</div>
         <div class="production-actions">
