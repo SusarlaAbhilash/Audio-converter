@@ -102,6 +102,13 @@ def make_cinematic_plate(
         draw = ImageDraw.Draw(base, "RGBA")
         draw.rectangle((0, height * .82, width, height), fill=(0, 0, 0, 190))
 
+    # Keep the scene heading above any optional photographic reference plate.
+    draw = ImageDraw.Draw(base, "RGBA")
+    draw.rounded_rectangle((width * .055, height * .055, width * .73, height * .13),
+                           radius=12, fill=(4, 6, 11, 145), outline=(225, 195, 151, 100), width=2)
+    draw.text((width * .075, height * .07), title[:86], font=_font(max(14, int(width * .018)), True),
+              fill=(247, 234, 212, 245))
+
     speaker = str(shot.get("speaker") or "")
     dialogue = str(shot.get("dialogue_text") or "")
     if speaker:
@@ -117,7 +124,21 @@ def make_cinematic_plate(
 
     # A subtle grade and vignette keeps the still from looking like a raw upload.
     rgb = base.convert("RGB")
-    rgb = ImageEnhance.Color(rgb).enhance(.82)
+    if visual_style == "2d":
+        rgb = ImageEnhance.Color(rgb).enhance(1.18)
+        edges = rgb.convert("L").filter(ImageFilter.FIND_EDGES).point(lambda value: min(70, int(value * .45)))
+        outline = Image.new("RGB", rgb.size, (24, 27, 33))
+        rgb = Image.composite(outline, rgb, edges)
+    elif visual_style == "3d":
+        rgb = ImageEnhance.Color(rgb).enhance(.95)
+        # A restrained centre highlight and darker edges create a rendered-card look.
+        vignette = Image.new("L", rgb.size, 0)
+        vdraw = ImageDraw.Draw(vignette)
+        vdraw.ellipse((-width * .18, -height * .25, width * 1.18, height * 1.12), fill=210)
+        vignette = vignette.filter(ImageFilter.GaussianBlur(max(18, width // 28)))
+        rgb = Image.composite(rgb, Image.new("RGB", rgb.size, (7, 9, 13)), vignette)
+    else:
+        rgb = ImageEnhance.Color(rgb).enhance(.82)
     rgb = ImageEnhance.Contrast(rgb).enhance(1.06)
     output = Path(destination)
     output.parent.mkdir(parents=True, exist_ok=True)
