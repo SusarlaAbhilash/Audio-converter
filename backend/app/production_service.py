@@ -62,6 +62,7 @@ def submit_production(
     orientation: str = "landscape",
     audio_asset_id: str | None = None,
     character_id: str | None = None,
+    background_asset_id: str | None = None,
 ) -> dict[str, Any]:
     if not project_database.enabled():
         raise ProductionError("Set STUDIOVOICE_DATABASE_BACKEND=firestore before starting production jobs.")
@@ -86,12 +87,20 @@ def submit_production(
         if audio.get("media_type") != "audio":
             raise ProductionError("The selected soundtrack must be an audio-library item.")
         audio_uri = audio["gs_uri"]
+    character_reference_uri = None
     if character_id:
         character = user_storage.get_character(owner_uid, project_id, character_id)
         if engine == "conventional" and character.get("asset_source") != "upload":
-            raise ProductionError("Conventional Cinema uses uploaded character artwork/models, not AI-generated character designs.")
+            raise ProductionError("Conventional Cinema uses uploaded character artwork, not AI-generated designs.")
         if character.get("visual_style") != visual_style:
             raise ProductionError("The selected character uses a different visual style.")
+        character_reference_uri = character.get("canonical_image_uri")
+    background_uri = None
+    if background_asset_id:
+        background = user_storage.get_media(owner_uid, project_id, background_asset_id)
+        if background.get("media_type") != "image":
+            raise ProductionError("Choose an image-library item for the scene background.")
+        background_uri = background.get("gs_uri")
 
     storyboard = build_storyboard(
         script,
@@ -132,6 +141,9 @@ def submit_production(
         "audio_asset_id": audio_asset_id,
         "audio_uri": audio_uri,
         "character_id": character_id,
+        "character_reference_uri": character_reference_uri,
+        "background_asset_id": background_asset_id,
+        "background_uri": background_uri,
         "storyboard_summary": {
             "scene_count": storyboard["scene_count"],
             "shot_count": storyboard["shot_count"],
