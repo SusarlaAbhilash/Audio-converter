@@ -174,12 +174,17 @@ def _speaker_gains(azimuths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return equal-power gains for the adjacent speakers on a 5.1 ring.
 
     Channel order is FFmpeg's 5.1 order: FL, FR, FC, LFE, BL, BR.
-    Angles are clockwise from the screen centre; rear centre is +/-180 degrees.
+    Angles are clockwise from the screen centre; +/-180 degrees is between
+    the two surround speakers because 5.1 has no discrete rear-centre speaker.
     """
-    # Ring order: surround-left, front-left, centre, front-right, surround-right, wrap.
-    positions = np.array([-135.0, -30.0, 0.0, 30.0, 135.0, 225.0])
+    # Horizontal ring order: surround-left, front-left, centre, front-right,
+    # surround-right, then back around to surround-left. FFmpeg channel order:
+    # FL, FR, FC, LFE, BL, BR. Rear-centre positions are interpolated equally
+    # between BL and BR, since a 5.1 layout has no discrete rear-centre speaker.
+    positions = np.array([-110.0, -30.0, 0.0, 30.0, 110.0, 250.0])
     channel_indices = np.array([4, 0, 2, 1, 5, 4])
-    angles = (azimuths + 135.0) % 360.0 - 135.0
+    angles = (azimuths + 180.0) % 360.0 - 180.0
+    angles = np.where(angles < -110.0, angles + 360.0, angles)
     left_idx = np.searchsorted(positions, angles, side="right") - 1
     left_idx = np.clip(left_idx, 0, len(positions) - 2)
     right_idx = left_idx + 1
