@@ -75,7 +75,12 @@ def set_project_script(uid: str, project_id: str, script: str) -> None:
     _replace_text_chunks(project_ref(uid, project_id).collection("scriptChunks"), chunks)
 
 def get_project_script(uid: str, project_id: str) -> str:
-    return _read_text_chunks(project_ref(uid, project_id).collection("scriptChunks"))
+    ref = project_ref(uid, project_id)
+    chunked = _read_text_chunks(ref.collection("scriptChunks"))
+    if chunked:
+        return chunked
+    snapshot = ref.get()
+    return str((snapshot.to_dict() or {}).get("script", "") or "") if snapshot.exists else ""
 
 def create_project(document: dict[str, Any]) -> None:
     payload = dict(document)
@@ -193,16 +198,31 @@ def upload_session_ref(uid: str, project_id: str, asset_id: str):
 
 
 def save_upload_session(uid: str, project_id: str, asset_id: str, document: dict[str, Any]) -> None:
-    upload_session_ref(uid, project_id, asset_id).create(document)
+    payload = dict(document)
+    script_text = str(payload.pop("script_text", "") or "")
+    ref = upload_session_ref(uid, project_id, asset_id)
+    ref.create(payload)
+    if script_text:
+        _replace_text_chunks(ref.collection("scriptChunks"), [
+            script_text[i:i + TEXT_CHUNK_CHARS] for i in range(0, len(script_text), TEXT_CHUNK_CHARS)
+        ])
 
 
 def get_upload_session(uid: str, project_id: str, asset_id: str) -> dict[str, Any] | None:
-    snap = upload_session_ref(uid, project_id, asset_id).get()
-    return snap.to_dict() if snap.exists else None
+    ref = upload_session_ref(uid, project_id, asset_id)
+    snap = ref.get()
+    if not snap.exists:
+        return None
+    result = snap.to_dict() or {}
+    result["script_text"] = _read_text_chunks(ref.collection("scriptChunks"))
+    return result
 
 
 def delete_upload_session(uid: str, project_id: str, asset_id: str) -> None:
-    upload_session_ref(uid, project_id, asset_id).delete()
+    ref = upload_session_ref(uid, project_id, asset_id)
+    for chunk in ref.collection("scriptChunks").stream():
+        chunk.reference.delete()
+    ref.delete()
 
 
 def job_ref(job_id: str):
