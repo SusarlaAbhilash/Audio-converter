@@ -50,9 +50,12 @@ def render_blender_3d_shot(
     # browser-supplied paths or model URLs enter the Blender process.
     speaker = str(shot.get("speaker") or "").strip()
     names = [str(name).strip() for name in (actor_names or []) if str(name).strip()]
-    if speaker and speaker not in names:
-        names.insert(0, speaker)
-    names = names[:4]
+    if shot.get("shot_type") == "dialogue_closeup" and speaker:
+        names = [speaker]
+    else:
+        if speaker and speaker not in names:
+            names.insert(0, speaker)
+        names = names[:4]
     config = {
         "scene": scene,
         "shot": shot,
