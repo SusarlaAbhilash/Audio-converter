@@ -220,18 +220,19 @@ def approve_character_design(job_id: str, asset_index: int, owner_uid: str | Non
         "visual_style": job.get("visual_style", "realistic"),
         "user_id": job.get("owner_uid", "legacy"),
     }
-    _, _, bucket_name = _configuration()
     try:
-        blob = _storage_client().bucket(bucket_name).blob(
-            f"studiovoice/characters/{project_id}/{character_id}/character.json"
-        )
-        blob.upload_from_string(
-            json.dumps(canonical, ensure_ascii=False),
-            content_type="application/json",
-        )
         if owner_uid:
             from .user_storage import save_generated_character
             save_generated_character(owner_uid, project_id, canonical)
+        else:
+            _, _, bucket_name = _configuration()
+            blob = _storage_client().bucket(bucket_name).blob(
+                f"studiovoice/characters/{project_id}/{character_id}/character.json"
+            )
+            blob.upload_from_string(
+                json.dumps(canonical, ensure_ascii=False),
+                content_type="application/json",
+            )
         return canonical
     except Exception as exc:
         raise MediaJobError(f"Could not save the canonical character design: {exc}") from exc
