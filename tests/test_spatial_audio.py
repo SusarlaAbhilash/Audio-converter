@@ -183,3 +183,21 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
     end_right = np.sqrt(np.mean(end[:, 1] ** 2 + end[:, 5] ** 2))
     assert start_left > start_right * 4
     assert end_right > end_left * 4
+
+
+def test_azimuth_maps_to_expected_surround_and_rear_speakers():
+    rear_left_idx, rear_left_gain = _speaker_gains(np.array([-110.0], dtype=np.float32))
+    rear_right_idx, rear_right_gain = _speaker_gains(np.array([110.0], dtype=np.float32))
+    rear_center_idx, rear_center_gain = _speaker_gains(np.array([180.0], dtype=np.float32))
+
+    assert rear_left_idx[0, 0] == 4
+    assert rear_left_gain[0, 0] == pytest.approx(1.0)
+    assert rear_left_idx[0, 1] == 0
+    assert rear_left_gain[0, 1] == pytest.approx(0.0, abs=1e-6)
+    assert rear_right_idx[0, 0] == 5
+    assert rear_right_gain[0, 0] == pytest.approx(1.0)
+    assert rear_right_idx[0, 1] == 4
+    assert rear_right_gain[0, 1] == pytest.approx(0.0, abs=1e-6)
+    assert set(rear_center_idx[0].tolist()) == {4, 5}
+    assert rear_center_gain[0, 0] == pytest.approx(2 ** -0.5, abs=1e-6)
+    assert rear_center_gain[0, 1] == pytest.approx(2 ** -0.5, abs=1e-6)
