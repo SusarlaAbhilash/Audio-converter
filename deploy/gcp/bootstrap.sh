@@ -51,9 +51,9 @@ gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
 gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
   --member="serviceAccount:$GPU_SA" --role="roles/storage.objectAdmin"
 
-gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
+gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
   --member="serviceAccount:$API_SA" --role="roles/pubsub.publisher" --quiet
-gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
+gcloud pubsub subscriptions add-iam-policy-binding "$SUBSCRIPTION" \
   --member="serviceAccount:$GPU_SA" --role="roles/pubsub.subscriber" --quiet
 
 echo
