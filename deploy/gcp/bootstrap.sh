@@ -73,6 +73,12 @@ gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
 gcloud pubsub subscriptions add-iam-policy-binding "$SUBSCRIPTION" \
   --member="serviceAccount:$GPU_SA" --role="roles/pubsub.subscriber" --quiet
 
+
+# The API identity signs short-lived V4 URLs after verifying a user's ownership.
+gcloud iam service-accounts add-iam-policy-binding "$API_SA" \
+  --member="serviceAccount:$API_SA" \
+  --role="roles/iam.serviceAccountTokenCreator" --quiet
+
 gcloud artifacts repositories add-iam-policy-binding "$REGISTRY_NAME" \
   --location="$GCP_REGION" --member="serviceAccount:$GPU_SA" \
   --role="roles/artifactregistry.reader" --quiet
