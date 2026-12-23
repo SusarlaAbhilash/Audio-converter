@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import hmac
 import json
 import os
 import sys
@@ -131,8 +132,16 @@ class MithiRuntime:
 
 
 def make_handler(runtime: MithiRuntime):
-    class Handler(BaseHTTPRequestHandler):
+    expected_token = os.environ.get("STUDIOVOICE_TTS_TOKEN", "")
+\n    class Handler(BaseHTTPRequestHandler):
         server_version = "StudioVoiceLocalTTS/1.0"
+
+        def _authorized(self) -> bool:
+            if not expected_token:
+                return True
+            supplied = self.headers.get("Authorization", "")
+            expected = f"Bearer {expected_token}"
+            return hmac.compare_digest(supplied, expected)
 
         def _send(self, status: int, data: bytes, content_type: str) -> None:
             self.send_response(status)
@@ -143,6 +152,9 @@ def make_handler(runtime: MithiRuntime):
             self.wfile.write(data)
 
         def do_GET(self) -> None:
+            if not self._authorized():
+                self._send(401, b'{"detail":"Unauthorized"}', "application/json")
+                return
             if self.path.rstrip("/") != "/health":
                 self._send(404, b'{"detail":"Not found"}', "application/json")
                 return
@@ -158,6 +170,9 @@ def make_handler(runtime: MithiRuntime):
             self._send(200, body, "application/json")
 
         def do_POST(self) -> None:
+            if not self._authorized():
+                self._send(401, b'{"detail":"Unauthorized"}', "application/json")
+                return
             if self.path.rstrip("/") != "/v1/audio/speech":
                 self._send(404, b'{"detail":"Not found"}', "application/json")
                 return
@@ -189,13 +204,13 @@ def make_handler(runtime: MithiRuntime):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, default=Path("models/mithi-v1-edge"))
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default=os.environ.get("STUDIOVOICE_TTS_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
 
-    if args.host not in {"127.0.0.1", "localhost"}:
-        parser.error("The local TTS bridge must bind to localhost; public/network binding is disabled.")
+    if args.host not in {"127.0.0.1", "localhost"} and not os.environ.get("STUDIOVOICE_TTS_TOKEN"):
+        parser.error("Non-loopback TTS binding requires STUDIOVOICE_TTS_TOKEN authentication.")
     runtime = MithiRuntime(args.model_dir, threads=args.threads)
     print(f"Loading {MODEL_ID} on CPU with {runtime.threads} threads...")
     try:
@@ -205,8 +220,8 @@ def main() -> int:
         return 1
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(runtime))
-    print(f"StudioVoice local TTS is ready at http://{args.host}:{args.port}")
-    print("Device: CPU | Languages: English, Telugu | Voices: 10")
+    print(f"StudioVoice TTS service is ready at http://{args.host}:{args.port}")
+    print("Device: CPU | Languages: English, Telugu | Voices: 10 | Bearer auth: " + ("enabled" if os.environ.get("STUDIOVOICE_TTS_TOKEN") else "disabled"))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
