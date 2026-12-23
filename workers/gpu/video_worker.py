@@ -22,6 +22,9 @@ from huggingface_hub import snapshot_download
 
 from backend.app.media_jobs import update_media_job
 from backend.app.user_storage import save_generated_media
+from backend.app import project_database
+from backend.app.production_service import advance_production, complete_shot, fail_production
+from workers.production_runtime import assemble_production, save_intermediate_clip
 
 LOG = logging.getLogger("studiovoice.video_worker")
 MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B"
@@ -239,9 +242,117 @@ class WanVideoWorker:
             "render": {"size": size, "frame_count": frames, "fps": 24, "prompt": prompt},
         })
 
+
+    def process_production_shot(self, event: dict[str, Any]) -> None:
+        job_id = str(event.get("job_id", ""))
+        scene_id = str(event.get("scene_id", ""))
+        shot_id = str(event.get("shot_id", ""))
+        job = project_database.get_job(job_id)
+        if not job or job.get("engine") != "ai" or job.get("job_type") != "movie_production":
+            raise ValueError("AI movie production job was not found.")
+        if job.get("status") in {"completed", "failed", "cancelled"}:
+            return
+        scene = next((item for item in project_database.list_scenes(job_id) if item["scene_id"] == scene_id), None)
+        shots = project_database.list_shots(job_id, scene_id)
+        shot = next((item for item in shots if item["shot_id"] == shot_id), None)
+        if not scene or not shot:
+            raise ValueError("AI storyboard scene or shot was not found.")
+        if shot.get("status") == "completed":
+            advance_production(job_id)
+            return
+
+        started = __import__("time").monotonic()
+        project_database.update_shot(job_id, scene_id, shot_id, {
+            "status": "processing",
+            "started_at": utc_now(),
+            "worker": "wan2.2-gpu",
+        })
+        if not job.get("started_at"):
+            project_database.update_job(job_id, {
+                "started_at": utc_now(),
+                "status": "processing",
+                "current_stage": "rendering",
+                "stage_detail": "Wan 2.2 AI Cinema worker started.",
+            })
+
+        visual_style = str(job.get("visual_style", "realistic"))
+        prompt = cinematic_prompt(str(shot.get("prompt", "")), visual_style)
+        duration = int(shot.get("duration_seconds", job.get("shot_duration_seconds", 8)))
+        orientation = str(job.get("orientation", "landscape"))
+        frames = frame_count(duration)
+        size = video_size(orientation)
+        reference_uri = job.get("character_reference_uri") or job.get("background_uri")
+        seed = int.from_bytes(os.urandom(4), "big")
+
+        with tempfile.TemporaryDirectory(prefix=f"studiovoice-ai-shot-{job_id[:8]}-") as temp:
+            temp_dir = Path(temp)
+            output_path = temp_dir / f"{shot_id}.mp4"
+            command = [
+                "python", str(WAN_REPO_DIR / "generate.py"),
+                "--task", "ti2v-5B",
+                "--size", size,
+                "--frame_num", str(frames),
+                "--ckpt_dir", str(WAN_MODEL_DIR),
+                "--offload_model", "True",
+                "--convert_model_dtype",
+                "--t5_cpu",
+                "--base_seed", str(seed),
+                "--save_file", str(output_path),
+                "--prompt", prompt,
+            ]
+            if reference_uri:
+                image_path = temp_dir / "shot-reference.png"
+                self._reference_image(str(reference_uri), image_path)
+                command.extend(["--image", str(image_path)])
+            project_database.update_shot(job_id, scene_id, shot_id, {
+                "seed": seed,
+                "model": MODEL_ID,
+                "prompt": prompt,
+                "size": size,
+                "frame_count": frames,
+            })
+            LOG.info("Wan shot %s / %s: %ss at %s", job_id, shot_id, duration, size)
+            with self._lock:
+                result = subprocess.run(
+                    command,
+                    cwd=str(WAN_REPO_DIR),
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=int(os.environ.get("STUDIOVOICE_VIDEO_TIMEOUT", "14400")),
+                )
+            if result.returncode != 0:
+                tail = (result.stderr or result.stdout or "Unknown Wan inference error")[-5000:]
+                raise RuntimeError(f"Wan inference failed (exit {result.returncode}): {tail}")
+            if not output_path.is_file() or output_path.stat().st_size < 1024:
+                raise RuntimeError("Wan completed without producing a valid scene clip.")
+            stored = save_intermediate_clip(job_id, scene_id, shot_id, output_path)
+
+        complete_shot(
+            job_id, scene_id, shot_id, stored["uri"],
+            __import__("time").monotonic() - started, stored["size_bytes"],
+        )
+
+    def process_production_assembly(self, event: dict[str, Any]) -> None:
+        job_id = str(event.get("job_id", ""))
+        job = project_database.get_job(job_id)
+        if not job or job.get("engine") != "ai":
+            raise ValueError("AI production assembly job was not found.")
+        if job.get("status") == "completed":
+            return
+        assemble_production(job_id)
+
     def callback(self, message) -> None:
         try:
             event = json.loads(message.data.decode("utf-8"))
+            if event.get("engine") == "ai" and event.get("job_type") == "production_shot":
+                self.process_production_shot(event)
+                message.ack()
+                return
+            if event.get("engine") == "ai" and event.get("job_type") == "production_assemble":
+                self.process_production_assembly(event)
+                message.ack()
+                return
             if event.get("job_type") != "video_generation":
                 message.ack()
                 return
@@ -253,10 +364,13 @@ class WanVideoWorker:
                 event = json.loads(message.data.decode("utf-8"))
                 job_id = str(event.get("job_id", ""))
                 if job_id:
-                    update_media_job(job_id, {
-                        "status": "failed",
-                        "error": str(exc)[-2000:],
-                    })
+                    if event.get("job_type") in {"production_shot", "production_assemble"}:
+                        fail_production(job_id, str(exc), retryable=True)
+                    else:
+                        update_media_job(job_id, {
+                            "status": "failed",
+                            "error": str(exc)[-2000:],
+                        })
                 message.ack()
             except Exception:
                 LOG.exception("Could not persist video job failure; requesting retry")
