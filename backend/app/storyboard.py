@@ -17,9 +17,25 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\S+", text.strip())
 
 
-def _chunks(text: str, max_words: int) -> list[str]:
+def _chunks(text: str, max_words: int, max_chars: int = 2400) -> list[str]:
     words = _words(text)
-    return [" ".join(words[i:i + max_words]) for i in range(0, len(words), max_words)] or [""]
+    result: list[str] = []
+    current: list[str] = []
+    current_chars = 0
+    for word in words:
+        parts = [word[i:i + max_chars] for i in range(0, len(word), max_chars)] if len(word) > max_chars else [word]
+        for part in parts:
+            extra = len(part) + (1 if current else 0)
+            if current and (len(current) >= max_words or current_chars + extra > max_chars):
+                result.append(" ".join(current))
+                current = []
+                current_chars = 0
+                extra = len(part)
+            current.append(part)
+            current_chars += extra
+    if current:
+        result.append(" ".join(current))
+    return result or [""]
 
 
 def build_storyboard(script: str, shot_duration: int = 8, max_shots: int = 1200) -> dict[str, Any]:
@@ -38,7 +54,7 @@ def build_storyboard(script: str, shot_duration: int = 8, max_shots: int = 1200)
             current = {
                 "scene_id": f"scene-{len(scenes) + 1:04d}",
                 "scene_index": len(scenes) + 1,
-                "heading": segment["text"],
+                "heading": segment["text"][:500],
                 "segments": [],
             }
         elif segment["kind"] == "transition":
