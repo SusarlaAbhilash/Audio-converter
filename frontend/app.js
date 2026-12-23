@@ -208,6 +208,7 @@ $("referenceUploadForm").addEventListener("submit", uploadReference);
 $("generateVideoBtn").addEventListener("click", generateVideo);
 $("videoUpload").addEventListener("change", (e) => uploadMedia(e, "video"));
 $("audioUpload").addEventListener("change", (e) => uploadMedia(e, "audio"));
+$("sceneImageUpload").addEventListener("change", uploadSceneArtwork);
 
 document.querySelectorAll('input[name="assetSource"]').forEach((radio) => {
   radio.addEventListener("change", () => {
@@ -489,6 +490,42 @@ async function pollVideoJob(jobId) {
     }catch(e){if(tries<720)setTimeout(poll,9000);else status("videoJobStatus",e.message,true);}
   };await poll();
 }
+
+async function uploadSceneArtwork(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const inputElement = event.target;
+  inputElement.disabled = true;
+  status("sceneImageUploadStatus", "Preparing secure scene-art upload…");
+  try {
+    const session = await api("/api/projects/" + encodeURIComponent(projectId()) + "/media/upload-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        content_type: file.type || "application/octet-stream",
+        size_bytes: file.size,
+        media_type: "image",
+        title: file.name
+      })
+    });
+    await uploadToCloudStorage(session.upload_url, file, session.content_type, (fraction) => {
+      status("sceneImageUploadStatus", "Uploading scene artwork · " + Math.round(fraction * 100) + "%");
+    });
+    await api("/api/projects/" + encodeURIComponent(projectId()) + "/media/" +
+      encodeURIComponent(session.asset_id) + "/complete-upload", { method: "POST" });
+    await loadProductionOptions();
+    $("productionBackgroundSelect").value = session.asset_id;
+    status("sceneImageUploadStatus", "Scene artwork saved to this project and selected as the production background.");
+    await loadCounters();
+  } catch (error) {
+    status("sceneImageUploadStatus", error.message, true);
+  } finally {
+    inputElement.disabled = false;
+    inputElement.value = "";
+  }
+}
+
 async function uploadMedia(event,type) {
   const file=event.target.files?.[0];if(!file)return;
   const scriptText=type==="audio"?$("audioScriptAttachment").value:"";
