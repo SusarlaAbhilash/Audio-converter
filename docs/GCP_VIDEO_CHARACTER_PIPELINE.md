@@ -117,6 +117,34 @@ Target output: 16:9 MP4, H.264 video and AAC audio, with 24 fps timeline. Source
 - GPU worker is private, authenticated, observable, and can be stopped when no jobs are running.
 - Test and record model name/version, GPU type, resolution, clip duration, generation time and peak VRAM for every acceptance sample.
 
-## Important current-state note
+## Current implementation status
 
-The repository currently implements screenplay parsing, voice assignment and WAV rendering with Mithi v1 Edge. It does **not yet** implement the GCP worker, character image generation, scene video generation, character animation, asynchronous video jobs, or MP4 export. Those are the next implementation milestones; this document is the approved target architecture, not a feature-completion claim.
+### Implemented in the repository
+
+- FastAPI endpoints for screenplay parsing, voice assignments, Mithi WAV rendering, and voice previews.
+- GCP durable media-job submission using Cloud Storage job manifests and Pub/Sub dispatch.
+- `POST /api/characters/design` queues an original FLUX.1 schnell cinematic portrait job.
+- `GET /api/media-jobs/{job_id}` exposes durable job status and progress.
+- The private GPU worker loads FLUX.1 schnell, creates 1–4 realistic portrait candidates, saves PNGs and records the generation prompt and seed with each candidate.
+- The Character Lab UI displays generated candidates and supports approval.
+- `POST /api/characters/design/{job_id}/approve` saves a canonical character record and chosen image reference in the private bucket.
+- `GET /api/media-jobs/{job_id}/assets/{asset_index}` streams a generated image through the API from the private bucket.
+- Dockerfiles exist for the API, private Mithi CPU speech worker and CUDA GPU character worker.
+- A GCP bootstrap script creates the private bucket, Pub/Sub topic/subscription, Artifact Registry repository and separate API, speech and GPU service accounts with scoped IAM grants.
+- The Mithi HTTP service supports bearer-token authentication for private GCP access.
+
+### Still to implement
+
+- Wan 2.2 cinematic scene/video inference worker.
+- EchoMimicV3 speaking-character animation worker and a tested Telugu/Indic audio adapter.
+- Screenplay-to-storyboard planning, multi-shot scene rendering and identity/wardrobe reference conditioning across clips.
+- Character close-up/full-body/expression/costume sheet generation and character/project browsing/editing UI.
+- Scene timeline editor, transitions, camera movement controls, subtitles, ambience, Foley and music tracks.
+- FFmpeg compositing and final MP4 export.
+- Production persistence for project/scene metadata, user authentication/authorization, job cancellation, retry policy and render lifecycle controls.
+
+### Verification boundary
+
+GitHub CI covers Python compilation and mocked backend behavior, frontend JavaScript syntax, and shell syntax. It does **not** execute FLUX inference, download model weights, create GCP resources, validate IAM/networking, or confirm actual generated image quality. The character flow is implemented in source code but still requires deployment into the user's GCP project and an end-to-end GPU acceptance run. No cloud resources have been created by the commits themselves.
+
+The FLUX worker must be tested with the actual provisioned GCP GPU and model revision before describing generation speed or quality as verified. Wan/EchoMimic video, Telugu lip-sync and MP4 export remain future milestones.
