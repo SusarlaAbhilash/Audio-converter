@@ -200,12 +200,16 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             },
         )
 
-    # Temporary shot clips are not library assets. Remove them after final output
-    # is safely stored, so temporary renders do not consume the user's media quota.
+    # Commit the final output ID in Firestore before deleting any shot checkpoints.
+    # If this update fails, all intermediate shots remain available for a retry.
+    completed = finish_production(job_id, media)
+
+    # Temporary shot clips are not library assets. Remove them only after the
+    # completed job and final media record are durable. Lifecycle expiry is fallback.
     for blob in bucket.list_blobs(prefix=temporary_prefix):
         try:
             blob.delete()
         except Exception:
             pass
 
-    return finish_production(job_id, media)
+    return completed
