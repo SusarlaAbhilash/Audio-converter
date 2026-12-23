@@ -487,3 +487,38 @@ def find_media(uid: str, asset_id: str) -> tuple[str, dict[str, Any]]:
                 continue
             raise
     raise UserStorageError("Media item was not found.")
+
+
+def signed_media_url(uid: str, project_id: str, asset_id: str, download: bool = False) -> dict[str, Any]:
+    """Issue a short-lived V4 URL only after checking the media owner manifest."""
+    from datetime import timedelta
+    import google.auth
+    from google.auth.transport.requests import Request
+
+    record = get_media(uid, project_id, asset_id)
+    blob = _bucket().blob(record["object_name"])
+    try:
+        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if not credentials.valid or not getattr(credentials, "token", None):
+            credentials.refresh(Request())
+        service_account_email = getattr(credentials, "service_account_email", None)
+        if not service_account_email:
+            service_account_email = getattr(credentials, "_service_account_email", None)
+        if not service_account_email:
+            raise UserStorageError("The API runtime identity cannot sign temporary media URLs.")
+        url = blob.generate_signed_url(
+            version="v4",
+            expiration=timedelta(minutes=10),
+            method="GET",
+            service_account_email=service_account_email,
+            access_token=credentials.token,
+            response_disposition=(
+                "attachment; filename*=UTF-8''" + __import__("urllib.parse", fromlist=["quote"]).quote(record["filename"])
+                if download else None
+            ),
+        )
+        return {"url": url, "expires_in": 600, "content_type": record["content_type"], "filename": record["filename"]}
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not create a temporary media URL: {exc}") from exc
