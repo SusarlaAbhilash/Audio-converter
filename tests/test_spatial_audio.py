@@ -107,3 +107,19 @@ def test_bus_sound_moves_from_left_to_right_in_5_1(tmp_path: Path):
     end_right = np.sqrt(np.mean(end[:, 1] ** 2 + end[:, 5] ** 2))
     assert start_left > start_right * 4
     assert end_right > end_left * 4
+
+
+def test_optional_lfe_send_routes_filtered_low_frequency_effects(tmp_path: Path):
+    rumble = make_wav(tmp_path / "rumble.wav", seconds=1.0, frequency=60)
+    surround = tmp_path / "rumble-51.wav"
+    stereo = tmp_path / "rumble-stereo.wav"
+    render_spatial_audio_mix(
+        [{"source_path": str(rumble), "mode": "point", "from_azimuth": 0,
+          "to_azimuth": 0, "lfe_send": 1.0}],
+        1.0, surround, stereo, tmp_path / "work",
+    )
+    with wave.open(str(surround), "rb") as rendered:
+        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
+        samples = samples.reshape(-1, 6).astype(np.float32)
+    lfe_rms = np.sqrt(np.mean(samples[:, 3] ** 2))
+    assert lfe_rms > 0
