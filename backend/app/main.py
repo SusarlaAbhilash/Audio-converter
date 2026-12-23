@@ -1,12 +1,13 @@
 from __future__ import annotations
 import io
+import os
 import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile, Depends
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,6 +19,9 @@ from .lexicon import entries, upsert, delete, seed_lexicon
 from .speech.maya_http import LocalTTSHTTP
 from .renderer import render_screenplay
 from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset, approve_character_design
+from .auth import get_current_user
+from . import user_storage
+from .workspace import router as workspace_router
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -46,6 +50,7 @@ class RenderRequest(BaseModel):
     language: str = Field(default="en", pattern="^(en|te)$")
     pause_ms: int = Field(default=450, ge=0, le=3000)
     include_narration: bool = True
+    project_id: str = Field(default="default", min_length=1, max_length=80, pattern="^[A-Za-z0-9_-]+$")
 
 
 
@@ -54,6 +59,7 @@ class CharacterDesignRequest(BaseModel):
     description: str = Field(min_length=20, max_length=4000)
     candidate_count: int = Field(default=4, ge=1, le=4)
     project_id: str = Field(default="default", min_length=1, max_length=80, pattern="^[A-Za-z0-9_-]+$")
+    visual_style: str = Field(default="realistic", pattern="^(realistic|3d|2d)$")
 
 
 class CharacterApprovalRequest(BaseModel):
@@ -72,6 +78,19 @@ class VoicePreviewRequest(BaseModel):
     voice_id: str = Field(min_length=1, max_length=64)
     language: str = Field(pattern="^(en|te)$")
     text: str | None = Field(default=None, max_length=1200)
+
+
+@app.get("/api/config")
+def public_config():
+    return {
+        "firebase": {
+            "apiKey": os.environ.get("STUDIOVOICE_FIREBASE_API_KEY", ""),
+            "authDomain": os.environ.get("STUDIOVOICE_FIREBASE_AUTH_DOMAIN", ""),
+            "projectId": os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
+            "appId": os.environ.get("STUDIOVOICE_FIREBASE_APP_ID", ""),
+        },
+        "auth_required": os.environ.get("STUDIOVOICE_AUTH_DISABLED", "").lower() != "true",
+    }
 
 
 @app.get("/api/health")
@@ -209,7 +228,7 @@ def get_audio(job_id: str, download: bool = False):
 
 
 @app.post("/api/characters/design", status_code=202)
-def create_character_design(request: CharacterDesignRequest):
+def create_character_design(request: CharacterDesignRequest, user: dict = Depends(get_current_user)):
     """Queue original realistic cinematic character artwork on the GCP GPU worker."""
     try:
         job = submit_character_design(
@@ -217,6 +236,8 @@ def create_character_design(request: CharacterDesignRequest):
             description=request.description,
             candidate_count=request.candidate_count,
             project_id=request.project_id,
+            owner_uid=user["uid"],
+            visual_style=request.visual_style,
         )
     except MediaJobError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -230,9 +251,9 @@ def create_character_design(request: CharacterDesignRequest):
 
 
 @app.get("/api/media-jobs/{job_id}")
-def media_job_status(job_id: str):
+def media_job_status(job_id: str, user: dict = Depends(get_current_user)):
     try:
-        job = get_media_job(job_id)
+        job = get_media_job(job_id, owner_uid=user["uid"])
     except MediaJobError as exc:
         status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() else 503
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -240,9 +261,9 @@ def media_job_status(job_id: str):
 
 
 @app.get("/api/media-jobs/{job_id}/assets/{asset_index}")
-def media_job_asset(job_id: str, asset_index: int):
+def media_job_asset(job_id: str, asset_index: int, user: dict = Depends(get_current_user)):
     try:
-        job = get_media_job(job_id)
+        job = get_media_job(job_id, owner_uid=user["uid"])
         assets = job.get("assets", [])
         if job.get("status") != "completed" or asset_index < 0 or asset_index >= len(assets):
             raise HTTPException(status_code=404, detail="Media asset not found.")
@@ -255,9 +276,9 @@ def media_job_asset(job_id: str, asset_index: int):
 
 
 @app.post("/api/characters/design/{job_id}/approve")
-def approve_character(request: CharacterApprovalRequest, job_id: str):
+def approve_character(request: CharacterApprovalRequest, job_id: str, user: dict = Depends(get_current_user)):
     try:
-        return approve_character_design(job_id, request.asset_index)
+        return approve_character_design(job_id, request.asset_index, owner_uid=user["uid"])
     except MediaJobError as exc:
         status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() or "does not exist" in str(exc).lower() else 409
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -289,5 +310,7 @@ def remove_pronunciation(term: str, language: str):
 def index():
     return FileResponse(FRONTEND / "index.html")
 
+
+app.include_router(workspace_router)
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
