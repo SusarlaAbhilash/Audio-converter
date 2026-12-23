@@ -201,6 +201,12 @@ def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> 
         if not project_snapshot.exists:
             raise DatabaseError("Project was not found while deleting media.")
 
+        # Firestore does not cascade-delete subcollections. Read their documents
+        # inside this transaction so the media record, text chunks and quota
+        # counters are committed or rolled back together.
+        script_chunks = list(
+            media_document.collection("scriptChunks").stream(transaction=transaction)
+        )
         media_record = media_snapshot.to_dict() or {}
         project_record = project_snapshot.to_dict() or {}
         user_record = user_snapshot.to_dict() if user_snapshot.exists else {}
@@ -209,6 +215,8 @@ def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> 
         user_used = max(0, int(user_record.get("storage_bytes", 0)) - size_bytes)
         timestamp = now()
 
+        for chunk in script_chunks:
+            transaction.delete(chunk.reference)
         transaction.delete(media_document)
         transaction.update(project_document, {
             "storage_bytes": project_used,
@@ -221,12 +229,7 @@ def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> 
         }, merge=True)
         return {"deleted": True, "quota_bytes_released": size_bytes}
 
-    result = apply(db.transaction())
-    # Firestore does not cascade-delete subcollections. Run this cleanup even
-    # when the parent is already gone so a retry can finish any prior cleanup.
-    for chunk in media_document.collection("scriptChunks").stream():
-        chunk.reference.delete()
-    return result
+    return apply(db.transaction())
 def save_character(uid: str, project_id: str, character: dict[str, Any]) -> None:
     ref = project_ref(uid, project_id).collection("characters").document(_id(character["character_id"], "character ID"))
     ref.set({**character, "updated_at": now()})
