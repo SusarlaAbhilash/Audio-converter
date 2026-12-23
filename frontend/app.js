@@ -28,7 +28,8 @@ document.getElementById('sampleBtn').addEventListener('click', () => { input.val
 document.getElementById('scriptFile').addEventListener('change', importScriptFile);
 document.getElementById('parseBtn').addEventListener('click', parseScript);
 document.getElementById('renderBtn').addEventListener('click', renderAudio);
-document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);\ndocument.getElementById('characterDesignForm').addEventListener('submit', submitCharacterDesign);
+document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);
+document.getElementById('characterDesignForm').addEventListener('submit', submitCharacterDesign);
 
 async function api(url, options={}) {
   const response = await fetch(url, options);
@@ -201,7 +202,7 @@ async function renderAudio() {
     const assigned=assignments[speaker]?.voices?.[language];
     if(!assigned) return showStatus(`Choose a ${language==='en'?'English':'Telugu'} voice for ${speaker}.`,true);
   }
-  renderBtn.disabled=true;renderBtn.textContent='Generating…';showStatus('Sending dialogue blocks to the local speech model. Long scripts may take time.');
+  renderBtn.disabled=true;renderBtn.textContent='Generating…';showStatus('Sending dialogue blocks to the GCP speech service. Long scripts may take time.');
   try{
     const result=await api('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({script:input.value,assignments,language,pause_ms:Number(document.getElementById('pauseMs').value),include_narration:document.getElementById('includeNarration').checked})});
     const player=document.getElementById('audioPlayer');player.src=result.file;
@@ -226,7 +227,7 @@ async function loadLexicon(){
   }catch(error){document.getElementById('lexiconCount').textContent='Unavailable';}
 }
 async function savePronunciation(event){event.preventDefault();
-  try{await api('/api/lexicon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({term:document.getElementById('lexTerm').value,language:document.getElementById('lexLanguage').value,spoken_form:document.getElementById('lexSpoken').value})});event.target.reset();loadLexicon();showStatus('Pronunciation saved to the local dictionary.');}
+  try{await api('/api/lexicon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({term:document.getElementById('lexTerm').value,language:document.getElementById('lexLanguage').value,spoken_form:document.getElementById('lexSpoken').value})});event.target.reset();loadLexicon();showStatus('Pronunciation saved to the StudioVoice dictionary.');}
   catch(error){showStatus(error.message,true);}
 }
 restoreLocalState();checkHealth();setInterval(checkHealth,10000);loadLexicon();
