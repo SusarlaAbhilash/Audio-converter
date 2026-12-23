@@ -35,13 +35,9 @@ The bootstrap script enables required APIs, creates a private bucket with unifor
 
 ## 2. Build the application and worker images
 
-Create an Artifact Registry repository once:
+The bootstrap script creates the Artifact Registry repository and grants the speech/GPU VM identities permission to pull images. Authenticate Docker:
 
 ```bash
-gcloud artifacts repositories create studiovoice \
-  --repository-format=docker --location="$GCP_REGION" \
-  --description="StudioVoice service images"
-
 gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev"
 ```
 
@@ -68,7 +64,19 @@ The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the curren
 
 ## 3. Deploy the API
 
-Set the TTS worker's private address and shared bearer token before deploying the API. Store the token in Secret Manager and grant the API service account permission to access that secret.
+Create a high-entropy speech-worker token, store it in Secret Manager, and grant the API service account access to that one secret:
+
+```bash
+gcloud secrets create studiovoice-tts-token --replication-policy=automatic
+read -rsp "Paste a new TTS bearer token: " STUDIOVOICE_TTS_TOKEN; echo
+printf '%s' "$STUDIOVOICE_TTS_TOKEN" | gcloud secrets versions add studiovoice-tts-token --data-file=-
+unset STUDIOVOICE_TTS_TOKEN
+gcloud secrets add-iam-policy-binding studiovoice-tts-token \
+  --member="serviceAccount:studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+```
+
+Set the TTS worker's private address and token secret before deploying the API.
 
 ```bash
 gcloud run deploy studiovoice-api \
@@ -84,13 +92,17 @@ The app is intentionally deployed without public unauthenticated access. Put it 
 
 ## 4. Run the private CPU speech worker
 
-Run the speech image on a private CPU VM or an appropriately networked private container service. Provide:
-- `STUDIOVOICE_TTS_TOKEN`: the same high-entropy token configured in Secret Manager for the API.
-- `STUDIOVOICE_TTS_HOST=0.0.0.0` inside the container.
-- A private-only firewall rule that allows port 8080 from the API's network identity/range.
-- A service account with access to download the Mithi model at build time (the included image already contains the model) and no unnecessary project-wide roles.
+Run the speech image on a private CPU VM. Attach the `studiovoice-speech` service account created by bootstrap, and make the VM reachable from the Cloud Run VPC egress path using private IP only. On the VM, set `PRIVATE_IP` to its internal address and provide the speech token from Secret Manager through a protected startup script/environment file:
 
-The speech container refuses non-loopback binding unless a token is configured. It checks the bearer token for both health and synthesis requests.
+```bash
+docker run -d --name studiovoice-speech --restart unless-stopped \
+  -p "$PRIVATE_IP:8080:8080" \
+  -e STUDIOVOICE_TTS_HOST=0.0.0.0 \
+  -e STUDIOVOICE_TTS_TOKEN="$STUDIOVOICE_TTS_TOKEN" \
+  "$REGISTRY/speech:latest"
+```
+
+Create a private firewall rule allowing TCP 8080 only from the API's VPC connector/egress range. The speech container refuses non-loopback binding without a token and checks the bearer token for both health and synthesis requests.
 
 ## 5. Provision the GPU character worker
 
@@ -102,7 +114,7 @@ Google's GPU region/zone matrix has listed G4 availability in India (including M
 
 The worker container requires:
 - NVIDIA driver and NVIDIA Container Toolkit configured on the VM.
-- Attached GPU worker service account.
+- Attached GPU worker service account (also granted Artifact Registry reader by bootstrap).
 - `GOOGLE_CLOUD_PROJECT` and `STUDIOVOICE_GCS_BUCKET`.
 - `STUDIOVOICE_MEDIA_SUBSCRIPTION` set to the subscription created above.
 - `HF_TOKEN` only if access to the chosen model weights requires it.
