@@ -152,8 +152,9 @@ def test_complete_shot_commits_atomic_checkpoint_and_advances_once(monkeypatch):
     monkeypatch.setattr(project_database, "get_job", lambda job_id: {
         "job_id": job_id, "status": "processing"
     })
-    def fake_checkpoint(job_id, scene_id, shot_id, clip_uri, render_seconds, size_bytes):
+    def fake_checkpoint(job_id, scene_id, shot_id, clip_uri, render_seconds, size_bytes, worker_id=None):
         captured.update({
+            "worker_id": worker_id,
             "job_id": job_id, "scene_id": scene_id, "shot_id": shot_id,
             "clip_uri": clip_uri, "render_seconds": render_seconds, "size_bytes": size_bytes,
         })
