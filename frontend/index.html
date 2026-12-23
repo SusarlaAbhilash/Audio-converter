@@ -120,14 +120,14 @@
         <div class="production-controls">
           <label>Production engine
             <select id="productionEngine">
-              <option value="conventional">Conventional Cinema · No generative AI</option>
+              <option value="conventional">Conventional Cinema · Blender 3D + 2D/2.5D</option>
               <option value="ai">AI Cinema · Wan 2.2 + generated visuals</option>
             </select>
           </label>
           <label>Visual style
             <select id="productionVisualStyle">
               <option value="realistic">Realistic human characters</option>
-              <option value="3d">3D animated characters</option>
+              <option value="3d">3D animated characters · rigged Blender actors</option>
               <option value="2d">2D illustrated characters</option>
             </select>
           </label>
@@ -185,7 +185,7 @@
           <p class="audio-format-note">A standard 5.1 soundtrack has no height speakers. Rain can be spread through the front and surround speakers, but true overhead placement needs a separate Atmos / height-channel format such as 5.1.2. Stereo files are kept as stereo beds unless you choose a mono spatial cue.</p>
         </section>
         <div id="sceneImageUploadStatus" class="render-status" role="status" aria-live="polite"></div>
-        <div id="productionEngineNote" class="engine-note">Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.</div>
+        <div id="productionEngineNote" class="engine-note">Conventional Cinema does not call FLUX or Wan. It uses Blender to build consistent procedural 3D actors with an armature, keyframed body gestures, approximate text-timed mouth movement, 3D lighting, environments and cinematic camera moves. Character descriptions and screenplay speakers drive casting. Uploaded scene art can be used as a 3D backdrop. 2D/2.5D modes remain available. Mouth movement is not phoneme-accurate lip-sync.</div>
         <div class="production-actions">
           <button id="startProductionBtn" class="primary" type="button">Create storyboard & start movie <span>→</span></button>
           <span id="productionSubmitStatus" class="render-status" role="status" aria-live="polite"></span>
