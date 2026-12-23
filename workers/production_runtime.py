@@ -212,11 +212,16 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         # Both switchable audio programmes are always present, even when the
         # project has no dialogue/music/SFX selected (in that case they are silent).
         final_path = work / f"studiovoice-{job_id}.mp4"
+        has_subtitles = subtitles.stat().st_size > 0
         command = [
             "ffmpeg", "-y",
             "-i", str(silent_movie),
             "-i", str(surround_master),
             "-i", str(stereo_master),
+        ]
+        if has_subtitles:
+            command.extend(["-i", str(subtitles)])
+        command.extend([
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-map", "2:a:0",
@@ -237,10 +242,9 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             "-metadata:s:a:1", "language=eng",
             "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
             "-disposition:a:1", "0",
-        ]
-        has_subtitles = subtitles.stat().st_size > 0
+        ])
         if has_subtitles:
-            command.extend(["-i", str(subtitles), "-map", "3:s:0", "-c:s", "mov_text"])
+            command.extend(["-map", "3:s:0", "-c:s", "mov_text"])
         command.extend([
             "-t", f"{total_movie_seconds:.3f}",
             "-movflags", "+faststart",
