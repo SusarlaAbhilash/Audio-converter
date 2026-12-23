@@ -9,7 +9,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | API + web UI | Cloud Run CPU service | Firebase login, screenplay parsing, project API, job submission and progress |
 | Database | Firestore Native | Project, screenplay, character, media, scene/shot, job, lease, quota and ETA metadata |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
-| Conventional Cinema worker | Private CPU VM/container | Deterministic image-based 2D/2.5D shots and FFmpeg assembly; no generative AI |
+| Conventional Cinema worker | Private CPU VM/container | Blender procedural 3D actors/environments, 2D/2.5D image shots and FFmpeg assembly; no generative video AI |
 | Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original character artwork |
 | AI Cinema worker | Private GPU Compute Engine VM | Wan 2.2 text/image-to-video shots and shared MP4 assembly |
 | Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
@@ -63,6 +63,17 @@ Build and push the GPU character worker image:
 gcloud builds submit --tag "$REGISTRY/character-gpu:latest" --file workers/gpu/Dockerfile .
 gcloud builds submit --tag "$REGISTRY/video-gpu:latest" --file workers/gpu/video.Dockerfile .
 gcloud builds submit --tag "$REGISTRY/conventional:latest" --file workers/conventional/Dockerfile .
+
+The Conventional Cinema image now installs headless Blender, FFmpeg and Mesa software-rendering libraries. For a small CPU worker, start with conservative render settings and tune after the first accepted sample:
+
+```bash
+STUDIOVOICE_3D_RESOLUTION_PERCENT=75
+STUDIOVOICE_3D_EEVEE_SAMPLES=16
+STUDIOVOICE_3D_THREADS=2
+STUDIOVOICE_3D_SHOT_TIMEOUT=3600
+```
+
+These are worker environment variables (set them on the existing container alongside its current environment, not as shell-only values during deployment). The default renderer is 100% resolution, 24 EEVEE samples and four threads. A 3D render can take longer than the previous 2D/2.5D animatic path.
 ```
 
 The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the current G2/G4 driver guidance) plus the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
@@ -268,7 +279,7 @@ docker run -d --name studiovoice-conventional --restart unless-stopped \
   "$REGISTRY/conventional:latest"
 ```
 
-The conventional renderer creates deterministic image-based 2D/2.5D animatic shots from uploaded character/scene artwork and FFmpeg camera movement. It does not call FLUX, Wan or another generative image/video model. It is not yet a rigged photorealistic 3D performance renderer: actual walking, facial performance and full 3D movement need rigged 3D models and authored animation clips. The UI requires uploaded character/background images for good continuity.
+The conventional renderer supports a true Blender-based 3D mode alongside its existing 2D/2.5D modes. In 3D mode it builds procedural stylized humanoid meshes with an armature, stable styling from saved character profiles, keyframed idle/walk/dialogue gestures, coarse text-timed mouth shapes, procedural indoor/outdoor environments, cinematic camera moves, depth of field and key/fill/rim lighting. Uploaded scene artwork can be used as a 3D backdrop. This path does not call FLUX or Wan and needs no NVIDIA GPU; it does require Blender in the worker image. The actors are procedural stylized meshes, not photorealistic sculpted humans, mocap-retargeted performances or phoneme-accurate lip-sync. Use a short sample render to size CPU, memory and scratch storage before long productions.
 
 Build the Wan video worker if you have enabled AI Cinema:
 
@@ -334,7 +345,7 @@ Keep permanent user media under the account quotas, and do not enable object ver
 
 ### Current implementation boundaries
 
-- Conventional Cinema is a no-generative-AI image-based 2D/2.5D animatic renderer. It is not a ready-made full 3D rig/actor performance system.
+- Conventional Cinema has Blender procedural 3D actors and environments plus 2D/2.5D modes. It remains a stylized procedural renderer: detailed scanned/sculpted characters, imported-rig retargeting, motion capture, physical hair/cloth and phoneme-accurate lip-sync are not included.
 - AI Cinema uses Wan 2.2 for individual storyboard shots; FLUX character generation can be used for project character design. AI Cinema requires the GPU worker and separate model disk.
 - Both paths share scene/shot storyboards, durable job progress, ETA, final MP4 assembly and cloud libraries.
 - Dialogue text is placed into subtitles. To include spoken dialogue in the final movie, first render or upload a soundtrack WAV in Audio Studio and select it in the production panel. The current pipeline does not yet synthesize and time-align every screenplay line into per-shot audio automatically.
