@@ -420,7 +420,11 @@ class WanVideoWorker:
                                 job_id, str(failed_event.get("scene_id", "")),
                                 str(failed_event.get("shot_id", "")), self.worker_id
                             )
-                        fail_production(job_id, str(exc), retryable=True)
+                        fail_production(
+                            job_id, str(exc), retryable=True,
+                            scene_id=str(failed_event.get("scene_id", "")) if failed_event.get("job_type") == "production_shot" else None,
+                            shot_id=str(failed_event.get("shot_id", "")) if failed_event.get("job_type") == "production_shot" else None,
+                        )
                     else:
                         update_media_job(job_id, {
                             "status": "failed",
