@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,17 @@ class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     script: str | None = Field(default=None, max_length=500_000)
     assignments: dict[str, dict[str, Any]] | None = None
+
+
+
+
+class UploadSessionRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+    content_type: str = Field(min_length=1, max_length=120)
+    size_bytes: int = Field(gt=0, le=2 * 1024 * 1024 * 1024)
+    media_type: str = Field(pattern=r"^(audio|video|image|document)$")
+    title: str = Field(default="", max_length=180)
+    script_text: str = Field(default="", max_length=500_000)
 
 
 class VideoRequest(BaseModel):
@@ -121,6 +132,41 @@ async def upload_media(
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     finally:
         await file.close()
+
+
+
+
+@router.post("/projects/{project_id}/media/upload-session", status_code=201)
+def create_media_upload_session(
+    project_id: str,
+    request: UploadSessionRequest,
+    http_request: Request,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        return user_storage.create_resumable_upload_session(
+            user["uid"],
+            project_id,
+            request.filename,
+            request.content_type,
+            request.size_bytes,
+            request.media_type,
+            request.title,
+            request.script_text,
+            http_request.headers.get("origin"),
+        )
+    except user_storage.UserStorageError as exc:
+        status = 413 if "limit" in str(exc).lower() or "size" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/media/{asset_id}/complete-upload", status_code=201)
+def finalize_media_upload(project_id: str, asset_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.complete_resumable_upload(user["uid"], project_id, asset_id)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}/media")
