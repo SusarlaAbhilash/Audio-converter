@@ -166,6 +166,8 @@ def submit_production(
     default_shot_seconds = (
         float(os.environ.get("STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE", "240"))
         if engine == "ai"
+        else float(os.environ.get("STUDIOVOICE_3D_SECONDS_PER_SHOT_ESTIMATE", "300"))
+        if visual_style == "3d"
         else float(os.environ.get("STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE", "45"))
     )
     assembly_estimate = max(60.0, storyboard["shot_count"] * 1.5)
