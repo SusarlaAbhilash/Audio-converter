@@ -33,6 +33,7 @@ def render_blender_3d_shot(
     destination: str | Path,
     character_profiles: dict[str, dict[str, Any]] | None = None,
     actor_names: list[str] | None = None,
+    background_image: str | None = None,
 ) -> Path:
     if orientation not in {"landscape", "portrait"}:
         raise ValueError("3D shot orientation must be landscape or portrait.")
@@ -60,6 +61,7 @@ def render_blender_3d_shot(
         "destination": str(output.resolve()),
         "actor_names": names,
         "character_profiles": character_profiles or {},
+        "background_image": background_image,
         "resolution_percentage": max(50, min(100, int(os.environ.get("STUDIOVOICE_3D_RESOLUTION_PERCENT", "100")))),
         "samples": max(8, min(96, int(os.environ.get("STUDIOVOICE_3D_EEVEE_SAMPLES", "24")))),
         "threads": max(1, min(16, int(os.environ.get("STUDIOVOICE_3D_THREADS", "4")))),
