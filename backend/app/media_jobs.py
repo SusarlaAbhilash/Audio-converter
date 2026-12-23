@@ -193,7 +193,7 @@ def download_media_asset(asset_name: str) -> tuple[bytes, str]:
 
 def approve_character_design(job_id: str, asset_index: int, owner_uid: str | None = None) -> dict[str, Any]:
     """Persist the selected portrait as the stable canonical character reference."""
-    job = get_media_job(job_id, owner_uid=owner_uid)
+    job = get_media_job(job_id, owner_uid=owner_uid) if owner_uid is not None else get_media_job(job_id)
     if job.get("job_type") != "character_design" or job.get("status") != "completed":
         raise MediaJobError("Only a completed character-design job can be approved.")
     assets = job.get("assets", [])
