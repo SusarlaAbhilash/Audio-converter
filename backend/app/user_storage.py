@@ -202,7 +202,9 @@ def upload_media(
         "image": {"image/jpeg", "image/png", "image/webp"},
         "document": {"text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
     }
-    content_type = (content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream").split(";")[0].lower()
+    supplied_type = (content_type or "").split(";")[0].lower()
+    detected_type = mimetypes.guess_type(filename)[0]
+    content_type = detected_type if supplied_type in {"", "application/octet-stream"} and detected_type else (supplied_type or "application/octet-stream")
     if content_type not in allowed[media_type]:
         raise UserStorageError(f"Unsupported {media_type} file format: {content_type}.")
     if media_type == "document" and script_text:
@@ -616,7 +618,6 @@ def create_resumable_upload_session(
             "upload_url": upload_url,
             "method": "PUT",
             "content_type": content_type,
-            "expires_in": 3600,
         }
     except Exception as exc:
         raise UserStorageError(f"Could not create a secure upload session: {exc}") from exc
