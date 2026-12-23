@@ -41,7 +41,10 @@ def test_video_generation_queues_wan_job_for_verified_user(monkeypatch):
     assert captured["duration_seconds"] == 8
 
 
-def test_video_generation_rejects_missing_upload_reference():
+def test_video_generation_rejects_missing_upload_reference(monkeypatch):
+    monkeypatch.setattr(workspace.user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-project")
+    monkeypatch.setenv("STUDIOVOICE_GCS_BUCKET", "studiovoice-test-bucket")
     response = client.post("/api/video/generate", json={
         "project_id": "default",
         "prompt": "A boat moves through heavy rain near a dark coastal lighthouse while the camera tracks beside it.",
