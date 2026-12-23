@@ -75,6 +75,8 @@ gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
   --member="serviceAccount:$API_SA" --role="roles/pubsub.publisher" --quiet
 gcloud pubsub subscriptions add-iam-policy-binding "$SUBSCRIPTION" \
   --member="serviceAccount:$GPU_SA" --role="roles/pubsub.subscriber" --quiet
+gcloud pubsub subscriptions add-iam-policy-binding "$VIDEO_SUBSCRIPTION" \
+  --member="serviceAccount:$GPU_SA" --role="roles/pubsub.subscriber" --quiet
 
 
 # The API identity signs short-lived V4 URLs after verifying a user's ownership.
