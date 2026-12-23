@@ -17,7 +17,7 @@ from .voices import list_voices, get_voice
 from .lexicon import entries, upsert, delete, seed_lexicon
 from .speech.maya_http import LocalTTSHTTP
 from .renderer import render_screenplay
-from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset
+from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset, approve_character_design
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -53,10 +53,10 @@ class CharacterDesignRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=20, max_length=4000)
     candidate_count: int = Field(default=4, ge=1, le=4)
-    project_id: str = Field(default="default", min_length=1, max_length=80)
+    project_id: str = Field(default="default", min_length=1, max_length=80, pattern="^[A-Za-z0-9_-]+$")
 
 
-class PronunciationRequest(BaseModel):
+class CharacterApprovalRequest(BaseModel):\n    asset_index: int = Field(ge=0, le=3)\n\n\nclass PronunciationRequest(BaseModel):
     term: str = Field(min_length=1, max_length=160)
     language: str = Field(pattern="^(en|te)$")
     spoken_form: str = Field(min_length=1, max_length=240)
@@ -246,6 +246,16 @@ def media_job_asset(job_id: str, asset_index: int):
         return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
     except MediaJobError as exc:
         status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+
+@app.post("/api/characters/design/{job_id}/approve")
+def approve_character(request: CharacterApprovalRequest, job_id: str):
+    try:
+        return approve_character_design(job_id, request.asset_index)
+    except MediaJobError as exc:
+        status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() or "does not exist" in str(exc).lower() else 409
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
