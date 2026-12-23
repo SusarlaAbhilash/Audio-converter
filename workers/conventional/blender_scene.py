@@ -405,6 +405,38 @@ def add_environment(scene, background_image=None):
                 height = 3.5 + (i % 3) * 1.6
                 cube("DistantBuilding", (x, 7.5, height / 2), (3.8, 2.0, height), buildings, 0.06)
 
+    if "lighthouse" in context:
+        tower_mat = material("Lighthouse_Stone", (0.62, 0.59, 0.48), 0.86)
+        roof_mat = material("Lighthouse_Roof", (0.12, 0.17, 0.20), 0.55, metallic=0.15)
+        cylinder("Lighthouse_Tower", (7.0, 6.0, 3.0), 0.72, 6.0, tower_mat, vertices=32)
+        cylinder("Lighthouse_Lantern", (7.0, 6.0, 6.15), 0.86, 0.72, glass, vertices=32)
+        cylinder("Lighthouse_Roof", (7.0, 6.0, 6.62), 0.92, 0.22, roof_mat, vertices=32)
+        beacon_mat = bpy.data.materials.new("Lighthouse_Beacon")
+        beacon_mat.use_nodes = True
+        beacon_nodes = beacon_mat.node_tree.nodes
+        beacon_nodes.clear()
+        beacon_output = beacon_nodes.new("ShaderNodeOutputMaterial")
+        beacon_emission = beacon_nodes.new("ShaderNodeEmission")
+        beacon_emission.inputs["Color"].default_value = (1.0, 0.68, 0.28, 1.0)
+        beacon_emission.inputs["Strength"].default_value = 3.0
+        beacon_mat.node_tree.links.new(beacon_emission.outputs["Emission"], beacon_output.inputs["Surface"])
+        cylinder("Lighthouse_Lamp", (7.0, 5.55, 6.15), 0.18, 0.38, beacon_mat, vertices=24)
+
+    if "bus" in context or "coach" in context:
+        bus_body = material("Bus_Paint", (0.62, 0.18, 0.055), 0.42, metallic=0.12)
+        bus_glass = material("Bus_Windows", (0.025, 0.12, 0.18), 0.2, metallic=0.22)
+        rubber = material("Bus_Tires", (0.025, 0.028, 0.032), 0.86)
+        cube("Bus_Body", (4.0, 1.2, 1.55), (5.5, 1.75, 2.25), bus_body, 0.22)
+        cube("Bus_Windows", (4.0, 0.285, 2.02), (4.75, 0.045, 0.82), bus_glass, 0.045)
+        for wheel_x in (2.2, 5.7):
+            bpy.ops.mesh.primitive_torus_add(
+                major_radius=0.33, minor_radius=0.10,
+                location=(wheel_x, 0.22, 0.38), rotation=(math.radians(90), 0, 0),
+            )
+            wheel = bpy.context.object
+            wheel.name = "Bus_Wheel"
+            wheel.data.materials.append(rubber)
+
     if rain:
         rain_mat = material("RainAtmosphere", (0.24, 0.34, 0.44), 0.22, metallic=0.12)
         # Sparse vertical rain streaks: decorative geometry, not a fluid simulation.
@@ -422,8 +454,9 @@ def look_at(obj, point):
 
 
 def setup_camera(shot, orientation, duration, fps, actor_count):
-    close = shot.get("shot_type") == "dialogue_closeup"
-    establishing = shot.get("shot_type") == "establishing"
+    direction = str(shot.get("visual_direction") or shot.get("prompt") or "").lower()
+    close = shot.get("shot_type") == "dialogue_closeup" or "close-up" in direction or "closeup" in direction
+    establishing = shot.get("shot_type") == "establishing" or "wide shot" in direction or "establishing" in direction
     if orientation == "portrait":
         resolution = (720, 1280)
     else:
@@ -431,10 +464,19 @@ def setup_camera(shot, orientation, duration, fps, actor_count):
     bpy.ops.object.empty_add(type="PLAIN_AXES", location=(0, 0, 2.0 if not close else 2.85))
     target = bpy.context.object
     target.name = "CameraFocus"
-    bpy.ops.object.camera_add(location=(0, -11 if establishing else (-6.8 if close else -8.5), 3.2 if close else 3.0))
+    camera_x = 1.1 if "over shoulder" in direction or "over-the-shoulder" in direction else 0.0
+    camera_y = -11 if establishing else (-6.2 if close else -8.5)
+    camera_z = 1.45 if "low angle" in direction else (5.6 if "high angle" in direction else (3.2 if close else 3.0))
+    if "extreme close" in direction:
+        camera_y, lens = -5.0, 95
+    elif establishing:
+        lens = 38
+    else:
+        lens = 78 if close else 58
+    bpy.ops.object.camera_add(location=(camera_x, camera_y, camera_z))
     camera = bpy.context.object
     camera.name = "CinematicCamera"
-    camera.data.lens = 48 if establishing else (78 if close else 58)
+    camera.data.lens = lens
     camera.data.sensor_width = 36
     camera.data.dof.use_dof = True
     camera.data.dof.focus_object = target
