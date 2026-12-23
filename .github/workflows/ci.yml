@@ -12,14 +12,13 @@ jobs:
         python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg for audio integration tests
+      - name: Install FFmpeg and Blender for media integration tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg blender
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python -m pip install --upgrade pip
       - run: pip install -r backend/requirements.txt
       - run: python -m compileall -q backend tools workers
