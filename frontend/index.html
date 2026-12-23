@@ -295,6 +295,11 @@
           <audio id="voicePreviewPlayer" controls></audio>
         </div>
         <div id="renderStatus" class="render-status" aria-live="polite"></div>
+        <div class="production-history">
+          <div class="panel-head"><div><span class="kicker">DURABLE AUDIO JOBS</span><h3>Audio render tasks</h3></div><button id="refreshAudioJobsBtn" class="ghost" type="button">Refresh</button></div>
+          <p class="helper">Accepted WAV jobs continue on the server if you close this page, switch tabs or use another app. Only the explicit Cancel button stops a task.</p>
+          <div id="audioRenderJobs" class="production-history-list"><div class="empty">No audio render tasks yet.</div></div>
+        </div>
         <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Open in Audio Library ↓</a></div>
       </section>
       <section class="panel lexicon-panel">

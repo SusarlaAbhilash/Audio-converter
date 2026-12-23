@@ -5,6 +5,7 @@ const segmentsEl = $("segments");
 const renderBtn = $("renderBtn");
 let parsed = null, voices = [], assignments = {}, currentProject = null, authUser = null;
 let saveTimer = null, savedCharacters = [], productionAudioAssets = [];
+const activeAudioJobPolls = new Set();
 
 const sample = [
   "INT. COASTAL CONTROL ROOM - NIGHT", "",
@@ -204,6 +205,7 @@ function setPage(page) {
   if (page === "video-library") loadLibrary("video");
   if (page === "audio-library") loadLibrary("audio");
   if (page === "video-studio") loadCharacters();
+  if (page === "audio-studio") loadAudioRenderJobs();
 }
 document.querySelectorAll(".nav-tab").forEach((b) => b.addEventListener("click", () => setPage(b.dataset.page)));
 
@@ -233,6 +235,7 @@ async function openProject(id) {
     await loadCharacters(); await loadCounters(); await loadProductionOptions();
     if (input.value.trim()) await parseScript(false);
     await loadProductionHistory();
+    await loadAudioRenderJobs();
   } catch (e) { status("projectSaveStatus", e.message, true); }
 }
 $("projectSelect").addEventListener("change", async (e) => { await saveProject(); await openProject(e.target.value); });
@@ -267,6 +270,7 @@ $("sampleBtn").addEventListener("click", () => { input.value = sample; input.dis
 $("scriptFile").addEventListener("change", importScript);
 $("parseBtn").addEventListener("click", () => parseScript(true));
 $("renderBtn").addEventListener("click", renderAudio);
+$("refreshAudioJobsBtn").addEventListener("click", loadAudioRenderJobs);
 $("lexiconForm").addEventListener("submit", saveLexicon);
 $("characterDesignForm").addEventListener("submit", submitCharacterDesign);
 $("referenceUploadForm").addEventListener("submit", uploadReference);
@@ -395,25 +399,168 @@ async function previewVoice(language, voiceId, button) {
   finally { button.disabled = false; button.textContent = old; }
 }
 async function renderAudio() {
-  if (!parsed) return showToast("Parse the screenplay first.",true);
+  if (!parsed) return showToast("Parse the screenplay first.", true);
   const language = $("outputLanguage").value;
   for (const speaker of parsed.speakers) {
     const has = parsed.segments.some((s) => s.speaker === speaker && (s.kind === "dialogue" || (s.kind === "narration" && $("includeNarration").checked)));
-    if (has && !assignments[speaker]?.voices?.[language]) return showToast("Choose a " + language + " voice for " + speaker + ".",true);
+    if (has && !assignments[speaker]?.voices?.[language]) return showToast("Choose a " + language + " voice for " + speaker + ".", true);
   }
-  renderBtn.disabled = true; renderBtn.textContent = "Generating…";
-  status("renderStatus","Generating speech and saving the WAV to your cloud project…");
+  renderBtn.disabled = true;
+  renderBtn.textContent = "Submitting…";
+  status("renderStatus", "Submitting a durable server-side audio task. You can close StudioVoice after it is accepted.");
   try {
     const result = await api("/api/render", {
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({script:input.value,assignments,language,project_id:projectId(),pause_ms:Number($("pauseMs").value),include_narration:$("includeNarration").checked})
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        script: input.value,
+        assignments,
+        language,
+        project_id: projectId(),
+        pause_ms: Number($("pauseMs").value),
+        include_narration: $("includeNarration").checked
+      })
     });
-    const mediaBase = "/api/projects/" + encodeURIComponent(result.project_id) + "/media/" + encodeURIComponent(result.asset_id) + "/signed-url";
-    const [playUrl, downloadUrl] = await Promise.all([api(mediaBase), api(mediaBase + "?download=true")]);
-    $("audioPlayer").src = playUrl.url; $("downloadLink").href = downloadUrl.url; $("downloadLink").target = "_blank"; $("downloadLink").rel = "noopener";
-    $("audioResult").hidden = false; status("renderStatus","WAV generated and saved to your Audio Library."); await loadCounters();
-  } catch(e) { status("renderStatus",e.message,true); }
-  finally { renderBtn.disabled = false; renderBtn.textContent = "Generate WAV →"; }
+    status("renderStatus", "Audio task accepted. It will continue on the server if you close this page or switch apps. Job ID: " + result.job_id);
+    await loadAudioRenderJobs();
+    watchAudioRenderJob(result.job_id);
+  } catch (error) {
+    status("renderStatus", error.message, true);
+  } finally {
+    renderBtn.disabled = false;
+    renderBtn.textContent = "Generate WAV →";
+  }
+}
+
+function audioRenderJobCard(job) {
+  const card = document.createElement("article");
+  card.className = "production-job-card";
+  card.id = "audio-render-job-" + job.job_id;
+  const top = document.createElement("div");
+  top.className = "production-job-top";
+  const heading = document.createElement("strong");
+  heading.textContent = "Screenplay WAV · " + String(job.language || "").toUpperCase() + " · " + new Date(job.created_at).toLocaleString();
+  const state = document.createElement("span");
+  state.className = "job-status-pill " + (job.status || "queued");
+  state.textContent = job.status || "queued";
+  top.append(heading, state);
+
+  const progress = document.createElement("div");
+  progress.className = "production-progress-track";
+  const bar = document.createElement("div");
+  bar.className = "production-progress-bar";
+  bar.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
+  progress.append(bar);
+
+  const stage = document.createElement("p");
+  stage.className = "production-stage";
+  stage.textContent = job.stage_detail || job.current_stage || "Waiting for the private speech worker.";
+  const details = document.createElement("div");
+  details.className = "production-job-meta";
+  details.textContent = Number(job.segments_total || 0) + " screenplay segments · Job " + job.job_id;
+  card.append(top, progress, stage, details);
+
+  if (job.error) {
+    const error = document.createElement("p");
+    error.className = "error-text";
+    error.textContent = job.error;
+    card.append(error);
+  }
+  const actions = document.createElement("div");
+  actions.className = "production-job-actions";
+  if (job.status === "completed" && job.output_asset_id) {
+    const open = document.createElement("button");
+    open.className = "secondary";
+    open.type = "button";
+    open.textContent = "Open in Audio Library";
+    open.addEventListener("click", () => setPage("audio-library"));
+    actions.append(open);
+  } else if (job.status === "queued" || job.status === "processing") {
+    const cancel = document.createElement("button");
+    cancel.className = "danger-button";
+    cancel.type = "button";
+    cancel.textContent = "Cancel manually";
+    cancel.addEventListener("click", () => cancelAudioRenderJob(job.job_id, cancel));
+    actions.append(cancel);
+  }
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+
+function replaceAudioRenderJob(job) {
+  const old = $("audio-render-job-" + job.job_id);
+  const next = audioRenderJobCard(job);
+  if (old) old.replaceWith(next);
+  else $("audioRenderJobs").prepend(next);
+}
+
+async function loadAudioRenderJobs() {
+  if (!currentProject || !authUser || !projectId()) return;
+  const target = $("audioRenderJobs");
+  if (!target) return;
+  try {
+    const result = await api("/api/audio-jobs?project_id=" + encodeURIComponent(projectId()));
+    target.replaceChildren();
+    if (!result.items?.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No audio render tasks yet.";
+      target.append(empty);
+      return;
+    }
+    result.items.forEach((job) => {
+      target.append(audioRenderJobCard(job));
+      if (job.status === "queued" || job.status === "processing") watchAudioRenderJob(job.job_id);
+    });
+  } catch (error) {
+    target.textContent = error.message;
+  }
+}
+
+async function watchAudioRenderJob(jobId) {
+  if (activeAudioJobPolls.has(jobId)) return;
+  const watchingProjectId = projectId();
+  activeAudioJobPolls.add(jobId);
+  try {
+    while (authUser && projectId() === watchingProjectId) {
+      const result = await api("/api/audio-jobs/" + encodeURIComponent(jobId));
+      const job = result.job;
+      replaceAudioRenderJob(job);
+      if (job.status === "completed" && job.output_asset_id) {
+        const mediaBase = "/api/projects/" + encodeURIComponent(job.project_id) + "/media/" + encodeURIComponent(job.output_asset_id) + "/signed-url";
+        const [playUrl, downloadUrl] = await Promise.all([
+          api(mediaBase),
+          api(mediaBase + "?download=true")
+        ]);
+        $("audioPlayer").src = playUrl.url;
+        $("downloadLink").href = downloadUrl.url;
+        $("downloadLink").target = "_blank";
+        $("downloadLink").rel = "noopener";
+        $("audioResult").hidden = false;
+        status("renderStatus", "WAV generated and saved permanently to the Audio Library.");
+        await loadCounters();
+        break;
+      }
+      if (job.status === "failed" || job.status === "cancelled") break;
+      await new Promise((resolve) => window.setTimeout(resolve, 7000));
+    }
+  } catch (error) {
+    status("renderStatus", "The task remains on the server. Could not refresh its status: " + error.message, true);
+  } finally {
+    activeAudioJobPolls.delete(jobId);
+  }
+}
+
+async function cancelAudioRenderJob(jobId, button) {
+  if (!window.confirm("Cancel this audio task manually? It will stop at the next safe speech boundary.")) return;
+  button.disabled = true;
+  try {
+    await api("/api/audio-jobs/" + encodeURIComponent(jobId) + "/cancel", {method: "POST"});
+    showToast("Manual cancellation requested.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+  }
 }
 async function saveLexicon(event) {
   event.preventDefault();
