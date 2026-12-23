@@ -703,11 +703,14 @@ def create_resumable_upload_session(
             if_generation_match=0,
             timeout=60,
         )
-        _bucket().blob(pending_name).upload_from_string(
-            json.dumps(pending, ensure_ascii=False),
-            content_type="application/json",
-            if_generation_match=0,
-        )
+        if project_database.enabled():
+            project_database.save_upload_session(uid, project_id, asset_id, pending)
+        else:
+            _bucket().blob(pending_name).upload_from_string(
+                json.dumps(pending, ensure_ascii=False),
+                content_type="application/json",
+                if_generation_match=0,
+            )
         return {
             "asset_id": asset_id,
             "project_id": project_id,
@@ -727,9 +730,14 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
     bucket = _bucket()
     pending_blob = bucket.blob(f"{root}/{MEDIA_PREFIX}/upload_sessions/{asset_id}.json")
     try:
-        if not pending_blob.exists():
-            raise UserStorageError("Upload session was not found or has already been completed.")
-        pending = json.loads(pending_blob.download_as_text())
+        if project_database.enabled():
+            pending = project_database.get_upload_session(uid, project_id, asset_id)
+            if not pending:
+                raise UserStorageError("Upload session was not found or has already been completed.")
+        else:
+            if not pending_blob.exists():
+                raise UserStorageError("Upload session was not found or has already been completed.")
+            pending = json.loads(pending_blob.download_as_text())
         if pending.get("user_id") != _segment(uid, "user ID") or pending.get("project_id") != project_id:
             raise UserStorageError("Upload session was not found.")
         media_blob = bucket.blob(pending["object_name"])
@@ -741,7 +749,8 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
         if (media_blob.content_type or "").split(";")[0].lower() != pending["content_type"]:
             raise UserStorageError("Uploaded file content type does not match the upload session.")
         script_text = pending.get("script_text", "")
-        script_object = f"{pending['object_name']}.script.txt" if script_text else None
+        use_db = project_database.enabled()
+        script_object = f"{pending['object_name']}.script.txt" if script_text and not use_db else None
         if script_object:
             bucket.blob(script_object).upload_from_string(
                 script_text,
@@ -759,17 +768,23 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
             "object_name": pending["object_name"],
             "gs_uri": f"gs://{bucket.name}/{pending['object_name']}",
             "script_object": script_object,
-            "has_script": bool(script_object),
+            "script_text": script_text if use_db else "",
+            "has_script": bool(script_text),
             "created_at": pending["created_at"],
             "updated_at": _now(),
             "metadata": {"upload_method": "gcs_resumable"},
         }
-        _media_manifest(uid, project_id, asset_id).upload_from_string(
-            json.dumps(record, ensure_ascii=False),
-            content_type="application/json",
-            if_generation_match=0,
-        )
-        pending_blob.delete()
+        if use_db:
+            project_database.record_asset_usage(uid, project_id, int(record["size_bytes"]))
+            project_database.create_media(uid, project_id, record)
+            project_database.delete_upload_session(uid, project_id, asset_id)
+        else:
+            _media_manifest(uid, project_id, asset_id).upload_from_string(
+                json.dumps(record, ensure_ascii=False),
+                content_type="application/json",
+                if_generation_match=0,
+            )
+            pending_blob.delete()
         update_project(uid, project_id, {"name": ensure_project(uid, project_id).get("name", "My Studio")})
         return record
     except UserStorageError:
