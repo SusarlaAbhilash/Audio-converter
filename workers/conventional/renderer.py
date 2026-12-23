@@ -207,6 +207,7 @@ def render_conventional_shot(
             destination=destination,
             character_profiles=character_profiles,
             actor_names=actor_names,
+            background_image=background_image,
         )
 
     destination = Path(destination)
