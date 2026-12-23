@@ -125,7 +125,7 @@ def palette(name, description):
     return clothing, hair, skin
 
 
-def add_environment(heading, seed):
+def add_environment(heading, seed, shot_text="", duration_frames=120):
     rng = random.Random(seed)
     lower = heading.lower()
     sand = material("Warm sand", (0.55, 0.39, 0.22))
@@ -196,6 +196,103 @@ def add_environment(heading, seed):
     return {
         "floor": floor, "wall": wall, "road": road, "foliage": foliage,
     }
+
+
+def add_vehicle_prop(shot_text, duration_frames, rng):
+    text = (shot_text or "").lower()
+    vehicle_type = "bus" if "bus" in text else "car" if any(word in text for word in ("car", "taxi", "van", "vehicle")) else None
+    if not vehicle_type:
+        return None
+    paint = material("Vehicle paint", (0.045, 0.14, 0.24) if vehicle_type == "bus" else (0.48, 0.06, 0.035), 0.28, 0.35)
+    glass = material("Vehicle glass", (0.015, 0.075, 0.105), 0.12, 0.2)
+    rubber = material("Tyres", (0.012, 0.014, 0.018), 0.95)
+    chrome = material("Vehicle metal", (0.42, 0.45, 0.48), 0.22, 0.85)
+    bpy.ops.object.empty_add(type="PLAIN_AXES", location=(0, 5, 0))
+    vehicle = bpy.context.object
+    vehicle.name = "Animated " + vehicle_type.title()
+    length = 7.5 if vehicle_type == "bus" else 4.8
+    height = 2.4 if vehicle_type == "bus" else 1.45
+    body = add_cube(vehicle_type.title() + " body", (0, 0, height * 0.72), (length, 1.8, height * 0.7), paint, 0.18)
+    body.parent = vehicle
+    cabin = add_cube("Vehicle cabin", (0.25, -0.02, height * 1.22), (length * 0.48, 1.62, height * 0.5), paint, 0.16)
+    cabin.parent = vehicle
+    windshield = add_cube("Vehicle windshield", (-0.1, -0.84, height * 1.26), (length * 0.36, 0.06, height * 0.38), glass, 0.04)
+    windshield.parent = vehicle
+    for side in (-1, 1):
+        for x in (-length * 0.32, 0, length * 0.30):
+            if vehicle_type == "bus" or x == 0:
+                window = add_cube("Vehicle side window", (x, side * 0.91, height * 1.23), (length * 0.17, 0.045, height * 0.34), glass, 0.04)
+                window.parent = vehicle
+        for x in (-length * 0.32, length * 0.32):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.48 if vehicle_type == "bus" else 0.39, depth=0.18, location=(x, side * 0.92, 0.43))
+            wheel = bpy.context.object
+            wheel.name = "Vehicle wheel"
+            wheel.rotation_euler[0] = math.pi / 2
+            wheel.data.materials.append(rubber)
+            wheel.parent = vehicle
+    for x in (-length * 0.40, length * 0.40):
+        lamp = add_sphere("Vehicle headlamp", (x, -0.93, height * 0.78), (0.12, 0.05, 0.09), chrome, 12, 8)
+        lamp.parent = vehicle
+
+    reverse = any(word in text for word in ("right to left", "moves left", "from right"))
+    start_x, end_x = ((14, -14) if reverse else (-14, 14))
+    vehicle.location.x = start_x
+    vehicle.keyframe_insert(data_path="location", frame=1)
+    vehicle.location.x = end_x
+    vehicle.keyframe_insert(data_path="location", frame=duration_frames)
+    for wheel in [obj for obj in vehicle.children if obj.name.startswith("Vehicle wheel")]:
+        wheel.rotation_euler[1] = 0
+        wheel.keyframe_insert(data_path="rotation_euler", frame=1)
+        wheel.rotation_euler[1] = math.tau * 2
+        wheel.keyframe_insert(data_path="rotation_euler", frame=duration_frames)
+    return vehicle
+
+
+def add_weather_effects(shot_text, duration_frames, seed):
+    text = (shot_text or "").lower()
+    rng = random.Random(seed + 23)
+    if any(word in text for word in ("rain", "raining", "storm", "downpour")):
+        rain_mat = material("Rain streaks", (0.32, 0.48, 0.62), 0.25)
+        rain_shader = rain_mat.node_tree.nodes.get("Principled BSDF")
+        if rain_shader:
+            if "Emission Color" in rain_shader.inputs:
+                rain_shader.inputs["Emission Color"].default_value = (0.12, 0.22, 0.35, 1)
+                rain_shader.inputs["Emission Strength"].default_value = 0.45
+            elif "Emission" in rain_shader.inputs:
+                rain_shader.inputs["Emission"].default_value = (0.12, 0.22, 0.35, 1)
+        rain_curve = bpy.data.curves.new("Rainfall splines", "CURVE")
+        rain_curve.dimensions = "3D"
+        rain_curve.bevel_depth = 0.006
+        rain_curve.bevel_resolution = 1
+        rain_curve.resolution_u = 1
+        for _ in range(120):
+            x, y, z = rng.uniform(-24, 24), rng.uniform(-10, 28), rng.uniform(1, 18)
+            spline = rain_curve.splines.new("POLY")
+            spline.points.add(1)
+            spline.points[0].co = (x, y, z, 1)
+            spline.points[1].co = (x - 0.08, y, z - 0.55, 1)
+        rain = bpy.data.objects.new("Animated rainfall", rain_curve)
+        bpy.context.collection.objects.link(rain)
+        rain.data.materials.append(rain_mat)
+        rain.location.z = 3
+        rain.keyframe_insert(data_path="location", frame=1)
+        rain.location.z = -3
+        rain.keyframe_insert(data_path="location", frame=max(2, duration_frames))
+        if rain.animation_data and rain.animation_data.action:
+            for curve in rain.animation_data.action.fcurves:
+                curve.modifiers.new("CYCLES")
+
+    if any(word in text for word in ("fire", "flames", "burning", "explosion")):
+        fire = material("Fire glow", (1.0, 0.16, 0.018), 0.25)
+        shader = fire.node_tree.nodes.get("Principled BSDF")
+        if shader and "Emission Color" in shader.inputs:
+            shader.inputs["Emission Color"].default_value = (1.0, 0.13, 0.008, 1)
+            shader.inputs["Emission Strength"].default_value = 4.5
+        flame = add_sphere("Animated fire glow", (0, 4, 0.9), (0.6, 0.5, 1.0), fire, 20, 12)
+        for frame in range(1, duration_frames + 1, max(2, duration_frames // 8)):
+            flicker = 0.75 + rng.random() * 0.65
+            flame.scale = (0.6 * flicker, 0.5 * flicker, flicker)
+            flame.keyframe_insert(data_path="scale", frame=frame)
 
 
 BONES = {
@@ -602,7 +699,10 @@ def main():
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 
-    add_environment(heading, seed, " ".join([shot.get("visual_direction", ""), shot.get("prompt", "")]))
+    shot_text = " ".join([shot.get("visual_direction", ""), shot.get("prompt", ""), shot.get("dialogue_text", "")])
+    add_environment(heading, seed, shot_text, frames)
+    add_vehicle_prop(shot_text, frames, random.Random(seed))
+    add_weather_effects(shot_text, frames, seed)
     add_image_backdrop(config.get("background_image"))
     animation = classify_action(shot)
     cast = config.get("characters") or []
