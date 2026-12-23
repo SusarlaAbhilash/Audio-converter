@@ -44,6 +44,7 @@ class VideoRequest(BaseModel):
     asset_source: str = Field(default="upload", pattern=r"^(upload|generate)$")
     reference_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    background_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     duration_seconds: int = Field(default=5, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
 
@@ -59,6 +60,7 @@ class ProductionRequest(BaseModel):
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    background_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
 
 
 def _upload_size(file: UploadFile) -> int:
@@ -311,6 +313,7 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             orientation=request.orientation,
             audio_asset_id=request.audio_asset_id,
             character_id=request.character_id,
+            background_asset_id=request.background_asset_id,
         )
         return {
             "job_id": job["job_id"],
