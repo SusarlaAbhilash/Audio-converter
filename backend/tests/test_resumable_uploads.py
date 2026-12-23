@@ -90,7 +90,7 @@ def test_complete_resumable_upload_creates_media_manifest(monkeypatch):
         project_id="project01",
         filename="take.wav",
         content_type="audio/wav",
-        size=14,
+        size=15,
         media_type="audio",
         title="Take 1",
         script_text="KARTHIK\nThe signal is back.",
