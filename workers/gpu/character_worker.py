@@ -20,6 +20,8 @@ import torch
 from diffusers import FluxPipeline
 from google.cloud import pubsub_v1, storage
 
+from backend.app.media_jobs import get_media_job, update_media_job
+
 LOG = logging.getLogger("studiovoice.character_worker")
 MODEL_ID = os.environ.get("STUDIOVOICE_CHARACTER_MODEL", "black-forest-labs/FLUX.1-schnell")
 BUCKET_NAME = os.environ["STUDIOVOICE_GCS_BUCKET"]
@@ -81,20 +83,10 @@ class CharacterDesignWorker:
         LOG.info("Character design model loaded")
 
     def _read_job(self, job_id: str) -> dict[str, Any]:
-        blob = self.bucket.blob(f"studiovoice/jobs/{job_id}.json")
-        if not blob.exists():
-            raise ValueError(f"Job metadata for {job_id} was not found.")
-        return json.loads(blob.download_as_text())
+        return get_media_job(job_id)
 
     def _update_job(self, job_id: str, values: dict[str, Any]) -> None:
-        allowed = {"status", "progress", "assets", "error", "started_at", "completed_at", "model"}
-        if set(values) - allowed:
-            raise ValueError("Invalid worker job update.")
-        blob = self.bucket.blob(f"studiovoice/jobs/{job_id}.json")
-        document = json.loads(blob.download_as_text())
-        document.update(values)
-        document["updated_at"] = utc_now()
-        blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
+        update_media_job(job_id, values)
 
     def process(self, event: dict[str, Any]) -> None:
         job_id = str(event.get("job_id", ""))
