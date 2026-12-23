@@ -378,7 +378,7 @@ class WanVideoWorker:
 
     def run(self) -> None:
         self.load_model_files()
-        flow = pubsub_v1.types.FlowControl(max_messages=1, max_lease_duration=14_400)
+        flow = pubsub_v1.types.FlowControl(max_messages=1, max_lease_duration=3_600)
         future = self.subscriber.subscribe(
             self.subscription_path,
             callback=self.callback,
