@@ -9,11 +9,11 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | API + web UI | Cloud Run CPU service | Screenplay parsing, voice casting, project API, job submission and status |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
 | Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original realistic character portraits |
-| Future video workers | Private GPU VM(s) | Wan 2.2 cinematic scene clips and EchoMimicV3 talking-character animation |
+| Video worker | Private GPU Compute Engine VM | Wan 2.2 text-to-video and image-to-video MP4 generation |
 | Storage | Private Cloud Storage | Jobs, character bibles, image assets, scene clips, audio stems and final MP4s |
 | Queue | Pub/Sub | Durable background media work |
 
-The character design flow is implemented through Pub/Sub and Cloud Storage. Wan 2.2, EchoMimicV3, scene composition and MP4 export remain subsequent implementation tasks; the architecture document explains their model and validation decisions.
+The Character Lab and first Wan 2.2 video-generation worker are implemented in source. The timeline editor, multi-shot screenplay assembly, EchoMimic talking-character animation and Telugu lip-sync remain later milestones.
 
 ## 1. Set project variables
 
@@ -25,13 +25,14 @@ export GCP_REGION="asia-south1"
 export STUDIOVOICE_GCS_BUCKET="studiovoice-media-unique-suffix"
 export STUDIOVOICE_MEDIA_TOPIC="studiovoice-media-jobs"
 export STUDIOVOICE_MEDIA_SUBSCRIPTION="studiovoice-media-worker"
+export STUDIOVOICE_VIDEO_SUBSCRIPTION="studiovoice-video-worker"
 
 gcloud auth login
 gcloud config set project "$GCP_PROJECT_ID"
 bash deploy/gcp/bootstrap.sh
 ```
 
-The bootstrap script enables required APIs, creates a private bucket with uniform bucket-level access and public-access prevention, creates the Pub/Sub topic/subscription, and creates separate API and GPU-worker service accounts. It grants only the storage/Pub/Sub roles needed by these two services.
+The bootstrap script enables required APIs, creates a private bucket with uniform access and public-access prevention, creates a Pub/Sub topic plus separate character/video subscriptions, and creates API, speech and GPU service accounts. It grants the storage/Pub/Sub roles required by those services, Artifact Registry read access to worker VMs, and the API service account permission to sign short-lived media URLs.
 
 ## 2. Build the application and worker images
 
@@ -58,6 +59,7 @@ Build and push the GPU character worker image:
 
 ```bash
 gcloud builds submit --tag "$REGISTRY/character-gpu:latest" --file workers/gpu/Dockerfile .
+gcloud builds submit --tag "$REGISTRY/video-gpu:latest" --file workers/gpu/video.Dockerfile .
 ```
 
 The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the current G2/G4 driver guidance) plus the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
@@ -83,12 +85,12 @@ gcloud run deploy studiovoice-api \
   --image "$REGISTRY/api:latest" \
   --region "$GCP_REGION" \
   --service-account "studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
-  --no-allow-unauthenticated \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080" \
+  --allow-unauthenticated \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,FIREBASE_PROJECT_ID=$GCP_PROJECT_ID,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080,STUDIOVOICE_FIREBASE_API_KEY=$FIREBASE_WEB_API_KEY,STUDIOVOICE_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,STUDIOVOICE_FIREBASE_APP_ID=$FIREBASE_WEB_APP_ID" \
   --set-secrets "STUDIOVOICE_TTS_TOKEN=studiovoice-tts-token:latest"
 ```
 
-The app is intentionally deployed without public unauthenticated access. Put it behind your chosen authenticated entry point (for example IAP with an HTTPS load balancer) before using it from a browser. Configure Cloud Run egress/VPC connectivity so the API can reach the private speech worker. Do not expose the speech worker port to the public internet.
+Cloud Run must allow the browser to load the sign-in page and public Firebase configuration. Protected project, media, audio-render and video-generation endpoints verify Firebase ID tokens in FastAPI; do not disable that application-level authentication. Configure Cloud Run egress/VPC connectivity so the API can reach the private speech worker. Do not expose the speech worker port to the public internet.
 
 ## 4. Run the private CPU speech worker
 
