@@ -13,6 +13,7 @@ from google.cloud import storage
 from backend.app import project_database, user_storage
 from backend.app.production_service import finish_production
 from workers.conventional.spatial_audio import render_spatial_audio_mix
+from backend.app.subtitles import DEFAULT_SUBTITLE_LANGUAGES, build_srt_content, subtitle_language
 
 
 def _project_id() -> str:
@@ -72,34 +73,8 @@ def _run(command: list[str], timeout: int = 7200) -> str:
     return result.stdout
 
 
-def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
-    def stamp(seconds: float) -> str:
-        total_ms = int(max(0, seconds) * 1000)
-        hours, remain = divmod(total_ms, 3_600_000)
-        minutes, remain = divmod(remain, 60_000)
-        secs, millis = divmod(remain, 1000)
-        return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
-
-    entries = []
-    clock = 0.0
-    index = 1
-    for shot in shots:
-        duration = float(shot.get("duration_seconds", 8))
-        text = (shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
-        if text:
-            cue = shot.get("dialogue_audio_cue") or {}
-            start = clock + 0.25
-            cue_duration = float(cue.get("duration_seconds") or max(0.5, duration - 0.4))
-            end = min(clock + duration - 0.15, start + max(0.5, cue_duration))
-            entries.extend([
-                str(index),
-                f"{stamp(start)} --> {stamp(max(clock + 0.5, end))}",
-                text.replace("-->", "—"),
-                "",
-            ])
-            index += 1
-        clock += duration
-    path.write_text("\n".join(entries), encoding="utf-8")
+def _write_srt(shots: list[dict[str, Any]], path: Path, target_language: str) -> None:
+    path.write_text(build_srt_content(shots, target_language), encoding="utf-8")
 
 
 def _concat_group(clips: list[Path], destination: Path) -> None:
@@ -186,8 +161,14 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         # rather than three, on the conventional worker's 24 GB disk.
         for batch_path in batch_files:
             batch_path.unlink(missing_ok=True)
-        subtitles = work / "dialogue.srt"
-        _write_srt(ordered, subtitles)
+        subtitle_tracks: list[dict[str, str]] = []
+        requested_subtitle_languages = job.get("subtitle_languages") or list(DEFAULT_SUBTITLE_LANGUAGES)
+        for language_code in requested_subtitle_languages:
+            language = subtitle_language(str(language_code))
+            subtitle_path = work / f"subtitles-{language_code}.srt"
+            _write_srt(ordered, subtitle_path, str(language_code))
+            if subtitle_path.stat().st_size:
+                subtitle_tracks.append({"path": str(subtitle_path), **language})
 
         total_movie_seconds = sum(float(shot.get("duration_seconds", shot_duration)) for shot in ordered)
         spatial_cues: list[dict[str, Any]] = []
@@ -248,15 +229,14 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         # Both switchable audio programmes are always present, even when the
         # project has no dialogue/music/SFX selected (in that case they are silent).
         final_path = work / f"studiovoice-{job_id}.mp4"
-        has_subtitles = subtitles.stat().st_size > 0
         command = [
             "ffmpeg", "-y",
             "-i", str(silent_movie),
             "-i", str(surround_master),
             "-i", str(stereo_master),
         ]
-        if has_subtitles:
-            command.extend(["-i", str(subtitles)])
+        for track in subtitle_tracks:
+            command.extend(["-i", track["path"]])
         command.extend([
             "-map", "0:v:0",
             "-map", "1:a:0",
@@ -277,8 +257,16 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
             "-disposition:a:1", "0",
         ])
-        if has_subtitles:
-            command.extend(["-map", "3:s:0", "-c:s", "mov_text"])
+        for subtitle_index, track in enumerate(subtitle_tracks):
+            command.extend(["-map", f"{3 + subtitle_index}:s:0"])
+        if subtitle_tracks:
+            command.extend(["-c:s", "mov_text"])
+            for subtitle_index, track in enumerate(subtitle_tracks):
+                command.extend([
+                    f"-metadata:s:s:{subtitle_index}", f"language={track['track_language']}",
+                    f"-metadata:s:s:{subtitle_index}", f"title={track['label']}",
+                    f"-disposition:s:{subtitle_index}", "default" if subtitle_index == 0 else "0",
+                ])
         command.extend([
             "-t", f"{total_movie_seconds:.3f}",
             "-movflags", "+faststart",
@@ -310,6 +298,19 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             if actual_bitrate and abs(actual_bitrate - bitrate) > 1000:
                 raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected bitrate.")
 
+        subtitle_probe = json.loads(_run([
+            "ffprobe", "-v", "error", "-select_streams", "s",
+            "-show_entries", "stream=codec_name:stream_tags=language,title",
+            "-of", "json", str(final_path),
+        ]))
+        subtitle_streams = subtitle_probe.get("streams", [])
+        if len(subtitle_streams) != len(subtitle_tracks):
+            raise RuntimeError(
+                f"Final MP4 must contain {len(subtitle_tracks)} subtitle tracks; found {len(subtitle_streams)}."
+            )
+        if any(stream.get("codec_name") != "mov_text" for stream in subtitle_streams):
+            raise RuntimeError("Final MP4 contains an unexpected subtitle codec.")
+
         file_size = final_path.stat().st_size
         if file_size <= 0 or file_size > max_output:
             raise RuntimeError(
@@ -340,6 +341,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "spatial_audio_cues": int(mix_summary["audio_cues"]),
                 "generated_dialogue_cues": len(dialogue_cues),
                 "spatial_audio_layout": "5.1 + stereo",
+                "subtitle_tracks": [
+                    {"language": track["code"], "label": track["label"], "codec": "mov_text"}
+                    for track in subtitle_tracks
+                ],
             },
         )
 
