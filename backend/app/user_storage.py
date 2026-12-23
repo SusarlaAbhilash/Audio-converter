@@ -432,13 +432,16 @@ def delete_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
 def delete_project(uid: str, project_id: str) -> dict[str, Any]:
     root = _project_root(uid, project_id) + "/"
     try:
-        blobs = list(_bucket().list_blobs(prefix=root, versions=True))
-        if not blobs:
+        existing = get_project(uid, project_id)
+        if not existing:
             raise UserStorageError("Project was not found.")
+        blobs = list(_bucket().list_blobs(prefix=root, versions=True))
         removed = 0
         for blob in blobs:
             blob.delete(if_generation_match=blob.generation)
             removed += 1
+        if project_database.enabled():
+            project_database.delete_project(uid, project_id)
         return {"deleted": True, "project_id": project_id, "object_generations_deleted": removed}
     except UserStorageError:
         raise
