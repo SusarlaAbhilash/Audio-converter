@@ -85,3 +85,25 @@ def test_rejects_cue_with_out_of_range_azimuth(tmp_path: Path):
             [{"source_path": str(source), "from_azimuth": 181}],
             2.0, tmp_path / "51.wav", tmp_path / "2.wav", tmp_path / "work",
         )
+
+
+def test_bus_sound_moves_from_left_to_right_in_5_1(tmp_path: Path):
+    bus = make_wav(tmp_path / "bus.wav", seconds=2.0, frequency=330)
+    surround = tmp_path / "moving-bus-51.wav"
+    stereo = tmp_path / "moving-bus-stereo.wav"
+    render_spatial_audio_mix(
+        [{"source_path": str(bus), "mode": "point", "from_azimuth": -90,
+          "to_azimuth": 90, "gain_db": -3}],
+        2.0, surround, stereo, tmp_path / "work", chunk_seconds=1,
+    )
+    with wave.open(str(surround), "rb") as rendered:
+        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
+        samples = samples.reshape(-1, 6).astype(np.float32)
+    start = samples[:SAMPLE_RATE // 10]
+    end = samples[-SAMPLE_RATE // 10:]
+    start_left = np.sqrt(np.mean(start[:, 0] ** 2 + start[:, 4] ** 2))
+    start_right = np.sqrt(np.mean(start[:, 1] ** 2 + start[:, 5] ** 2))
+    end_left = np.sqrt(np.mean(end[:, 0] ** 2 + end[:, 4] ** 2))
+    end_right = np.sqrt(np.mean(end[:, 1] ** 2 + end[:, 5] ** 2))
+    assert start_left > start_right * 4
+    assert end_right > end_left * 4
