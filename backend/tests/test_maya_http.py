@@ -23,12 +23,12 @@ def test_local_client_uses_pcm_contract_and_wraps_valid_wav(monkeypatch):
     pcm = make_pcm()
     captured = {}
 
-    def fake_post(url, json, timeout):
-        captured.update({"url": url, "json": json, "timeout": timeout})
+    def fake_post(url, json, timeout, headers=None):
+        captured.update({"url": url, "json": json, "timeout": timeout, "headers": headers})
         return httpx.Response(200, content=pcm, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    client = LocalTTSHTTP(base_url="http://127.0.0.1:8080", timeout_seconds=123)
+    client = LocalTTSHTTP(base_url="http://127.0.0.1:8080", timeout_seconds=123, auth_token="test-secret")
     result = client.synthesize("The signal is back.", "en", "Siddhant")
 
     params, frames = read_wav(result)
@@ -47,12 +47,13 @@ def test_local_client_uses_pcm_contract_and_wraps_valid_wav(monkeypatch):
         "normalize": True,
     }
     assert captured["timeout"] == 123
+    assert captured["headers"] == {"Authorization": "Bearer test-secret"}
 
 
 def test_local_client_supports_telugu_request(monkeypatch):
     captured = {}
 
-    def fake_post(url, json, timeout):
+    def fake_post(url, json, timeout, headers=None):
         captured.update(json)
         return httpx.Response(200, content=make_pcm(), request=httpx.Request("POST", url))
 
@@ -78,7 +79,7 @@ def test_local_client_rejects_unsupported_language_before_network_call(monkeypat
     ],
 )
 def test_local_client_rejects_empty_or_truncated_pcm(monkeypatch, payload, message):
-    def fake_post(url, json, timeout):
+    def fake_post(url, json, timeout, headers=None):
         return httpx.Response(200, content=payload, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", fake_post)
@@ -87,7 +88,7 @@ def test_local_client_rejects_empty_or_truncated_pcm(monkeypatch, payload, messa
 
 
 def test_local_client_reports_http_error_body(monkeypatch):
-    def fake_post(url, json, timeout):
+    def fake_post(url, json, timeout, headers=None):
         return httpx.Response(503, text="model is still loading", request=httpx.Request("POST", url))
 
     monkeypatch.setattr(httpx, "post", fake_post)
