@@ -96,6 +96,7 @@ async function onAuthReady(event) {
   $("statusText").textContent = "Signed in · cloud workspace"; $("statusDot").classList.add("ready");
   status("authError", "");
   await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
+  await loadProductionHistory();
 }
 
 $("googleSignInBtn").addEventListener("click", async () => {
@@ -162,9 +163,11 @@ async function openProject(id) {
     input.value = currentProject.script || ""; assignments = currentProject.assignments || {};
     $("charCount").textContent = input.value.length.toLocaleString() + " characters";
     status("projectSaveStatus", "Cloud project loaded");
+    updateProjectStorageStatus(currentProject);
     resetParsed();
-    await loadCharacters(); await loadCounters();
+    await loadCharacters(); await loadCounters(); await loadProductionOptions();
     if (input.value.trim()) await parseScript(false);
+    await loadProductionHistory();
   } catch (e) { status("projectSaveStatus", e.message, true); }
 }
 $("projectSelect").addEventListener("change", async (e) => { await saveProject(); await openProject(e.target.value); });
@@ -572,3 +575,242 @@ function formatBytes(value) {
   const n=Number(value||0);if(n<1024)return n+" B";if(n<1048576)return(n/1024).toFixed(1)+" KB";if(n<1073741824)return(n/1048576).toFixed(1)+" MB";return(n/1073741824).toFixed(2)+" GB";
 }
 
+
+
+const activeProductionPolls = new Set();
+
+function formatDuration(seconds) {
+  const value = Math.max(0, Math.floor(Number(seconds || 0)));
+  if (value < 60) return value + " sec";
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  if (hours) return hours + " hr " + minutes + " min";
+  return minutes + " min";
+}
+
+function updateProjectStorageStatus(project) {
+  const used = Number(project?.storage_bytes || 0);
+  const quota = Number(project?.project_quota_bytes || (12 * 1024 * 1024 * 1024));
+  if (!$("projectStorageStatus")) return;
+  $("projectStorageStatus").textContent =
+    "Storage " + (used / 1024 ** 3).toFixed(2) + " / " + (quota / 1024 ** 3).toFixed(0) + " GiB";
+  $("projectStorageStatus").title = "Project media storage. Delete unused assets from Audio or Video Library to free space.";
+}
+
+async function loadProductionOptions() {
+  if (!currentProject || !authUser) return;
+  const base = "/api/projects/" + encodeURIComponent(projectId()) + "/media";
+  try {
+    const [audio, images] = await Promise.all([
+      api(base + "?media_type=audio"),
+      api(base + "?media_type=image")
+    ]);
+    const audioSelect = $("productionAudioSelect");
+    const oldAudio = audioSelect.value;
+    audioSelect.replaceChildren();
+    const noAudio = document.createElement("option");
+    noAudio.value = "";
+    noAudio.textContent = "No soundtrack selected";
+    audioSelect.append(noAudio);
+    (audio.items || []).forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.asset_id;
+      option.textContent = (item.title || item.filename) + " · " + formatBytes(item.size_bytes);
+      audioSelect.append(option);
+    });
+    if ([...audioSelect.options].some((o) => o.value === oldAudio)) audioSelect.value = oldAudio;
+
+    const backgroundSelect = $("productionBackgroundSelect");
+    const oldBackground = backgroundSelect.value;
+    backgroundSelect.replaceChildren();
+    const noBackground = document.createElement("option");
+    noBackground.value = "";
+    noBackground.textContent = "No background image";
+    backgroundSelect.append(noBackground);
+    (images.items || []).forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.asset_id;
+      option.textContent = item.title || item.filename;
+      backgroundSelect.append(option);
+    });
+    if ([...backgroundSelect.options].some((o) => o.value === oldBackground)) backgroundSelect.value = oldBackground;
+    updateProjectStorageStatus(currentProject);
+  } catch (error) {
+    status("productionSubmitStatus", "Could not load project assets: " + error.message, true);
+  }
+}
+
+function productionCard(job) {
+  const card = document.createElement("article");
+  card.className = "production-job-card";
+  card.id = "production-job-" + job.job_id;
+
+  const top = document.createElement("div");
+  top.className = "production-job-top";
+  const title = document.createElement("strong");
+  title.textContent = (job.engine === "ai" ? "AI Cinema" : "Conventional Cinema") +
+    " · " + (job.visual_style || "realistic") + " · " +
+    new Date(job.created_at).toLocaleString();
+  const badge = document.createElement("span");
+  badge.className = "job-status-pill " + (job.status || "queued");
+  badge.textContent = (job.status || "queued").replace("_", " ");
+  top.append(title, badge);
+
+  const progress = document.createElement("div");
+  progress.className = "production-progress-track";
+  const bar = document.createElement("div");
+  bar.className = "production-progress-bar";
+  bar.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
+  progress.append(bar);
+
+  const percent = document.createElement("strong");
+  percent.className = "production-percent";
+  percent.textContent = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
+  const stage = document.createElement("p");
+  stage.className = "production-stage";
+  stage.textContent = job.stage_detail || job.current_stage || "Waiting for a worker.";
+  const meta = document.createElement("div");
+  meta.className = "production-job-meta";
+  meta.textContent =
+    "Scenes " + Number(job.scenes_completed || 0) + "/" + Number(job.scenes_total || 0) +
+    " · Shots " + Number(job.shots_completed || 0) + "/" + Number(job.shots_total || 0) +
+    " · Elapsed " + formatDuration(job.elapsed_seconds) +
+    " · Estimated remaining " + (job.status === "completed" ? "0 sec" : formatDuration(job.remaining_seconds));
+
+  card.append(top, progress, percent, stage, meta);
+  if (job.error) {
+    const error = document.createElement("p");
+    error.className = "error-text";
+    error.textContent = job.error;
+    card.append(error);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "production-job-actions";
+  if (job.status === "queued" || job.status === "processing") {
+    const cancel = document.createElement("button");
+    cancel.className = "danger-button";
+    cancel.type = "button";
+    cancel.textContent = "Cancel at next shot boundary";
+    cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
+    actions.append(cancel);
+  }
+  if (job.status === "completed" && job.output_asset_id) {
+    const view = document.createElement("button");
+    view.className = "secondary";
+    view.type = "button";
+    view.textContent = "Open finished movie";
+    view.addEventListener("click", () => setPage("video-library"));
+    actions.append(view);
+  }
+  card.append(actions);
+  return card;
+}
+
+function replaceProductionCard(job) {
+  const old = $("production-job-" + job.job_id);
+  const next = productionCard(job);
+  if (old) old.replaceWith(next);
+  else $("productionHistory").prepend(next);
+}
+
+async function loadProductionHistory() {
+  if (!currentProject || !authUser || !projectId()) return;
+  const target = $("productionHistory");
+  try {
+    const result = await api("/api/productions?project_id=" + encodeURIComponent(projectId()));
+    target.replaceChildren();
+    if (!result.items?.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No movie productions yet. Start one above.";
+      target.append(empty);
+      return;
+    }
+    result.items.forEach((job) => {
+      target.append(productionCard(job));
+      if (job.status === "queued" || job.status === "processing") watchProduction(job.job_id);
+    });
+  } catch (error) {
+    target.textContent = error.message;
+  }
+}
+
+async function watchProduction(jobId) {
+  if (activeProductionPolls.has(jobId)) return;
+  activeProductionPolls.add(jobId);
+  try {
+    while (authUser) {
+      const result = await api("/api/productions/" + encodeURIComponent(jobId));
+      const job = result.job;
+      // Job records remain server-side. Polling is only a view; it never owns the work.
+      replaceProductionCard(job);
+      if (job.status === "completed") {
+        await loadCounters();
+        await loadProductionOptions();
+        break;
+      }
+      if (job.status === "failed" || job.status === "cancelled") break;
+      await new Promise((resolve) => window.setTimeout(resolve, 10000));
+    }
+  } catch (error) {
+    showToast("Could not refresh production " + jobId + ": " + error.message, true);
+  } finally {
+    activeProductionPolls.delete(jobId);
+  }
+}
+
+async function startProduction() {
+  const button = $("startProductionBtn");
+  if (!input.value.trim()) return status("productionSubmitStatus", "Import or paste a screenplay before starting a movie.", true);
+  await saveProject();
+  button.disabled = true;
+  status("productionSubmitStatus", "Saving screenplay and creating a persistent storyboard job…");
+  try {
+    const result = await api("/api/productions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: projectId(),
+        script: input.value,
+        engine: $("productionEngine").value,
+        visual_style: styleChoice(),
+        shot_duration: Number($("productionShotDuration").value),
+        orientation: $("productionOrientation").value,
+        audio_asset_id: $("productionAudioSelect").value || null,
+        character_id: $("productionCharacterSelect").value || null,
+        background_asset_id: $("productionBackgroundSelect").value || null
+      })
+    });
+    status("productionSubmitStatus",
+      "Storyboard saved: " + result.scenes_total + " scenes, " + result.shots_total +
+      " shots. Initial estimate: " + formatDuration(result.estimated_total_seconds) + ".");
+    await loadProductionHistory();
+    watchProduction(result.job_id);
+  } catch (error) {
+    status("productionSubmitStatus", error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function cancelProduction(jobId, button) {
+  if (!window.confirm("Request cancellation? The current shot will finish safely, then the production will stop.")) return;
+  button.disabled = true;
+  try {
+    await api("/api/productions/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
+    showToast("Cancellation requested. Completed shots will be preserved.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+  }
+}
+
+$("startProductionBtn").addEventListener("click", startProduction);
+$("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
+$("productionEngine").addEventListener("change", () => {
+  const isAI = $("productionEngine").value === "ai";
+  $("productionEngineNote").textContent = isAI
+    ? "AI Cinema uses Wan 2.2 to generate every storyboard shot. It requires the private GCP GPU worker and a separate persistent model disk (the Wan checkpoint is larger than the 24 GiB boot disk)."
+    : "Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.";
+});
