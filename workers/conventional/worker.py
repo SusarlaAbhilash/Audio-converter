@@ -196,7 +196,7 @@ class ConventionalCinemaWorker:
                 LOG.exception("Conventional production recovery scan failed")
     def run(self) -> None:
         try:
-            count = recover_stale_productions("conventional", stale_after_seconds=0)
+            count = recover_stale_productions("conventional", stale_after_seconds=180)
             if count:
                 LOG.warning("Recovered %s Conventional Cinema jobs at startup", count)
         except Exception:
