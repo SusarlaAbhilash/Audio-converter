@@ -192,3 +192,44 @@ def test_duplicate_shot_completion_does_not_increment_again(monkeypatch):
     )
 
     assert captured["advanced"] == "job-duplicate"
+
+
+
+def test_conventional_3d_accepts_saved_generated_character_profile(monkeypatch):
+    jobs = {}
+    scenes = {}
+    shots = {}
+    character = {
+        "character_id": "c" * 32,
+        "name": "NILA",
+        "description": "Long black hair, glasses, blue jacket, medium brown skin.",
+        "visual_style": "3d",
+        "asset_source": "generate",
+        "canonical_image_uri": "gs://bucket/studiovoice/users/u/projects/p/nila.png",
+    }
+    monkeypatch.setattr(project_database, "enabled", lambda: True)
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
+    monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
+    monkeypatch.setattr(user_storage, "get_character", lambda *args: character)
+    monkeypatch.setattr(user_storage, "list_characters", lambda *args: [character])
+    monkeypatch.setattr(project_database, "create_job", lambda doc: jobs.setdefault(doc["job_id"], dict(doc)))
+    monkeypatch.setattr(project_database, "create_scene", lambda job_id, doc: scenes.setdefault((job_id, doc["scene_id"]), dict(doc)))
+    monkeypatch.setattr(project_database, "create_shot", lambda job_id, scene_id, doc: shots.setdefault((job_id, scene_id, doc["shot_id"]), dict(doc)))
+    monkeypatch.setattr(project_database, "update_job", lambda job_id, values: jobs[job_id].update(values) or jobs[job_id])
+    monkeypatch.setattr(production_service, "_publish_event", lambda event: None)
+
+    job = production_service.submit_production(
+        owner_uid="firebase-user",
+        project_id="project-three-d",
+        script="INT. CONTROL ROOM - NIGHT\n\nNILA\nWe need to move now.",
+        engine="conventional",
+        visual_style="3d",
+        shot_duration=5,
+        orientation="landscape",
+        character_id=character["character_id"],
+    )
+
+    assert job["engine"] == "conventional"
+    assert jobs[job["job_id"]]["character_profiles"]["NILA"]["character_id"] == character["character_id"]
+    assert jobs[job["job_id"]]["character_profiles"]["NILA"]["description"].startswith("Long black hair")
+    assert scenes[(job["job_id"], "scene-0001")]["speakers"] == ["NILA"]
