@@ -477,6 +477,30 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
             pb["head"].rotation_euler.x = 0.22 + 0.035 * wave
             pb["upper_arm.L"].rotation_euler.z = 0.32
             pb["forearm.L"].rotation_euler.x = -0.45
+        elif animation == "wave":
+            pb["upper_arm.R"].rotation_euler.z = 0.90
+            pb["forearm.R"].rotation_euler.x = -0.18 + 0.35 * wave
+            pb["head"].rotation_euler.z = 0.035 * wave
+        elif animation == "nod":
+            pb["head"].rotation_euler.x = 0.16 * wave
+        elif animation == "shrug":
+            pb["upper_arm.L"].rotation_euler.z = -0.28
+            pb["upper_arm.R"].rotation_euler.z = 0.28
+            pb["spine"].rotation_euler.x = -0.025 * abs(wave)
+        elif animation in {"crouch", "kneel"}:
+            bend = -0.82 if animation == "crouch" else -1.10
+            pb["thigh.L"].rotation_euler.x = bend
+            pb["thigh.R"].rotation_euler.x = bend
+            pb["shin.L"].rotation_euler.x = 1.15
+            pb["shin.R"].rotation_euler.x = 1.15
+            pb["spine"].rotation_euler.x = 0.08
+        elif animation == "fear":
+            pb["spine"].rotation_euler.x = 0.18
+            pb["head"].rotation_euler.x = -0.08
+            pb["upper_arm.L"].rotation_euler.z = -0.38
+            pb["upper_arm.R"].rotation_euler.z = 0.38
+        elif animation == "smile":
+            pb["head"].rotation_euler.x = -0.025
         elif animation == "angry":
             pb["spine"].rotation_euler.x = -0.035
             pb["head"].rotation_euler.x = -0.045
@@ -523,7 +547,7 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
 def classify_action(shot):
     text = " ".join([
         shot.get("visual_direction", ""), shot.get("prompt", ""),
-        shot.get("dialogue_text", "")
+        shot.get("dialogue_text", ""), shot.get("delivery", ""), shot.get("cue", "")
     ]).lower()
     if any(word in text for word in ("run", "running", "sprint", "chase")):
         return "run"
@@ -541,6 +565,20 @@ def classify_action(shot):
         return "cry"
     if any(word in text for word in ("furious", "angry", "shouts", "shouting", "yells")):
         return "angry"
+    if any(word in text for word in ("waves", "waving", "waves goodbye")):
+        return "wave"
+    if any(word in text for word in ("nods", "nodding")):
+        return "nod"
+    if any(word in text for word in ("shrugs", "shrugging")):
+        return "shrug"
+    if any(word in text for word in ("crouches", "crouching", "ducks down")):
+        return "crouch"
+    if any(word in text for word in ("kneels", "kneeling")):
+        return "kneel"
+    if any(word in text for word in ("smiles", "smiling", "grins")):
+        return "smile"
+    if any(word in text for word in ("afraid", "terrified", "fearful", "flinches")):
+        return "fear"
     if any(word in text for word in ("fight", "punches", "kicks", "strikes")):
         return "fight"
     if shot.get("dialogue_text"):
@@ -798,6 +836,8 @@ def main():
     speaker = (shot.get("speaker") or "").strip().casefold()
     if not cast:
         cast = [{"name": shot.get("speaker") or "Lead Character", "description": "", "model_path": ""}]
+    elif speaker and not any((item.get("name") or "").strip().casefold() == speaker for item in cast):
+        cast.insert(0, {"name": shot.get("speaker"), "description": "", "model_path": ""})
     if speaker:
         cast.sort(key=lambda item: 0 if (item.get("name") or "").strip().casefold() == speaker else 1)
     cast = cast[:4]
