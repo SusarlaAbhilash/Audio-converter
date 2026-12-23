@@ -18,6 +18,7 @@ RUN pip install --upgrade pip \
     && pip install -r /app/backend/requirements.txt -r /app/requirements-local-tts.txt
 COPY backend /app/backend
 COPY tools /app/tools
+RUN python -m spacy download en_core_web_sm
 RUN python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='Oomni/mithi-v1-edge', local_dir='/app/models/mithi-v1-edge', allow_patterns=['README.md','LICENSE','config.json','run.py','*.safetensors','indic_encoder/**'])"
 EXPOSE 8080
 CMD ["python", "/app/tools/mithi_server.py", "--model-dir", "/app/models/mithi-v1-edge", "--host", "0.0.0.0", "--port", "8080", "--threads", "4"]
