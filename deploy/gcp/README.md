@@ -64,7 +64,7 @@ Build and push the GPU character worker image:
 gcloud builds submit --tag "$REGISTRY/character-gpu:latest" --file workers/gpu/Dockerfile .
 ```
 
-The GPU image includes PyTorch + CUDA and the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
+The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the current G2/G4 driver guidance) plus the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
 
 ## 3. Deploy the API
 
