@@ -103,8 +103,8 @@ def test_bus_sound_moves_from_left_to_right_in_5_1(tmp_path: Path):
     surround = tmp_path / "moving-bus-51.wav"
     stereo = tmp_path / "moving-bus-stereo.wav"
     render_spatial_audio_mix(
-        [{"source_path": str(bus), "mode": "point", "from_azimuth": -90,
-          "to_azimuth": 90, "gain_db": -3}],
+        [{"source_path": str(bus), "mode": "point", "from_azimuth": -30,
+          "to_azimuth": 30, "gain_db": -3}],
         2.0, surround, stereo, tmp_path / "work", chunk_seconds=1,
     )
     samples = read_float_audio(surround, 6)
@@ -260,3 +260,71 @@ def test_final_mp4_contains_two_selectable_ac3_audio_tracks(tmp_path: Path):
             ]
     assert streams[0]["channel_layout"] == "5.1(side)"
     assert streams[1]["channel_layout"] == "stereo"
+
+
+def write_split_stereo_wav(path: Path, seconds: float = 1.0) -> Path:
+    count = int(SAMPLE_RATE * seconds)
+    time = np.arange(count, dtype=np.float32) / SAMPLE_RATE
+    left = (0.12 * np.sin(2 * math.pi * 220 * time)).astype(np.float32)
+    right = (0.12 * np.sin(2 * math.pi * 880 * time)).astype(np.float32)
+    samples = np.stack([left, right], axis=1)
+    pcm = np.clip(samples * 32767, -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(2)
+        output.setsampwidth(2)
+        output.setframerate(SAMPLE_RATE)
+        output.writeframes(pcm.tobytes())
+    return path
+
+
+def read_51_rms(path: Path) -> np.ndarray:
+    with wave.open(str(path), "rb") as rendered:
+        assert rendered.getnchannels() == 6
+        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
+    samples = samples.reshape(-1, 6).astype(np.float32)
+    return np.sqrt(np.mean(samples ** 2, axis=0))
+
+
+def test_rear_voice_and_lfe_send_reach_the_requested_channels(tmp_path: Path):
+    voice = make_wav(tmp_path / "rear-voice.wav", seconds=1.0, frequency=180)
+    surround = tmp_path / "rear-voice-51.wav"
+    stereo = tmp_path / "rear-voice-stereo.wav"
+    render_spatial_audio_mix(
+        [{"source_path": str(voice), "mode": "point", "from_azimuth": 180,
+          "to_azimuth": 180, "gain_db": -3, "lfe_send": 0.8}],
+        1.0, surround, stereo, tmp_path / "rear-work", chunk_seconds=1,
+    )
+    rms = read_51_rms(surround)
+    assert rms[4] > 100
+    assert rms[5] > 100
+    assert rms[4] == pytest.approx(rms[5], rel=0.03)
+    assert rms[3] > 20
+    assert rms[0] < 2 and rms[1] < 2 and rms[2] < 2
+
+
+def test_stereo_music_bed_preserves_left_right_channels(tmp_path: Path):
+    source = write_split_stereo_wav(tmp_path / "stereo-music.wav")
+    surround = tmp_path / "music-51.wav"
+    stereo = tmp_path / "music-stereo.wav"
+    render_spatial_audio_mix(
+        [{"source_path": str(source), "mode": "stereo_bed", "gain_db": -3}],
+        1.0, surround, stereo, tmp_path / "music-work", chunk_seconds=1,
+    )
+    rms = read_51_rms(surround)
+    assert rms[0] > 100
+    assert rms[1] > 100
+    assert rms[0] == pytest.approx(rms[1], rel=0.08)
+    assert rms[2] < 2 and rms[3] < 2 and rms[4] < 2 and rms[5] < 2
+
+
+def test_diffuse_rain_ambience_reaches_front_and_surround_channels(tmp_path: Path):
+    rain = make_wav(tmp_path / "rain.wav", seconds=1.0, frequency=620)
+    surround = tmp_path / "rain-51.wav"
+    stereo = tmp_path / "rain-stereo.wav"
+    render_spatial_audio_mix(
+        [{"source_path": str(rain), "mode": "ambience", "gain_db": -6}],
+        1.0, surround, stereo, tmp_path / "rain-work", chunk_seconds=1,
+    )
+    rms = read_51_rms(surround)
+    assert all(rms[index] > 10 for index in (0, 1, 2, 4, 5))
+    assert rms[3] == 0
