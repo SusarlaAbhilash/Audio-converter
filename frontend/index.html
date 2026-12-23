@@ -3,81 +3,180 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>StudioVoice — English & Telugu Character Narration</title>
+  <meta name="theme-color" content="#101114" />
+  <title>StudioVoice — Screenplay & Video Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay to character narration</small></span></a>
-    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Checking speech service…</span></div>
+    <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay · Audio · Cinema</small></span></a>
+    <div class="account-area">
+      <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span></span>
+      <div id="signedInUser" class="signed-in-user" hidden><span id="userLabel"></span><button class="ghost small-button" id="signOutBtn">Sign out</button></div>
+    </div>
   </header>
-  <main class="shell">
-    <section class="intro">
-      <div><p class="eyebrow">ENGLISH · తెలుగు · MULTI-CHARACTER</p><h1>Give every character<br/><em>their own voice.</em></h1><p class="sub">Import a screenplay, cast the voices, create original cinematic characters, and build film-style scene videos on your GCP studio.</p></div>
-      <div class="step-pill"><span>01</span> Parse <b>→</b><span>02</span> Cast voices <b>→</b><span>03</span> Render audio</div>
-    </section>
-    <section class="notice" id="engineNotice"><strong>Speech service unavailable.</strong> Check the configured GCP speech worker and STUDIOVOICE_TTS_URL.</section>
-    <section class="workspace">
-      <div class="panel script-panel">
-        <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Your script</h2></div><div class="script-actions"><label class="ghost upload-script" for="scriptFile">Import .txt / .md / .docx<input id="scriptFile" type="file" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label><button class="ghost" id="sampleBtn">Load sample</button></div></div>
-        <textarea id="scriptInput" spellcheck="false" placeholder="Paste screenplay here. Use standard screenplay cues (KARTHIK on its own line) or inline cues (KARTHIK: dialogue). Telugu character cues are supported too."></textarea>
-        <div class="script-footer"><span id="charCount">0 characters</span><button class="primary" id="parseBtn">Parse screenplay <span>→</span></button></div>
-      </div>
-      <div class="panel assignment-panel">
-        <div class="panel-head"><div><span class="kicker">CAST & VOICES</span><h2>Character assignments</h2></div><span class="count" id="speakerCount">0 speakers</span></div>
-        <div id="speakerList" class="empty"><div class="empty-icon">♫</div><strong>No characters detected yet</strong><p>Paste your script and select Parse screenplay.</p></div>
-        <div class="panel-note">Every character keeps their own voice throughout the screenplay. Assign independent English and Telugu voices. Gender is a manual choice; the app will not guess from a character's name.</div>
-      </div>
-    </section>
-    <section class="panel render-panel">
-      <div class="panel-head"><div><span class="kicker">AUDIO RENDER</span><h2>Generate narration</h2></div><span class="count" id="segmentCount">0 segments</span></div>
-      <div class="render-controls">
-        <label>Output language<select id="outputLanguage"><option value="en">English</option><option value="te">తెలుగు (Telugu)</option></select></label>
-        <label>Pause between lines<select id="pauseMs"><option value="250">250 ms</option><option value="450" selected>450 ms</option><option value="700">700 ms</option><option value="1000">1 second</option></select></label>
-        <label class="check"><input type="checkbox" id="includeNarration" checked /> Include action narration</label>
-        <button class="primary" id="renderBtn" disabled>Generate WAV <span>→</span></button>
-      </div>
-      <p class="helper">The selected language controls speech synthesis; it does not translate the script. Use an English screenplay for English audio and its Telugu adaptation for Telugu audio.</p>
-      <div id="voicePreviewResult" class="voice-preview-result" hidden>
-        <div class="voice-preview-content">
-          <div><strong>Voice preview</strong><span id="previewVoiceLabel" class="preview-label"></span></div>
-          <label class="preview-input-label" for="previewTextInput">Optional sample line</label>
-          <input id="previewTextInput" type="text" maxlength="1200" placeholder="Enter a character line to audition this voice" />
-        </div>
-        <audio id="voicePreviewPlayer" controls></audio>
-      </div>
-      <div id="renderStatus" class="render-status" aria-live="polite"></div>
-      <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Download WAV ↓</a></div>
-    </section>
-    <section class="panel character-panel">
-      <div class="panel-head"><div><span class="kicker">ORIGINAL CHARACTER LAB</span><h2>Design cinematic human characters</h2></div><span class="count">FLUX.1 schnell · GCP GPU</span></div>
-      <p class="helper">Create original fictional characters from a written brief. StudioVoice generates multiple realistic casting portraits on your GCP GPU worker. Approve a design before using it in scene shots and speaking-character animation.</p>
-      <form id="characterDesignForm" class="character-form">
-        <label>Character name<input id="characterName" required maxlength="80" placeholder="e.g. Karthik" /></label>
-        <label>Appearance and personality brief<textarea id="characterDescription" required minlength="20" maxlength="4000" rows="5" placeholder="Describe age range, facial features, hair, build, wardrobe, personality, emotional quality and cultural details. Example: A 32-year-old coastal Andhra marine radio engineer, lean build, sun-touched skin, short wavy black hair, thoughtful dark eyes, light stubble, faded navy work shirt, restrained and observant expression."></textarea></label>
-        <label>Design candidates<select id="characterCandidateCount"><option value="2">2 candidates</option><option value="3">3 candidates</option><option value="4" selected>4 candidates</option></select></label>
-        <button class="primary" id="characterGenerateBtn" type="submit">Generate original characters <span>→</span></button>
+
+  <main id="authPanel" class="auth-shell">
+    <section class="auth-card">
+      <div class="auth-brand-mark">SV</div>
+      <p class="eyebrow">YOUR PRIVATE FILM WORKSPACE</p>
+      <h1>Welcome to <em>StudioVoice.</em></h1>
+      <p class="sub">Sign in to access your projects, reference images, audio and videos from any device.</p>
+      <div id="authError" class="notice error-notice" hidden></div>
+      <button id="googleSignInBtn" class="google-button" type="button"><span>G</span> Continue with Google</button>
+      <div class="auth-divider"><span>or use email</span></div>
+      <form id="emailAuthForm" class="auth-form">
+        <label>Email address<input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com" /></label>
+        <label>Password<input id="authPassword" type="password" minlength="6" autocomplete="current-password" required placeholder="At least 6 characters" /></label>
+        <button class="primary" id="emailAuthBtn" type="submit">Sign in</button>
       </form>
-      <div id="characterDesignStatus" class="render-status" role="status" aria-live="polite"></div>
-      <div id="characterDesignResults" class="character-results" aria-live="polite"></div>
+      <div class="auth-links"><button id="toggleRegisterBtn" class="text-button" type="button">Create an account</button><button id="forgotPasswordBtn" class="text-button" type="button">Forgot password?</button></div>
+      <p class="auth-footnote">Your project library is private to your sign-in. Signing in on another device opens the same server-stored files.</p>
     </section>
-    <section class="panel segments-panel">
-      <div class="panel-head"><div><span class="kicker">PARSED SCRIPT</span><h2>Dialogue and narration</h2></div><span class="count" id="parsedCount">Not parsed</span></div>
-      <div id="segments" class="segments-empty">Parsed dialogue and action blocks will appear here.</div>
-    </section>
-    <section class="panel lexicon-panel">
-      <div class="panel-head"><div><span class="kicker">PRONUNCIATION DICTIONARY</span><h2>Custom words & names</h2></div><span class="count" id="lexiconCount">Loading…</span></div>
-      <p class="helper">Add character names, locations and difficult words with a spoken form. Entries are stored locally in the StudioVoice database and applied before speech generation.</p>
-      <form id="lexiconForm" class="lexicon-form">
-        <label>Word or name<input id="lexTerm" required maxlength="160" placeholder="e.g. Visakhapatnam" /></label>
-        <label>Language<select id="lexLanguage"><option value="en">English</option><option value="te">Telugu</option></select></label>
-        <label>Spoken form<input id="lexSpoken" required maxlength="240" placeholder="e.g. vee-SAA-kha-pat-nam" /></label>
-        <button class="secondary" type="submit">Save pronunciation</button>
-      </form>
-      <div id="lexiconList" class="lexicon-list"></div>
-    </section>
-    <footer>StudioVoice · Self-hosted speech synthesis · Model weights are downloaded separately and are not stored in this source repository.</footer>
   </main>
+
+  <main id="appShell" class="shell" hidden>
+    <section class="intro">
+      <div><p class="eyebrow">ENGLISH · తెలుగు · AI VIDEO GENERATION</p><h1>Turn your screenplay<br/><em>into cinema.</em></h1><p class="sub">Create film-style scenes, cast original characters and keep every generated asset in your private StudioVoice project.</p></div>
+      <div class="step-pill"><span>01</span> Design <b>→</b><span>02</span> Generate <b>→</b><span>03</span> Review</div>
+    </section>
+
+    <section class="project-toolbar">
+      <label>Current project<select id="projectSelect" aria-label="Current project"></select></label>
+      <input id="newProjectName" type="text" maxlength="120" placeholder="New project name" aria-label="New project name" />
+      <button id="newProjectBtn" class="secondary" type="button">＋ New project</button>
+      <span id="projectSaveStatus" class="save-status">Cloud project not loaded</span>
+    </section>
+
+    <nav class="studio-nav" aria-label="Studio sections">
+      <button class="nav-tab active" data-page="video-studio" type="button">🎬 Video Studio</button>
+      <button class="nav-tab" data-page="audio-studio" type="button">♫ Audio Studio</button>
+      <button class="nav-tab" data-page="video-library" type="button">▣ Video Library <span id="videoLibraryCount" class="nav-count">0</span></button>
+      <button class="nav-tab" data-page="audio-library" type="button">♫ Audio Library <span id="audioLibraryCount" class="nav-count">0</span></button>
+    </nav>
+
+    <section id="videoStudioView" class="page-view">
+      <section class="panel screenplay-panel">
+        <div class="panel-head"><div><span class="kicker">PROJECT SCRIPT</span><h2>Screenplay and scene notes</h2></div><div class="script-actions"><label class="ghost upload-script" for="scriptFile">Import screenplay<input id="scriptFile" type="file" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label><button class="ghost" id="sampleBtn" type="button">Load sample</button></div></div>
+        <textarea id="scriptInput" spellcheck="false" placeholder="Paste or import your screenplay. This text is saved to your cloud project as you work."></textarea>
+        <div class="script-footer"><span id="charCount">0 characters</span><span class="autosave-note">Autosaves to your project</span><button class="ghost" id="parseBtn" type="button">Parse characters & dialogue</button></div>
+      </section>
+
+      <section class="panel character-panel">
+        <div class="panel-head"><div><span class="kicker">CHARACTER DESIGN</span><h2>Choose your visual direction</h2></div><span class="count">All styles available</span></div>
+        <div class="choice-grid">
+          <label class="choice-card"><input type="radio" name="visualStyle" value="realistic" checked /><span class="choice-art realistic-art">LIVE ACTION</span><strong>Realistic human characters</strong><small>Portrait-based, cinematic, realistic skin, wardrobe and lighting.</small></label>
+          <label class="choice-card"><input type="radio" name="visualStyle" value="3d" /><span class="choice-art three-d-art">3D FILM</span><strong>3D animated characters</strong><small>Polished 3D theatrical-animation appearance.</small></label>
+          <label class="choice-card"><input type="radio" name="visualStyle" value="2d" /><span class="choice-art two-d-art">2D ART</span><strong>2D illustrated characters</strong><small>Illustrated character design with a stylized animated look.</small></label>
+        </div>
+        <div class="source-choice">
+          <h3>How should StudioVoice get the character image?</h3>
+          <label><input type="radio" name="assetSource" value="upload" checked /> I'll upload character reference images.</label>
+          <label><input type="radio" name="assetSource" value="generate" /> Create original character designs with AI.</label>
+        </div>
+        <div id="uploadReferencePanel" class="source-panel">
+          <form id="referenceUploadForm" class="character-form">
+            <label>Character name<input id="referenceCharacterName" required maxlength="80" placeholder="e.g. Karthik" /></label>
+            <label>Character description<input id="referenceCharacterDescription" maxlength="1000" placeholder="Appearance, personality, wardrobe and continuity notes" /></label>
+            <label>Reference image<input id="referenceImageFile" type="file" accept="image/jpeg,image/png,image/webp" required /></label>
+            <button id="uploadReferenceBtn" class="secondary" type="submit">Upload and save reference</button>
+          </form>
+          <p class="helper">The image is saved to your private project. It will be reused for image-to-video generation.</p>
+        </div>
+        <div id="generateCharacterPanel" class="source-panel" hidden>
+          <form id="characterDesignForm" class="character-form">
+            <label>Character name<input id="characterName" required maxlength="80" placeholder="e.g. Karthik" /></label>
+            <label>Appearance and personality brief<textarea id="characterDescription" required minlength="20" maxlength="4000" rows="4" placeholder="Age range, facial features, hair, build, wardrobe, personality, emotional quality and cultural details."></textarea></label>
+            <label>Design candidates<select id="characterCandidateCount"><option value="2">2 candidates</option><option value="3">3 candidates</option><option value="4" selected>4 candidates</option></select></label>
+            <button class="primary" id="characterGenerateBtn" type="submit">Generate original characters</button>
+          </form>
+          <p class="helper">Generated designs are saved as private project assets after you approve one.</p>
+        </div>
+        <div id="characterDesignStatus" class="render-status" role="status" aria-live="polite"></div>
+        <div id="characterDesignResults" class="character-results" aria-live="polite"></div>
+        <div id="savedCharacters" class="saved-characters"></div>
+      </section>
+
+      <section class="panel video-panel">
+        <div class="panel-head"><div><span class="kicker">WAN 2.2 · TEXT TO VIDEO / IMAGE TO VIDEO</span><h2>Generate a cinematic scene</h2></div><span class="count">MP4 · 24 fps</span></div>
+        <label class="field-label" for="videoPrompt">Scene prompt</label>
+        <textarea id="videoPrompt" rows="5" minlength="20" maxlength="4000" placeholder="Describe the exact shot: location, time, atmosphere, character action, camera movement, lens, lighting and emotion. Example: A coastal Andhra radio control room at night. A warning light pulses over the engineer's face as he slowly turns toward the receiver. Slow cinematic push-in, restrained tension, realistic rain reflections outside."></textarea>
+        <div class="video-controls">
+          <label>Duration<select id="videoDuration"><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option></select></label>
+          <label>Format<select id="videoOrientation"><option value="landscape">Landscape · 16:9</option><option value="portrait">Portrait · 9:16</option></select></label>
+          <label>Reference character<select id="videoCharacterSelect"><option value="">Choose saved character (optional for text-to-video)</option></select></label>
+        </div>
+        <p class="helper">Selecting a saved character uses its approved portrait as the starting reference. Leaving it empty creates a scene from text alone. Choose an uploaded reference or an approved generated character above.</p>
+        <div class="video-actions"><button id="generateVideoBtn" class="primary" type="button">Generate video <span>→</span></button><span id="videoJobStatus" class="render-status" role="status" aria-live="polite"></span></div>
+        <div id="videoJobResult" class="video-job-result"></div>
+      </section>
+    </section>
+
+    <section id="audioStudioView" class="page-view" hidden>
+      <section class="workspace">
+        <div class="panel script-panel">
+          <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Dialogue and narration</h2></div><span class="count" id="speakerCount">0 speakers</span></div>
+          <div id="speakerList" class="empty"><div class="empty-icon">♫</div><strong>No characters detected yet</strong><p>Parse the screenplay from Video Studio or import one here.</p></div>
+          <div class="panel-note">Every character keeps a stable voice assignment. English and Telugu voice choices are saved in this project.</div>
+        </div>
+        <div class="panel assignment-panel">
+          <div class="panel-head"><div><span class="kicker">PARSED SCRIPT</span><h2>Dialogue blocks</h2></div><span class="count" id="segmentCount">0 segments</span></div>
+          <div id="segments" class="segments-empty">Parse your screenplay to inspect dialogue and narration.</div>
+          <div id="parsedCount" class="count">Not parsed</div>
+        </div>
+      </section>
+      <section class="panel render-panel">
+        <div class="panel-head"><div><span class="kicker">AUDIO RENDER</span><h2>Generate narration</h2></div></div>
+        <div class="render-controls">
+          <label>Output language<select id="outputLanguage"><option value="en">English</option><option value="te">తెలుగు (Telugu)</option></select></label>
+          <label>Pause between lines<select id="pauseMs"><option value="250">250 ms</option><option value="450" selected>450 ms</option><option value="700">700 ms</option><option value="1000">1 second</option></select></label>
+          <label class="check"><input type="checkbox" id="includeNarration" checked /> Include action narration</label>
+          <button class="primary" id="renderBtn" disabled>Generate WAV <span>→</span></button>
+        </div>
+        <p class="helper">Generated WAV files are saved in your Audio Library and attached to the screenplay text used to create them.</p>
+        <div id="voicePreviewResult" class="voice-preview-result" hidden>
+          <div class="voice-preview-content"><div><strong>Voice preview</strong><span id="previewVoiceLabel" class="preview-label"></span></div><label class="preview-input-label" for="previewTextInput">Optional sample line</label><input id="previewTextInput" type="text" maxlength="1200" placeholder="Enter a character line to audition this voice" /></div>
+          <audio id="voicePreviewPlayer" controls></audio>
+        </div>
+        <div id="renderStatus" class="render-status" aria-live="polite"></div>
+        <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Open in Audio Library ↓</a></div>
+      </section>
+      <section class="panel lexicon-panel">
+        <div class="panel-head"><div><span class="kicker">PRONUNCIATION DICTIONARY</span><h2>Custom words & names</h2></div><span class="count" id="lexiconCount">Loading…</span></div>
+        <form id="lexiconForm" class="lexicon-form">
+          <label>Word or name<input id="lexTerm" required maxlength="160" placeholder="e.g. Visakhapatnam" /></label>
+          <label>Language<select id="lexLanguage"><option value="en">English</option><option value="te">Telugu</option></select></label>
+          <label>Spoken form<input id="lexSpoken" required maxlength="240" placeholder="Pronunciation override" /></label>
+          <button class="secondary" type="submit">Save pronunciation</button>
+        </form>
+        <div id="lexiconList" class="lexicon-list"></div>
+      </section>
+    </section>
+
+    <section id="videoLibraryView" class="page-view" hidden>
+      <section class="panel library-panel">
+        <div class="panel-head"><div><span class="kicker">YOUR CLOUD FILES</span><h2>Video Library</h2></div><label class="ghost upload-script" for="videoUpload">＋ Upload video<input id="videoUpload" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska" /></label></div>
+        <p class="helper">Generated and uploaded videos are saved to your private project in Google Cloud Storage and appear on every device where you sign in.</p>
+        <div id="videoUploadStatus" class="render-status"></div>
+        <div id="videoLibrary" class="media-grid"><div class="empty">Loading saved videos…</div></div>
+      </section>
+    </section>
+
+    <section id="audioLibraryView" class="page-view" hidden>
+      <section class="panel library-panel">
+        <div class="panel-head"><div><span class="kicker">YOUR CLOUD FILES</span><h2>Audio Library</h2></div><label class="ghost upload-script" for="audioUpload">＋ Upload audio<input id="audioUpload" type="file" accept="audio/*" /></label></div>
+        <p class="helper">Upload narration/audio and optionally attach the exact screenplay text. Files remain available after you sign in on another device.</p>
+        <label class="field-label" for="audioScriptAttachment">Optional screenplay / dialogue text to attach</label>
+        <textarea id="audioScriptAttachment" rows="3" placeholder="Paste the text that belongs to the audio file you are about to upload."></textarea>
+        <div id="audioUploadStatus" class="render-status"></div>
+        <div id="audioLibrary" class="media-grid"><div class="empty">Loading saved audio…</div></div>
+      </section>
+    </section>
+
+    <footer>StudioVoice · Private project storage · Videos and audios are stored server-side and can be deleted from your library.</footer>
+  </main>
+
+  <script type="module" src="/static/auth.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
