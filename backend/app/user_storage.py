@@ -225,7 +225,7 @@ def upload_media(
     project = ensure_project(uid, project_id)
     project_id = project["project_id"]
     if media_type not in {"audio", "video", "image", "document", "model"}:
-        raise UserStorageError("Media type must be audio, video, image or document.")
+        raise UserStorageError("Media type must be audio, video, image, document or model.")
     limits = {
         "audio": MAX_AUDIO_BYTES,
         "video": MAX_VIDEO_BYTES,
