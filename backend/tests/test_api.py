@@ -171,3 +171,13 @@ def test_voice_preview_generates_audio_and_flags_cross_lingual_voice(monkeypatch
 def test_voice_preview_rejects_unknown_voice():
     response = client.post("/api/voices/preview", json={"voice_id": "UnknownVoice", "language": "en"})
     assert response.status_code == 422
+
+
+def test_voice_list_can_include_cross_lingual_voices_with_labels():
+    response = client.get("/api/voices?language=te&gender=female&allow_cross_language=true")
+    assert response.status_code == 200
+    voices = response.json()["voice_slots"]
+    nivedita = next(voice for voice in voices if voice["id"] == "Nivedita")
+    vaidehi = next(voice for voice in voices if voice["id"] == "Vaidehi")
+    assert nivedita["language_match"] == "cross_lingual"
+    assert vaidehi["language_match"] == "trained"

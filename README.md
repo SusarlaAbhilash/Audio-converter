@@ -115,7 +115,7 @@ python -m pytest -q
 python -m compileall -q backend
 ```
 
-The test suite mocks speech server responses and validates the audio stitching pipeline. A successful automated build does not by itself prove voice naturalness. A real audio-generation acceptance test must be performed on a supported GPU after the model downloads; listen to Telugu dialogue, English dialogue, character separation, pacing and pronunciation.
+The test suite mocks speech server responses, verifies the Maya OpenAI-compatible request contract, checks native and cross-lingual voice labeling, and validates the audio stitching pipeline. A successful automated build does not by itself prove voice naturalness. A real audio-generation acceptance test must be performed on a supported GPU after the model downloads; listen to Telugu dialogue, English dialogue, character separation, pacing and pronunciation.
 
 ## Safety and rights
 
