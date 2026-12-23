@@ -247,14 +247,17 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
     merged = {**values, "updated_at": now()}
     ref.update(merged)
     result = ref.get().to_dict() or {}
-    _append_job_event(job_id, {
-        "type": "progress",
-        "status": result.get("status"),
-        "progress": result.get("progress", 0),
-        "stage": result.get("current_stage", ""),
-        "message": result.get("stage_detail", ""),
-        "created_at": now(),
-    })
+    event_fields = {"status", "progress", "current_stage", "stage_detail", "scenes_completed", "shots_completed", "error", "output_asset_id"}
+    changed = any(field in values and values.get(field) != current.get(field) for field in event_fields)
+    if changed:
+        _append_job_event(job_id, {
+            "type": "progress",
+            "status": result.get("status"),
+            "progress": result.get("progress", 0),
+            "stage": result.get("current_stage", ""),
+            "message": result.get("stage_detail", ""),
+            "created_at": now(),
+        })
     return result
 
 
