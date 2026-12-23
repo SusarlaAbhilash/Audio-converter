@@ -179,16 +179,18 @@ The web API key and app ID are public Firebase application configuration, not se
 
 The first video-generation implementation uses Wan 2.2 TI2V-5B for text-to-video and image-to-video. It accepts 5, 8 or 10-second shots at 24 fps, in landscape or portrait framing. The reference pipeline requires at least 24 GB GPU memory; an NVIDIA L4 is the minimum target and a larger accelerator gives more headroom. Confirm GPU quota and zone availability before provisioning.
 
-Attach the studiovoice-gpu service account to the GPU VM. Configure NVIDIA drivers and Container Toolkit. Mount a persistent disk at /models so the Wan checkpoint is cached between restarts. Then run:
+Attach the studiovoice-gpu service account to the GPU VM. Configure NVIDIA drivers and Container Toolkit. Mount a dedicated persistent model/work disk at /work so the Wan checkpoint and Hugging Face cache are preserved between restarts. Then run:
 
 ```bash
 docker run -d --name studiovoice-video-worker --restart unless-stopped \
   --gpus all --ipc=host \
-  -v /mnt/disks/studiovoice-models:/models \
+  -v /mnt/disks/studiovoice-ai-models:/work \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
   -e STUDIOVOICE_DATABASE_BACKEND=firestore \
   -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
+  -e STUDIOVOICE_TTS_URL="http://10.160.0.2:8481" \
+  -e STUDIOVOICE_TTS_TOKEN="$STUDIOVOICE_TTS_TOKEN" \
   -e HF_TOKEN="$HF_TOKEN" \
   "$REGISTRY/video-gpu:latest"
 ```
@@ -292,7 +294,7 @@ Attach the `studiovoice-gpu` service account, configure NVIDIA drivers and Conta
 mkdir -p /mnt/disks/studiovoice-models /mnt/disks/studiovoice-work/tmp
 docker run -d --name studiovoice-video-worker --restart unless-stopped \
   --gpus all --ipc=host \
-  -v /mnt/disks/studiovoice-models:/models \
+  -v /mnt/disks/studiovoice-ai-models:/work \
   -v /mnt/disks/studiovoice-work:/work \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
@@ -389,3 +391,12 @@ Optional environment settings:
 In StudioVoice choose Conventional Cinema -> 3D animated characters. Characters without assigned models use the procedural rigged actor. To use a custom character, create/save a 3D character in Character Lab, upload a compatible rigged .glb, .gltf or .fbx model in the 3D panel, and select it for that character. Prefer self-contained GLB assets. A model import/animation smoke test is required after deployment.
 
 The Blender worker currently provides stylized procedural actors, rule-based action templates, estimated grapheme-based mouth poses, generated sets, camera/light rigs and selected effects. It is not yet a photorealistic digital-human pipeline and does not provide audio-aligned phoneme lip-sync or full physical choreography. Treat the first deployed result as an integration/visual acceptance sample, not as evidence of feature-film quality.
+
+
+### AI Cinema dialogue and private-worker networking
+
+For AI movie jobs with dialogue or narration, the Wan GPU worker also calls the private Mithi TTS endpoint for each shot. Configure the worker with \`STUDIOVOICE_TTS_URL\` and \`STUDIOVOICE_TTS_TOKEN\` from the private Secret Manager contract. Never expose the speech endpoint publicly.
+
+The existing Astra TTS firewall plan allows the Cloud Run Direct VPC egress CIDR to TCP 8481. Because AI dialogue synthesis is executed by the asynchronous GPU worker (not by the Cloud Run request handler), Phase G must also add a narrowly scoped allow for the dedicated AI GPU worker source IP/CIDR or a supported source service-account/tag rule. Preserve the explicit deny for every other source. Do not widen the rule to the whole internal VPC.
+
+Mount a dedicated persistent model/work disk at \`/work\` on the AI GPU VM. The AI Docker image stores \`WAN_MODEL_DIR\` and \`HF_HOME\` under \`/work/models\`; the current Conventional renderer's attached work disk must not be assumed to be simultaneously attachable to another VM.

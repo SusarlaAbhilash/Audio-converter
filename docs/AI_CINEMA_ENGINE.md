@@ -90,3 +90,8 @@ bash -n start-model.sh deploy/gcp/bootstrap.sh
 ```
 
 The automated suite validates code contracts. It is not evidence of a completed Wan GPU render. Production readiness requires the real private GPU/TTS acceptance tests described above.
+
+
+### Private TTS firewall path for the GPU worker
+
+The asynchronous Wan worker, not only the Cloud Run API, performs per-shot TTS synthesis. When deployment is later authorized, TCP 8481 on the Astra TTS listener must allow both the Cloud Run Direct VPC egress CIDR and the dedicated AI GPU worker's exact source IP/CIDR or a narrowly scoped supported source identity/tag. Keep the explicit deny for all other callers. Do not expand the allow rule to the entire internal VPC. This is a documented deployment requirement only; this branch does not modify the firewall.
