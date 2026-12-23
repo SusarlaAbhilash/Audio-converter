@@ -1,0 +1,17 @@
+FROM pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/models/huggingface \
+    PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg libgl1 libglib2.0-0 ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
+COPY workers/gpu/requirements.txt /app/requirements.txt
+RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+COPY workers /app/workers
+RUN mkdir -p /models/huggingface
+
+CMD ["python", "-m", "workers.gpu.character_worker"]
