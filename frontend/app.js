@@ -722,8 +722,8 @@ function spatialCuePreset(value) {
     rear_center: { from_azimuth: 180, to_azimuth: 180, mode: "point" },
     rear_left: { from_azimuth: -110, to_azimuth: -110, mode: "point" },
     rear_right: { from_azimuth: 110, to_azimuth: 110, mode: "point" },
-    bus_left_right: { from_azimuth: -90, to_azimuth: 90, mode: "point" },
-    bus_right_left: { from_azimuth: 90, to_azimuth: -90, mode: "point" },
+    bus_left_right: { from_azimuth: -30, to_azimuth: 30, mode: "point" },
+    bus_right_left: { from_azimuth: 30, to_azimuth: -30, mode: "point" },
     rain_surround: { from_azimuth: 0, to_azimuth: 0, mode: "ambience" },
     stereo_bed: { from_azimuth: 0, to_azimuth: 0, mode: "stereo_bed" }
   };
@@ -769,6 +769,27 @@ function makeSpatialAudioCueRow(saved = {}) {
   preset.value = saved.preset || "front_center";
   presetLabel.append(preset);
 
+  const defaultSpatial = spatialCuePreset(preset.value);
+  const fromLabel = document.createElement("label");
+  fromLabel.textContent = "From azimuth (−180 to 180)";
+  const fromAzimuth = document.createElement("input");
+  fromAzimuth.type = "number"; fromAzimuth.className = "cue-from-azimuth";
+  fromAzimuth.min = "-180"; fromAzimuth.max = "180"; fromAzimuth.step = "1";
+  fromAzimuth.value = saved.from_azimuth ?? defaultSpatial.from_azimuth; fromLabel.append(fromAzimuth);
+
+  const toLabel = document.createElement("label");
+  toLabel.textContent = "To azimuth (−180 to 180)";
+  const toAzimuth = document.createElement("input");
+  toAzimuth.type = "number"; toAzimuth.className = "cue-to-azimuth";
+  toAzimuth.min = "-180"; toAzimuth.max = "180"; toAzimuth.step = "1";
+  toAzimuth.value = saved.to_azimuth ?? defaultSpatial.to_azimuth; toLabel.append(toAzimuth);
+
+  preset.addEventListener("change", () => {
+    const selected = spatialCuePreset(preset.value);
+    fromAzimuth.value = selected.from_azimuth;
+    toAzimuth.value = selected.to_azimuth;
+  });
+
   const startLabel = document.createElement("label");
   startLabel.textContent = "Start (seconds)";
   const start = document.createElement("input");
@@ -802,7 +823,7 @@ function makeSpatialAudioCueRow(saved = {}) {
   remove.type = "button"; remove.className = "danger-button";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => row.remove());
-  row.append(sourceLabel, presetLabel, startLabel, durationLabel, gainLabel, lfeLabel, remove);
+  row.append(sourceLabel, presetLabel, fromLabel, toLabel, startLabel, durationLabel, gainLabel, lfeLabel, remove);
   return row;
 }
 
@@ -812,6 +833,8 @@ function renderSpatialAudioCueRows() {
   const saved = [...container.querySelectorAll(".spatial-audio-cue-row")].map((row) => ({
     asset_id: row.querySelector(".cue-source")?.value || "",
     preset: row.querySelector(".cue-preset")?.value || "front_center",
+    from_azimuth: row.querySelector(".cue-from-azimuth")?.value || 0,
+    to_azimuth: row.querySelector(".cue-to-azimuth")?.value || 0,
     start_seconds: row.querySelector(".cue-start")?.value || 0,
     duration_seconds: row.querySelector(".cue-duration")?.value || "",
     gain_db: row.querySelector(".cue-gain")?.value || 0,
@@ -831,6 +854,8 @@ function readSpatialAudioCues() {
       return {
         asset_id,
         ...spatial,
+        from_azimuth: Number(row.querySelector(".cue-from-azimuth").value || 0),
+        to_azimuth: Number(row.querySelector(".cue-to-azimuth").value || 0),
         start_seconds: Number(row.querySelector(".cue-start").value || 0),
         duration_seconds: durationValue ? Number(durationValue) : null,
         gain_db: Number(row.querySelector(".cue-gain").value || 0),
