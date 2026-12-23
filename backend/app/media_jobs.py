@@ -165,7 +165,18 @@ def update_media_job(job_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         raise MediaJobError("Media job update contains unsupported fields.")
     if project_database.enabled():
         try:
-            return project_database.update_job(job_id, updates)
+            updated = project_database.update_job(job_id, updates)
+            # Keep a GCS mirror for rolling deployments and worker recovery.
+            _, _, bucket_name = _configuration()
+            mirror = _job_blob(_storage_client().bucket(bucket_name), job_id)
+            mirror_document = json.loads(mirror.download_as_text()) if mirror.exists() else {}
+            mirror_document.update(updates)
+            mirror_document["updated_at"] = _now()
+            mirror.upload_from_string(
+                json.dumps(mirror_document, ensure_ascii=False),
+                content_type="application/json",
+            )
+            return updated
         except Exception as exc:
             raise MediaJobError(f"Could not update database job: {exc}") from exc
     _, _, bucket_name = _configuration()
