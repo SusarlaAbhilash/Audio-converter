@@ -40,6 +40,17 @@ def probe_audio(path: Path) -> dict:
     return json.loads(result.stdout)["streams"][0]
 
 
+
+def read_float_audio(path: Path, channels: int) -> np.ndarray:
+    result = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path),
+         "-map", "0:a:0", "-ar", str(SAMPLE_RATE), "-ac", str(channels),
+         "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1"],
+        check=True, capture_output=True,
+    )
+    return np.frombuffer(result.stdout, dtype="<f4").reshape(-1, channels)
+
+
 def test_equal_power_pan_places_left_and_right_sources():
     left_idx, left_gain = _speaker_gains(np.array([-30.0], dtype=np.float32))
     right_idx, right_gain = _speaker_gains(np.array([30.0], dtype=np.float32))
@@ -96,9 +107,7 @@ def test_bus_sound_moves_from_left_to_right_in_5_1(tmp_path: Path):
           "to_azimuth": 90, "gain_db": -3}],
         2.0, surround, stereo, tmp_path / "work", chunk_seconds=1,
     )
-    with wave.open(str(surround), "rb") as rendered:
-        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
-        samples = samples.reshape(-1, 6).astype(np.float32)
+    samples = read_float_audio(surround, 6)
     start = samples[:SAMPLE_RATE // 10]
     end = samples[-SAMPLE_RATE // 10:]
     start_left = np.sqrt(np.mean(start[:, 0] ** 2 + start[:, 4] ** 2))
@@ -118,9 +127,7 @@ def test_optional_lfe_send_routes_filtered_low_frequency_effects(tmp_path: Path)
           "to_azimuth": 0, "lfe_send": 1.0}],
         1.0, surround, stereo, tmp_path / "work",
     )
-    with wave.open(str(surround), "rb") as rendered:
-        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
-        samples = samples.reshape(-1, 6).astype(np.float32)
+    samples = read_float_audio(surround, 6)
     lfe_rms = np.sqrt(np.mean(samples[:, 3] ** 2))
     assert lfe_rms > 0
 
