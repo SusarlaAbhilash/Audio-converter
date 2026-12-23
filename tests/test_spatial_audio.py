@@ -295,8 +295,8 @@ def test_rear_voice_and_lfe_send_reach_the_requested_channels(tmp_path: Path):
         [
             {"source_path": str(voice), "mode": "point", "from_azimuth": 180,
              "to_azimuth": 180, "gain_db": -3},
-            {"source_path": str(rumble), "mode": "point", "from_azimuth": 0,
-             "to_azimuth": 0, "gain_db": -6, "lfe_send": 0.8},
+            {"source_path": str(rumble), "mode": "point", "from_azimuth": 180,
+             "to_azimuth": 180, "gain_db": -6, "lfe_send": 0.8},
         ],
         1.0, surround, stereo, tmp_path / "rear-work", chunk_seconds=1,
     )
