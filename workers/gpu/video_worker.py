@@ -442,13 +442,13 @@ class WanVideoWorker:
                 LOG.exception("AI production recovery scan failed")
     def run(self) -> None:
         try:
-            count = recover_stale_productions("ai", stale_after_seconds=0)
+            count = recover_stale_productions("ai", stale_after_seconds=180)
             if count:
                 LOG.warning("Recovered %s AI Cinema jobs at startup", count)
         except Exception:
             LOG.exception("AI startup recovery failed")
-        threading.Thread(target=self._recovery_loop, daemon=True).start()
         self.load_model_files()
+        threading.Thread(target=self._recovery_loop, daemon=True).start()
         flow = pubsub_v1.types.FlowControl(max_messages=1, max_lease_duration=3_600)
         future = self.subscriber.subscribe(
             self.subscription_path,
