@@ -152,6 +152,7 @@ class ConventionalCinemaWorker:
                     duration_seconds=duration,
                     destination=output,
                     characters=profiles,
+                    background_image=str(background_path) if background_path else None,
                 )
             else:
                 render_conventional_shot(
