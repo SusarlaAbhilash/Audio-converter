@@ -285,7 +285,7 @@ def list_media(uid: str, project_id: str, media_type: str | None = None) -> list
     try:
         results = []
         for blob in _bucket().list_blobs(prefix=prefix):
-            if not blob.name.endswith(".json"):
+            if not blob.name.endswith(".json") or "/upload_sessions/" in blob.name:
                 continue
             try:
                 record = json.loads(blob.download_as_text())
