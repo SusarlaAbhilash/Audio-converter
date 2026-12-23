@@ -376,6 +376,7 @@ class WanVideoWorker:
         complete_shot(
             job_id, scene_id, shot_id, stored["uri"],
             __import__("time").monotonic() - started, stored["size_bytes"],
+            worker_id=self.worker_id,
         )
 
     def process_production_assembly(self, event: dict[str, Any]) -> None:
