@@ -8,7 +8,8 @@ StudioVoice turns screenplay text into a stitched WAV narration track using a **
 - Screenplay parser for uppercase Latin cues, Telugu-script cues, inline `NAME: dialogue`, scene headings, voice-over cues, parentheticals and action narration.
 - Manual gender selection (the app does not guess a character's gender from a name).
 - 20 documented Maya 2 Native built-in voice profiles with gender filtering, language coverage labels and per-voice audio previews; voice selection is independent for English and Telugu.
-- Per-character voice assignment and dialogue routing.
+- Per-character voice assignment and dialogue routing, with distinct native-trained default voices suggested to avoid giving every character the same voice.
+- Voice audition buttons with optional custom sample text, so every character voice can be tested before a full render.
 - English/Telugu output selection, optional action narration, configurable pauses and WAV stitching.
 - Local pronunciation override dictionary stored in SQLite.
 - Optional Wiktionary/Wiktextract JSONL importer for English and Telugu dictionary metadata.

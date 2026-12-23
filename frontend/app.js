@@ -93,6 +93,17 @@ function voiceOptions(language, gender) {
   if (!gender) return [{value:'',label:'Choose gender first'}];
   return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.gender===gender).map(v=>({value:v.id,label:`${v.name} · ${v.description} · ${v.trained_languages.includes(language) ? 'trained' : 'cross-lingual'}`}))];
 }
+function chooseDefaultVoice(gender, language, speaker) {
+  const preferred = gender==='male'
+    ? ['Siddhant','Satvik','Nakul','Anirban','Vasant','Sreekar']
+    : ['Vaidehi','Ahana','Malini','Charvi','Jahnavi'];
+  const available = preferred.filter(id => voices.some(v => v.id===id && v.gender===gender && v.trained_languages.includes(language)));
+  const used = new Set(Object.entries(assignments)
+    .filter(([name,config]) => name!==speaker && config.gender===gender)
+    .map(([,config]) => config.voices?.[language]).filter(Boolean));
+  return available.find(id => !used.has(id)) || available[0] || '';
+}
+
 function makeSelect(labelText, field, current, options, speaker) {
   const label=document.createElement('label'); label.textContent=labelText;
   const select=document.createElement('select');
@@ -101,8 +112,8 @@ function makeSelect(labelText, field, current, options, speaker) {
     select.addEventListener('change',()=>{
       assignments[speaker].gender=select.value;
       assignments[speaker].voices={en:'',te:''};
-      if(select.value==='male'){assignments[speaker].voices.en='Siddhant';assignments[speaker].voices.te='Siddhant';}
-      if(select.value==='female'){assignments[speaker].voices.en='Vaidehi';assignments[speaker].voices.te='Vaidehi';}
+      if(select.value==='male'){assignments[speaker].voices.en=chooseDefaultVoice('male','en',speaker);assignments[speaker].voices.te=chooseDefaultVoice('male','te',speaker);}
+      if(select.value==='female'){assignments[speaker].voices.en=chooseDefaultVoice('female','en',speaker);assignments[speaker].voices.te=chooseDefaultVoice('female','te',speaker);}
       renderSpeakers();
       saveLocalState();
     });
@@ -132,7 +143,7 @@ async function createVoicePreview(language, voiceId, button) {
     const result=await api('/api/voices/preview',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({voice_id:voiceId,language})
+      body:JSON.stringify({voice_id:voiceId,language,text:document.getElementById('previewTextInput')?.value.trim() || undefined})
     });
     const player=document.getElementById('voicePreviewPlayer');
     player.src=result.file;

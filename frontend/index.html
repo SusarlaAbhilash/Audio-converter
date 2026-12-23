@@ -39,7 +39,11 @@
       </div>
       <p class="helper">The selected language controls speech synthesis; it does not translate the script. Use an English screenplay for English audio and its Telugu adaptation for Telugu audio.</p>
       <div id="voicePreviewResult" class="voice-preview-result" hidden>
-        <div><strong>Voice preview</strong><span id="previewVoiceLabel" class="preview-label"></span></div>
+        <div class="voice-preview-content">
+          <div><strong>Voice preview</strong><span id="previewVoiceLabel" class="preview-label"></span></div>
+          <label class="preview-input-label" for="previewTextInput">Optional sample line</label>
+          <input id="previewTextInput" type="text" maxlength="1200" placeholder="Enter a character line to audition this voice" />
+        </div>
         <audio id="voicePreviewPlayer" controls></audio>
       </div>
       <div id="renderStatus" class="render-status" aria-live="polite"></div>

@@ -159,10 +159,10 @@ def test_voice_preview_generates_audio_and_flags_cross_lingual_voice(monkeypatch
 
     fake = FakeEngine()
     monkeypatch.setattr(main_module, "engine", fake)
-    response = client.post("/api/voices/preview", json={"voice_id": "Nivedita", "language": "te"})
+    response = client.post("/api/voices/preview", json={"voice_id": "Nivedita", "language": "te", "text": "నమస్కారం, నేను నీలను."})
     assert response.status_code == 200, response.text
     assert response.json()["cross_lingual"] is True
-    assert fake.calls[0][1:] == ("te", "Nivedita")
+    assert fake.calls[0] == ("నమస్కారం, నేను నీలను.", "te", "Nivedita")
     audio = client.get(response.json()["file"])
     assert audio.status_code == 200
     assert audio.content[:4] == b"RIFF"
