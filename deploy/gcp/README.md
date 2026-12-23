@@ -358,4 +358,14 @@ The production panel can add up to 80 Audio Library cues. A cue records its asse
 
 **Important channel limit:** 5.1 has no height speakers. The rain/ambience preset distributes sound through the front and surround bed but does not render true overhead audio. True overhead effects require a separate Atmos/height-capable format (such as 5.1.2) or a binaural headphone mix. The MP4 contains AC-3 tracks; this is not a Dolby certification claim.
 
+To inspect a completed MP4 from a terminal:
+
+```bash
+ffprobe -v error -select_streams a \
+  -show_entries stream=index,codec_name,channels,channel_layout,sample_rate,bit_rate:stream_tags=title \
+  -of json "StudioVoice-sample.mp4"
+```
+
+The expected order is AC-3 5.1(side), six channels, 48 kHz, 640000 bps; then AC-3 stereo, two channels, 48 kHz, 224000 bps.
+
 After deploying the updated Conventional Cinema image, create a short sample production with (1) a mono dialogue file routed to rear surround, (2) a mono bus/vehicle effect with left-to-right movement, and (3) a real rain ambience file set to the diffuse surround preset. Download the MP4 and inspect/select each track in a player that exposes audio-track selection. Test on a correctly configured 5.1 speaker system; stereo headphones or laptop speakers cannot verify physical surround placement.
