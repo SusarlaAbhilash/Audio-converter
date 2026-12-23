@@ -2,7 +2,7 @@
 
 StudioVoice is a browser-based film-previsualization and narration workspace. Production jobs run on GCP; the browser is only the client. The product has two production engines:
 
-1. **Conventional Cinema** — no generative image/video AI. A CPU worker creates deterministic image-based 2D/2.5D animatic shots from uploaded project artwork and assembles them into an MP4.
+1. **Conventional Cinema** — no generative image/video AI. Its CPU worker supports Blender-rendered procedural 3D characters and environments as well as image-based 2D/2.5D animatic shots, then assembles them into an MP4.
 2. **AI Cinema** — FLUX character artwork and Wan 2.2 text/image-to-video shots rendered by a private GCP GPU worker, followed by the same final movie assembler.
 
 Both engines share the screenplay, characters, project media library, storyboard/job database and production progress UI.
@@ -50,7 +50,7 @@ All six UI combinations are available:
 - AI-generated 2–4 candidate designs use FLUX.1 schnell; the user can approve a canonical reference and retain prompt/seed metadata.
 - Saved character references are matched to screenplay speaker names for dialogue shots.
 
-The 3D and 2D choices select artwork styles; they do not automatically create rigged 3D models or full-body animation rigs.
+The Conventional Cinema 3D mode now creates deterministic procedural humanoid meshes with an armature and reusable body rig. The 2D/2.5D modes continue to use artwork references.
 
 ## Long-form movie pipeline
 
@@ -68,12 +68,14 @@ The ETA starts with a configurable per-shot estimate and improves using complete
 
 ## Conventional Cinema — no generative AI
 
-- Runs on a private CPU VM; it does not load FLUX, Wan or other generative video models.
-- Uses uploaded character/scene artwork, scripted shot compositions, deterministic 2D/2.5D camera pan/zoom, image treatment, speaker labels/dialogue cards and FFmpeg encoding.
-- Reuses saved character reference images for matching dialogue speakers.
+- Runs on a private CPU VM and does not load FLUX, Wan or other generative video models.
+- **3D mode:** headless Blender creates original procedural humanoid meshes, a hierarchical armature, rigidly weighted body parts, stable character styling from saved character IDs/descriptions, and keyframed idle, walk and dialogue-gesture performances. Facial mouth shapes animate to a coarse text-derived cadence.
+- **3D environments:** scene headings/narration select procedural interior, office/control-room, street, coast, forest, night and rain treatments. Uploaded scene artwork can be placed as a 3D backdrop. Cinematic cameras, depth of field, key/fill/rim lighting and H.264 shot rendering are included.
+- **2D/2.5D modes:** uploaded character/scene artwork, deterministic pan/zoom, image treatment, speaker labels/dialogue cards and FFmpeg encoding remain available.
+- Screenplay scene speaker lists and saved character profiles are persisted with production jobs. Dialogue close-ups use the matching speaker; establishing/action shots can stage the scene cast.
 - Saves shot checkpoints to temporary GCS storage and uses the shared final assembler.
 
-**Important limitation:** the current Conventional Cinema worker is an asset-based 2D/2.5D animatic renderer. It can assemble a screenplay into a review MP4, but it is not yet a rigged photorealistic 3D actor/scene production system. Realistic 3D performances require supplied rigged character models, environments and authored animation clips or a separately authored Blender asset pipeline. It cannot invent new realistic actors/locations from text without generative AI or prepared assets.
+**Quality boundary:** this is a procedural stylized 3D renderer, not a photorealistic AAA character system. Characters are generated from Blender geometry and do not yet use full production sculpted meshes, motion-capture retargeting, cloth/hair simulation or physically simulated crowds. Dialogue mouth movement is text-timed approximation, not phoneme-accurate audio lip-sync. Validate on the target CPU VM before using long-form/high-resolution jobs.
 
 ## AI Cinema
 
@@ -88,7 +90,7 @@ Wan's documented single-GPU TI2V-5B path needs roughly 24 GB VRAM; an NVIDIA L4 
 ## Important feature boundaries
 
 - The movie pipeline creates storyboard shots and assembles them into one MP4. It is a scene/shot production and review system, not a guaranteed cinema-release renderer.
-- Conventional Cinema currently makes image-based 2D/2.5D animatic shots, not rigged photorealistic 3D performances.
+- Conventional Cinema 3D mode creates procedural rigged stylized actors; it is not photorealistic AAA animation and does not provide motion-capture retargeting or phoneme-accurate lip-sync.
 - AI Cinema depends on the private Wan GPU worker and sufficient GPU VRAM/model storage.
 - Dialogue text is captioned from the screenplay. For spoken movie dialogue, render/upload a soundtrack WAV in Audio Studio and select it in production. Per-line audio alignment/lip-sync inside each shot is not yet implemented.
 - EchoMimic talking-character facial/body animation and validated Telugu phoneme-level lip-sync remain future milestones. Telugu narration is supported; Telugu talking-character lip-sync is not yet claimed supported.
@@ -126,7 +128,7 @@ Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore. Configure Firebase s
 - workers/speech/Dockerfile: private Mithi v1 Edge CPU speech worker.
 - workers/gpu/Dockerfile: FLUX.1 schnell character-design GPU worker.
 - workers/gpu/video.Dockerfile: Wan 2.2 AI Cinema GPU worker.
-- workers/conventional/Dockerfile: CPU-only Conventional Cinema worker.
+- workers/conventional/Dockerfile: CPU Conventional Cinema worker with headless Blender, FFmpeg and Pillow.
 
 Do not expose worker ports or the Cloud Storage bucket publicly. Cloud Run must allow users to load the sign-in UI; protected data endpoints verify Firebase ID tokens. Keep STUDIOVOICE_AUTH_DISABLED unset/false in production.
 
