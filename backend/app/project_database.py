@@ -122,10 +122,8 @@ def delete_project(uid: str, project_id: str) -> None:
     for collection_name in ("characters", "uploadSessions", "renderJobs", "scriptChunks"):
         for doc in ref.collection(collection_name).stream():
             doc.reference.delete()
-    for job_snapshot in client().collection(_JOBS).where("owner_uid", "==", _uid(uid)).where(
-        "project_id", "==", _id(project_id, "project ID")
-    ).stream():
-        job_ref_value = job_snapshot.reference
+    for job_document in list_user_jobs(uid, project_id):
+        job_ref_value = job_ref(job_document["job_id"])
         for scene_doc in job_ref_value.collection("scenes").stream():
             for shot_doc in scene_doc.reference.collection("shots").stream():
                 shot_doc.reference.delete()
