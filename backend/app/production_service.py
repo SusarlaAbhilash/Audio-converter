@@ -320,6 +320,8 @@ def complete_shot(
             "render_seconds": round(max(0.0, render_seconds), 2),
             "size_bytes": int(size_bytes),
             "completed_at": _now(),
+            "lease_owner": None,
+            "lease_expires_at": None,
         })
     all_shots = _all_shots(job_id)
     completed = [s for s in all_shots if s.get("status") == "completed"]
@@ -419,3 +421,26 @@ def save_scene_clip(job_id: str, scene_id: str, shot_id: str, local_path: str, b
     blob = bucket.blob(name)
     blob.upload_from_filename(local_path, content_type="video/mp4")
     return {"uri": f"gs://{bucket.name}/{name}", "size_bytes": int(blob.size or 0)}
+
+
+def recover_stale_productions(engine: str, stale_after_seconds: int = 180) -> int:
+    """Re-publish the next checkpoint for jobs whose worker heartbeat has stopped."""
+    if engine not in {"ai", "conventional"}:
+        raise ProductionError("Unknown production engine.")
+    now_dt = datetime.now(timezone.utc)
+    recovered = 0
+    for job in project_database.list_active_productions():
+        if job.get("engine") != engine:
+            continue
+        heartbeat = job.get("heartbeat_at") or job.get("updated_at") or job.get("created_at")
+        try:
+            last_seen = datetime.fromisoformat(heartbeat)
+            age = (now_dt - last_seen).total_seconds()
+        except (TypeError, ValueError):
+            age = stale_after_seconds + 1
+        if age < stale_after_seconds:
+            continue
+        advance_production(job["job_id"])
+        recovered += 1
+    return recovered
+
