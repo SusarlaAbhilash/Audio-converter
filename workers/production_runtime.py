@@ -113,6 +113,26 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         raise ValueError("Movie production job was not found.")
     if job.get("status") == "completed":
         return job
+
+    # Idempotent recovery: the final binary may already be saved even if the
+    # worker lost its acknowledgement before the Firestore job update completed.
+    existing_output = next(
+        (
+            item for item in user_storage.list_media(job["owner_uid"], job["project_id"], "video")
+            if (item.get("metadata") or {}).get("kind") == "full_movie_production"
+            and (item.get("metadata") or {}).get("job_id") == job_id
+        ),
+        None,
+    )
+    if existing_output:
+        completed = finish_production(job_id, existing_output)
+        for blob in _bucket().list_blobs(prefix=f"studiovoice-tmp/productions/{job_id}/"):
+            try:
+                blob.delete()
+            except Exception:
+                pass
+        return completed
+
     shots = project_database.list_all_shots(job_id)
     if not shots or any(shot.get("status") != "completed" for shot in shots):
         raise ValueError("Not all screenplay shots have completed; final assembly is not ready.")
