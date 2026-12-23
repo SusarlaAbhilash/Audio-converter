@@ -55,15 +55,16 @@ def _run(command: list[str], timeout: int = 1800) -> str:
 def _probe(path: Path) -> tuple[float, int]:
     raw = _run([
         "ffprobe", "-v", "error", "-select_streams", "a:0",
-        "-show_entries", "stream=channels,duration",
+        "-show_entries", "stream=channels,duration:format=duration",
         "-of", "json", str(path),
     ])
     try:
-        streams = json.loads(raw).get("streams", [])
+        metadata = json.loads(raw)
+        streams = metadata.get("streams", [])
         if not streams:
             raise ValueError("No audio stream")
         stream = streams[0]
-        duration = float(stream.get("duration") or 0)
+        duration = float(stream.get("duration") or metadata.get("format", {}).get("duration") or 0)
         channels = int(stream.get("channels") or 0)
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         raise SpatialAudioError(f"Could not inspect audio source {path.name}: {exc}") from exc
@@ -316,10 +317,10 @@ def render_spatial_audio_mix(
                 out_stereo.write(stereo.astype("<f4", copy=False).tobytes())
     finally:
         for mmap in source_maps:
-            del mmap
+            mmap._mmap.close()
         for mmap in lfe_maps:
             if mmap is not None:
-                del mmap
+                mmap._mmap.close()
 
     # Convert and remove each large raw intermediate immediately to limit peak
     # scratch-disk usage on long films. Decoded cue cache files are no longer
