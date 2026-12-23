@@ -132,19 +132,30 @@ def submit_audio_render(
     return document
 
 
+def _public_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Keep screenplay text and voice configuration on the server, not in polling payloads."""
+    return {
+        key: value for key, value in job.items()
+        if key not in {"script", "assignments"}
+    }
+
+
 def get_audio_render(job_id: str, owner_uid: str) -> dict[str, Any]:
     if not project_database.enabled():
         raise AudioJobError("Audio render history requires Firestore.")
     job = project_database.get_job(job_id, owner_uid=owner_uid)
     if not job or job.get("job_type") != "audio_render":
         raise AudioJobError("Audio render job was not found.")
-    return job
+    return _public_job(job)
 
 
 def list_audio_renders(owner_uid: str, project_id: str) -> list[dict[str, Any]]:
     if not project_database.enabled():
         raise AudioJobError("Audio render history requires Firestore.")
-    return project_database.list_jobs(owner_uid, project_id, job_type="audio_render")
+    return [
+        _public_job(job)
+        for job in project_database.list_jobs(owner_uid, project_id, job_type="audio_render")
+    ]
 
 
 def request_cancel_audio_render(job_id: str, owner_uid: str) -> dict[str, Any]:

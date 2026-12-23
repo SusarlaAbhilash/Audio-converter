@@ -38,3 +38,8 @@ jobs:
       - name: Validate AI Cinema GPU worker Dockerfile
         if: matrix.python-version == '3.12'
         run: docker buildx build --check --file workers/gpu/video.Dockerfile .
+      - name: Validate private speech and Audio Studio worker Dockerfile
+        if: matrix.python-version == '3.12'
+        run: docker buildx build --check --file workers/speech/Dockerfile .
+      - name: Check speech worker entrypoint shell syntax
+        run: bash -n workers/speech/entrypoint.sh

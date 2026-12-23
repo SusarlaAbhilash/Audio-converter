@@ -292,3 +292,34 @@ def test_ai_production_rejects_dialogue_without_language_voice_assignment(monkey
         assert "Assign a valid EN voice" in str(exc)
     else:
         raise AssertionError("AI Cinema accepted dialogue without a saved voice assignment")
+
+
+
+def test_stale_assembly_recovery_releases_old_lease_before_requeue(monkeypatch):
+    calls = []
+    monkeypatch.setattr(production_service.project_database, "list_active_productions", lambda engine: [{
+        "job_id": "stale-assembly",
+        "engine": "conventional",
+        "status": "processing",
+        "current_stage": "assembling",
+        "assembly_owner": "dead-worker",
+        "heartbeat_at": "2000-01-01T00:00:00+00:00",
+    }])
+    monkeypatch.setattr(
+        production_service.project_database,
+        "release_assembly_lease",
+        lambda job_id, worker_id: calls.append(("release", job_id, worker_id)),
+    )
+    monkeypatch.setattr(
+        production_service,
+        "advance_production",
+        lambda job_id: calls.append(("advance", job_id)),
+    )
+
+    recovered = production_service.recover_stale_productions("conventional")
+
+    assert recovered == 1
+    assert calls == [
+        ("release", "stale-assembly", "dead-worker"),
+        ("advance", "stale-assembly"),
+    ]
