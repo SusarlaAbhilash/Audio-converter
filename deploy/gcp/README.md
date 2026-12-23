@@ -15,7 +15,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
 | Queue | Pub/Sub | Durable asynchronous character, shot and assembly tasks |
 
-The Character Lab and first Wan 2.2 video-generation worker are implemented in source. The timeline editor, multi-shot screenplay assembly, EchoMimic talking-character animation and Telugu lip-sync remain later milestones.
+The Character Lab, multi-shot screenplay storyboard, durable AI Cinema job/shot pipeline, Wan 2.2 generation worker and shared multi-scene MP4 assembly are implemented in source. Per-shot English/Telugu dialogue synthesis and final audio-timeline mixing are now implemented through the private Mithi TTS contract. An editable multi-track timeline editor, EchoMimic talking-character visual animation and validated Telugu lip-sync remain later milestones.
 
 ## 1. Set project variables
 

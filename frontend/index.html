@@ -118,12 +118,33 @@
         </div>
         <p class="helper">StudioVoice saves a scene/shot storyboard first, then renders each shot as a separate durable job. You can close this page or sign out; the GCP worker continues processing. Sign in from another device to see the same job and download the finished MP4.</p>
         <div class="production-controls">
-          <label>Production engine
-            <select id="productionEngine">
-              <option value="conventional">Conventional Cinema · No generative AI</option>
-              <option value="ai">AI Cinema · Wan 2.2 + generated visuals</option>
-            </select>
-          </label>
+          <fieldset class="engine-picker">
+            <legend>Choose how you want to create this movie</legend>
+            <div class="engine-choice-grid">
+              <label class="engine-choice-card">
+                <input type="radio" name="productionEngineChoice" value="conventional" checked>
+                <span class="engine-choice-icon" aria-hidden="true">🎬</span>
+                <span class="engine-choice-copy">
+                  <strong>Conventional Cinema</strong>
+                  <small>Asset-based 2D/2.5D shots or Blender Cycles 3D rendering, with editable scene assets and controlled composition.</small>
+                  <span class="engine-choice-tag">Deterministic rendering</span>
+                </span>
+              </label>
+              <label class="engine-choice-card">
+                <input type="radio" name="productionEngineChoice" value="ai">
+                <span class="engine-choice-icon" aria-hidden="true">✨</span>
+                <span class="engine-choice-copy">
+                  <strong>AI Cinema Engine</strong>
+                  <small>Wan 2.2 generates cinematic shots from screenplay context and approved character references. English/Telugu dialogue is synthesized and mixed per shot.</small>
+                  <span class="engine-choice-tag">Generative video · GPU required</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          <select id="productionEngine" class="engine-compat-select" aria-hidden="true" tabindex="-1">
+            <option value="conventional" selected>Conventional Cinema</option>
+            <option value="ai">AI Cinema</option>
+          </select>
           <label>Visual style
             <select id="productionVisualStyle">
               <option value="realistic">Realistic human characters</option>
@@ -144,7 +165,7 @@
               <option value="portrait">Portrait · 9:16</option>
             </select>
           </label>
-          <label>Dialogue / soundtrack audio
+          <label>Optional music / soundtrack
             <select id="productionAudioSelect"><option value="">No soundtrack selected</option></select>
           </label>
           <label>Character reference

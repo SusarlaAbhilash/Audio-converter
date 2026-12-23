@@ -873,7 +873,7 @@ function updateProductionEngineNote() {
   const engine = $("productionEngine").value;
   const style = $("productionVisualStyle").value;
   $("productionEngineNote").textContent = engine === "ai"
-    ? "AI Cinema uses Wan 2.2 for short generated shots. Conventional Cinema is a separate Blender-based 3D production path when 3D style is selected."
+    ? "AI Cinema uses Wan 2.2 to generate each storyboard shot at 24 fps. It uses approved character references, stable per-shot seeds, saved English/Telugu voice assignments and per-shot TTS audio mixed into the final 5.1/stereo movie. It requires a private GPU worker with at least 24 GiB VRAM and a reachable private TTS service. Review generated shots for identity and scene continuity."
     : style === "3d"
       ? "Conventional Cinema 3D uses Blender to render 3D environments, articulated characters, animation actions, cinematic cameras and lighting. Use procedural actors or upload rigged GLB/glTF/FBX characters. Phoneme-level English/Telugu lip-sync is not yet provided."
       : "Conventional Cinema uses a deterministic asset-based 2D/2.5D renderer for realistic reference artwork or 2D illustrations. Select 3D style to use the Blender 3D renderer.";
@@ -1264,6 +1264,13 @@ $("productionEngine").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+});
+document.querySelectorAll('input[name="productionEngineChoice"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    $("productionEngine").value = radio.value;
+    $("productionEngine").dispatchEvent(new Event("change", { bubbles: true }));
+  });
 });
 $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();

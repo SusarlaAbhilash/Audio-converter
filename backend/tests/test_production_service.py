@@ -39,12 +39,16 @@ def test_submit_production_persists_scenes_and_shots_before_queueing(monkeypatch
 def test_ai_production_and_conventional_production_are_independent_modes(monkeypatch):
     captured = {}
     monkeypatch.setattr(project_database, "enabled", lambda: True)
-    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {
+        "project_id": pid,
+        "assignments": {"NARRATOR": {"gender": "male", "voices": {"en": "Anirban", "te": "Anirban"}}},
+    })
     monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
     monkeypatch.setattr(user_storage, "list_characters", lambda *args: [])
     monkeypatch.setattr(project_database, "create_job", lambda doc: captured.update(doc))
     monkeypatch.setattr(project_database, "create_scene", lambda *args: None)
-    monkeypatch.setattr(project_database, "create_shot", lambda *args: None)
+    created_shots = []
+    monkeypatch.setattr(project_database, "create_shot", lambda job_id, scene_id, shot: created_shots.append(dict(shot)))
     monkeypatch.setattr(project_database, "update_job", lambda job_id, values: captured.update(values) or captured)
     monkeypatch.setattr(production_service, "_publish_event", lambda event: None)
     job = production_service.submit_production(
@@ -55,6 +59,10 @@ def test_ai_production_and_conventional_production_are_independent_modes(monkeyp
     assert job["engine"] == "ai"
     assert job["visual_style"] == "3d"
     assert captured["engine"] == "ai"
+    assert captured["voice_assignments"]["NARRATOR"]["voices"]["en"] == "Anirban"
+    narration_shot = next(shot for shot in created_shots if shot.get("narration_text"))
+    assert narration_shot["speech_speaker"] == "NARRATOR"
+    assert narration_shot["timeline_start_seconds"] > 0
 
 
 def test_failed_shot_retries_only_that_shot_and_preserves_other_checkpoints(monkeypatch):
@@ -258,3 +266,28 @@ def test_conventional_3d_job_rejects_non_model_library_asset(monkeypatch):
         assert "3D model-library" in str(exc)
     else:
         raise AssertionError("Image asset was accepted as a rigged 3D model")
+
+
+def test_ai_production_rejects_dialogue_without_language_voice_assignment(monkeypatch):
+    monkeypatch.setattr(project_database, "enabled", lambda: True)
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {
+        "project_id": pid, "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "", "te": ""}}}
+    })
+    monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
+    monkeypatch.setattr(user_storage, "list_characters", lambda *args: [])
+    monkeypatch.setattr(project_database, "create_job", lambda doc: None)
+    monkeypatch.setattr(production_service, "_publish_event", lambda event: None)
+
+    try:
+        production_service.submit_production(
+            owner_uid="firebase-user",
+            project_id="project-ai-voices",
+            script="INT. ROOM - NIGHT\n\nKARTHIK\nThe signal is back.",
+            engine="ai",
+            visual_style="realistic",
+            shot_duration=8,
+        )
+    except production_service.ProductionError as exc:
+        assert "Assign a valid EN voice" in str(exc)
+    else:
+        raise AssertionError("AI Cinema accepted dialogue without a saved voice assignment")

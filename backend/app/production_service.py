@@ -14,6 +14,8 @@ from typing import Any
 from . import project_database, user_storage
 from .media_jobs import MediaJobError
 from .storyboard import StoryboardError, build_storyboard
+from .speech.language import infer_speech_language
+from .voices import get_voice
 
 
 class ProductionError(RuntimeError):
@@ -161,6 +163,26 @@ def submit_production(
         shot_duration=shot_duration,
         max_shots=int(os.environ.get("STUDIOVOICE_MAX_SHOTS", "1200")),
     )
+    voice_assignments = project.get("assignments") or {}
+    if engine == "ai":
+        for scene in storyboard["scenes"]:
+            for shot in scene["shots"]:
+                speech_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
+                if not speech_text:
+                    continue
+                speech_speaker = str(shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+                language = infer_speech_language(speech_text)
+                assignment = next((
+                    value for name, value in voice_assignments.items()
+                    if str(name).strip().upper() == speech_speaker.strip().upper()
+                ), {})
+                voice_id = ((assignment or {}).get("voices") or {}).get(language)
+                voice = get_voice(str(voice_id or "")) if voice_id else None
+                if not voice or language not in voice.get("trained_languages", []):
+                    raise ProductionError(
+                        f"Assign a valid {language.upper()} voice to {speech_speaker} in Audio Studio "
+                        "before starting AI Cinema. Dialogue is synthesized and synchronized per shot."
+                    )
     job_id = uuid.uuid4().hex
     now = _now()
     default_shot_seconds = (
@@ -209,6 +231,8 @@ def submit_production(
         "character_reference_uri": character_reference_uri,
         "character_refs": character_refs,
         "character_profiles": character_profiles,
+        "voice_assignments": voice_assignments if engine == "ai" else {},
+        "ai_auto_dialogue": engine == "ai",
         "character_model_refs": character_model_refs,
         "background_asset_id": background_asset_id,
         "background_uri": background_uri,
@@ -225,6 +249,7 @@ def submit_production(
     try:
         user_storage.update_project(owner_uid, project_id, {"script": script})
         project_database.create_job(document)
+        timeline_cursor = 0.0
         for scene in storyboard["scenes"]:
             scene_document = {
                 "scene_id": scene["scene_id"],
@@ -243,11 +268,13 @@ def submit_production(
                     **shot,
                     "scene_id": scene["scene_id"],
                     "scene_index": scene["scene_index"],
+                    "timeline_start_seconds": timeline_cursor,
                     "status": "queued",
                     "created_at": now,
                     "updated_at": now,
                 }
                 project_database.create_shot(job_id, scene["scene_id"], shot_document)
+                timeline_cursor += float(shot.get("duration_seconds", shot_duration))
         _publish_event({
             "job_id": job_id,
             "job_type": "production_shot",

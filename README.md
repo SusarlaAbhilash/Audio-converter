@@ -203,3 +203,19 @@ Upload a self-contained rigged model from the **3D characters, rigs and performa
 The mouth animation is estimated from screenplay graphemes over the shot duration; it is not acoustic/phoneme-aligned lip-sync. It cannot guarantee exact Telugu or English viseme timing against a mixed soundtrack. Uploaded models need a compatible humanoid rig for useful retargeting; arbitrary non-humanoid rigs may remain static or require authoring/retargeting work. The procedural actor is a stylized base mesh, not a photorealistic digital human. Final visual quality depends on model, textures, materials, lighting, and render settings.
 
 The renderer uses Cycles CPU for compatibility with CPU-only workers. Cycles renders may take minutes per 5–10 second shot. For sustained use, run the Conventional worker on a larger CPU VM with sufficient RAM and scratch disk; the existing small E2-medium style VM is suitable only for limited smoke tests and is not a feature-film render farm. Tune STUDIOVOICE_BLENDER_THREADS, STUDIOVOICE_3D_SAMPLES, and STUDIOVOICE_3D_RESOLUTION_PERCENT to balance quality, time, and resource use.
+
+
+## Dual production engines
+
+When creating a movie, choose one of two independent engines:
+
+- **Conventional Cinema** — deterministic 2D/2.5D asset rendering or Blender Cycles CPU 3D rendering, with scene/shot checkpoints and FFmpeg assembly.
+- **AI Cinema Engine** — Wan 2.2 TI2V-5B generates 5/8/10-second 24 fps shots from screenplay context and approved character references. Each shot uses a stable seed and screenplay/character-bible prompt context. The AI worker can synthesize English/Telugu dialogue per shot from the project's saved Audio Studio voice assignments through the private Mithi TTS service; dialogue WAVs are stored as shot checkpoints and mixed at their timeline positions into the final movie's 5.1 and stereo tracks. Subtitles follow the shot/dialogue timing.
+
+The two choices share the long-form project, storyboard, durable job/retry, media-library and final assembly systems. The selected engine is stored with the production job and routed to its own worker subscription; the Conventional worker ignores AI jobs and the AI worker ignores Conventional jobs.
+
+**AI Cinema requirements and limits:** Wan 2.2 TI2V-5B requires a CUDA GPU and at least 24 GB VRAM according to its reference single-GPU path. Its model files require approximately 34.2 GB; use a persistent model disk with additional download/cache headroom. The worker preflights GPU memory and free model-disk space before model download. The container defaults the model and Hugging Face caches to `/work/models`, which must be a persistent mounted volume. Production shot inference is not run in the browser or on a normal CPU VM.
+
+The AI dialogue path synthesizes and mixes speech, but this is **not visual lip-sync**. Generated Wan video does not currently guarantee that the mouth matches the spoken WAV. EchoMimicV3/another audio-driven animation backend and Telugu/Indic audio-encoder validation remain separate acceptance gates; the current upstream Flash audio encoder is not a validated Telugu solution. Do not mark Telugu lip-sync complete until actual Telugu WAV tests pass.
+
+The repository CI tests source logic, job contracts, screenplay scale, and mocked/model-independent behavior. Real Wan output requires the private GPU worker, model access, persistent model storage, the private TTS endpoint and a separately authorized production test. Phase G / deployment is not performed by this branch.

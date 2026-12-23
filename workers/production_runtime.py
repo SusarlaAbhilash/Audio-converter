@@ -55,6 +55,16 @@ def save_intermediate_clip(job_id: str, scene_id: str, shot_id: str, local_path:
     return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
 
 
+def save_intermediate_audio(job_id: str, scene_id: str, shot_id: str, local_path: str | Path) -> dict[str, Any]:
+    path = Path(local_path)
+    if not path.is_file():
+        raise ValueError("AI dialogue synthesis did not produce a WAV file.")
+    object_name = f"studiovoice-tmp/productions/{job_id}/{scene_id}/{shot_id}-dialogue.wav"
+    blob = _bucket().blob(object_name)
+    blob.upload_from_filename(str(path), content_type="audio/wav", timeout=600)
+    return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
+
+
 def _run(command: list[str], timeout: int = 7200) -> str:
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
@@ -75,11 +85,15 @@ def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
     index = 1
     for shot in shots:
         duration = float(shot.get("duration_seconds", 8))
-        text = (shot.get("dialogue_text") or "").strip()
+        text = (shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
         if text:
+            cue = shot.get("dialogue_audio_cue") or {}
+            start = clock + 0.25
+            cue_duration = float(cue.get("duration_seconds") or max(0.5, duration - 0.4))
+            end = min(clock + duration - 0.15, start + max(0.5, cue_duration))
             entries.extend([
                 str(index),
-                f"{stamp(clock + 0.25)} --> {stamp(max(clock + 0.5, clock + duration - 0.15))}",
+                f"{stamp(start)} --> {stamp(max(clock + 0.5, end))}",
                 text.replace("-->", "—"),
                 "",
             ])
@@ -202,6 +216,24 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "source_path": str(cue_path),
             })
 
+        # AI Cinema speech WAVs are durable per-shot checkpoints. They are mixed
+        # onto the movie timeline during final assembly and survive shot retries.
+        dialogue_cues = [
+            (shot_index, shot.get("dialogue_audio_cue"))
+            for shot_index, shot in enumerate(ordered)
+            if (shot.get("dialogue_audio_cue") or {}).get("gs_uri")
+        ]
+        for cue_index, (shot_index, cue) in enumerate(dialogue_cues):
+            cue_path = work / f"dialogue-cue-{cue_index:05d}.wav"
+            download_gcs_uri(cue["gs_uri"], cue_path)
+            spatial_cues.append({
+                **cue,
+                "source_path": str(cue_path),
+                "from_azimuth": float(cue.get("from_azimuth", 0)),
+                "to_azimuth": float(cue.get("to_azimuth", 0)),
+                "mode": cue.get("mode", "point"),
+            })
+
         surround_master = work / "movie-audio-5.1.wav"
         stereo_master = work / "movie-audio-stereo.wav"
         mix_summary = render_spatial_audio_mix(
@@ -306,6 +338,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                     {"title": "AC-3 Stereo 2.0", "codec": "ac3", "channels": 2, "bitrate_bps": 224000, "sample_rate": 48000},
                 ],
                 "spatial_audio_cues": int(mix_summary["audio_cues"]),
+                "generated_dialogue_cues": len(dialogue_cues),
                 "spatial_audio_layout": "5.1 + stereo",
             },
         )
