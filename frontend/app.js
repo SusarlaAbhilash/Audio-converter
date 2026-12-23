@@ -1,356 +1,535 @@
-const input = document.getElementById('scriptInput');
-const speakerList = document.getElementById('speakerList');
-const segmentsEl = document.getElementById('segments');
-const charCount = document.getElementById('charCount');
-const renderBtn = document.getElementById('renderBtn');
-let parsed = null;
-let voices = [];
-let assignments = {};
+const $ = (id) => document.getElementById(id);
+const input = $("scriptInput");
+const speakerList = $("speakerList");
+const segmentsEl = $("segments");
+const renderBtn = $("renderBtn");
+let parsed = null, voices = [], assignments = {}, currentProject = null, authUser = null;
+let saveTimer = null, savedCharacters = [];
 
-const sample = `INT. COASTAL CONTROL ROOM - NIGHT
+const sample = [
+  "INT. COASTAL CONTROL ROOM - NIGHT", "",
+  "The room is dark. A warning light flashes across the control panel.", "",
+  "KARTHIK", "(quietly)", "The signal is coming back.", "",
+  "NILA", "Don't touch that panel.", "",
+  "DEVENDRA (V.O.)", "You have no idea what you've started.", "",
+  "KARTHIK: Then tell me the truth."
+].join("\n");
 
-The room is dark. A warning light flashes across the control panel.
-
-KARTHIK
-(quietly)
-The signal is coming back.
-
-NILA
-Don't touch that panel.
-
-DEVENDRA (V.O.)
-You have no idea what you've started.
-
-KARTHIK: Then tell me the truth.`;
-
-input.addEventListener('input', () => { charCount.textContent = `${input.value.length.toLocaleString()} characters`; saveLocalState(); });
-document.getElementById('sampleBtn').addEventListener('click', () => { input.value = sample; input.dispatchEvent(new Event('input')); });
-document.getElementById('scriptFile').addEventListener('change', importScriptFile);
-document.getElementById('parseBtn').addEventListener('click', parseScript);
-document.getElementById('renderBtn').addEventListener('click', renderAudio);
-document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);
-document.getElementById('characterDesignForm').addEventListener('submit', submitCharacterDesign);
-
-async function api(url, options={}) {
-  const response = await fetch(url, options);
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
+async function api(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (window.SVAuth?.currentUser) {
+    const token = await window.SVAuth.getIdToken();
+    if (token) headers.set("Authorization", "Bearer " + token);
+  }
+  const response = await fetch(url, { ...options, headers });
+  const type = response.headers.get("content-type") || "";
+  const body = type.includes("application/json")
+    ? await response.json().catch(() => ({}))
+    : await response.text().catch(() => "");
+  if (!response.ok) {
+    const message = typeof body === "object" ? (body.detail || body.message) : body;
+    throw new Error(message || ("Request failed (" + response.status + ")"));
+  }
   return body;
 }
 
-async function checkHealth() {
-  try {
-    const h = await api('/api/health');
-    const dot = document.getElementById('statusDot');
-    const label = document.getElementById('statusText');
-    const notice = document.getElementById('engineNotice');
-    dot.classList.toggle('ready', h.tts_available);
-    label.textContent = h.tts_available ? 'GCP speech service ready' : 'Speech service unavailable';
-    notice.hidden = h.tts_available;
-    if (!h.tts_available) notice.innerHTML = '<strong>GCP speech worker is not reachable.</strong> Check that the private Mithi service is running and STUDIOVOICE_TTS_URL points to its internal address.';
-  } catch (error) {
-    document.getElementById('statusText').textContent = 'Backend unavailable';
+async function fetchBlob(url) {
+  const headers = {};
+  if (window.SVAuth?.currentUser) {
+    const token = await window.SVAuth.getIdToken();
+    if (token) headers.Authorization = "Bearer " + token;
   }
+  const response = await fetch(url, { headers });
+  if (!response.ok) throw new Error("File request failed (" + response.status + ").");
+  return response.blob();
 }
-
-async function importScriptFile(event) {
-  const file=event.target.files?.[0];
-  if(!file) return;
-  const form=new FormData();
-  form.append('file',file);
-  showStatus(`Importing ${file.name}…`);
-  try{
-    const result=await api('/api/import-script',{method:'POST',body:form});
-    input.value=result.text;
-    input.dispatchEvent(new Event('input'));
-    parsed=null;
-    assignments={};
-    renderBtn.disabled=true;
-    speakerList.className='empty';
-    speakerList.innerHTML='<div class="empty-icon">♫</div><strong>Script imported</strong><p>Parse the screenplay to detect characters and assign voices.</p>';
-    segmentsEl.className='segments-empty';
-    segmentsEl.textContent='Parse the imported screenplay to inspect dialogue and narration.';
-    document.getElementById('speakerCount').textContent='Not parsed';
-    document.getElementById('segmentCount').textContent='0 segments';
-    document.getElementById('parsedCount').textContent='Not parsed';
-    showStatus(`Imported ${result.filename} · ${result.characters.toLocaleString()} characters. Review the script and select Parse screenplay.`);
-  }catch(error){showStatus(error.message,true);}
-  finally{event.target.value='';}
+function status(id, message, error = false) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = message || "";
+  el.classList.toggle("error", Boolean(error));
 }
-
-async function parseScript() {
-  const script = input.value.trim();
-  if (!script) return showStatus('Paste a screenplay first.', true);
-  try {
-    parsed = await api('/api/parse', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({script})});
-    const response = await api('/api/voices');
-    voices = response.voice_slots;
-    parsed.speakers.forEach(name => {
-      if (!assignments[name]) assignments[name] = name === 'NARRATOR'
-        ? {gender:'male', voices:{en:'Anirban',te:'Anirban'}}
-        : {gender:'', voices:{en:'',te:''}};
-    });
-    renderSpeakers(); renderSegments(); saveLocalState();
-    document.getElementById('speakerCount').textContent = `${parsed.speakers.length} speakers`;
-    document.getElementById('segmentCount').textContent = `${parsed.segment_count} segments`;
-    document.getElementById('parsedCount').textContent = `${parsed.dialogue_count} dialogue · ${parsed.narration_count} narration`;
-    renderBtn.disabled = !parsed.speakers.length;
-    showStatus('Screenplay parsed. Assign each character a voice for the language you want to render.');
-  } catch (error) { showStatus(error.message, true); }
-}
-
-function renderSpeakers() {
-  if (!parsed?.speakers.length) { speakerList.className='empty'; speakerList.textContent='No character cues detected.'; return; }
-  speakerList.className='speaker-list'; speakerList.replaceChildren();
-  parsed.speakers.forEach(name => {
-    const config = assignments[name];
-    const card = document.createElement('div'); card.className='speaker-card';
-    const top = document.createElement('div'); top.className='speaker-top';
-    const title = document.createElement('span'); title.className='speaker-name'; title.textContent=name;
-    const kind = document.createElement('span'); kind.className='speaker-kind'; kind.textContent=name==='NARRATOR'?'Action narration':'Character';
-    top.append(title,kind);
-    const controls = document.createElement('div'); controls.className='voice-controls';
-    controls.append(makeSelect('Gender / voice type','gender',config.gender,[{value:'',label:'Choose gender'},{value:'male',label:'Male'},{value:'female',label:'Female'}],name));
-    controls.append(makeSelect('English voice','en',config.voices.en,voiceOptions('en',config.gender),name));
-    controls.append(makeSelect('Telugu voice','te',config.voices.te,voiceOptions('te',config.gender),name));
-    card.append(top,controls); speakerList.append(card);
-  });
-}
-function voiceOptions(language, gender) {
-  if (!gender) return [{value:'',label:'Choose gender first'}];
-  return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.gender===gender).map(v=>({value:v.id,label:`${v.name} · ${v.description} · ${v.trained_languages.includes(language) ? 'trained' : 'cross-lingual'}`}))];
-}
-function chooseDefaultVoice(gender, language, speaker) {
-  const preferred = gender==='male'
-    ? ['Siddhant','Satvik','Nakul','Anirban','Vasant','Sreekar']
-    : ['Vaidehi','Ahana','Malini','Charvi','Jahnavi'];
-  const available = preferred.filter(id => voices.some(v => v.id===id && v.gender===gender && v.trained_languages.includes(language)));
-  const used = new Set(Object.entries(assignments)
-    .filter(([name,config]) => name!==speaker && config.gender===gender)
-    .map(([,config]) => config.voices?.[language]).filter(Boolean));
-  return available.find(id => !used.has(id)) || available[0] || '';
-}
-
-function makeSelect(labelText, field, current, options, speaker) {
-  const label=document.createElement('label'); label.textContent=labelText;
-  const select=document.createElement('select');
-  options.forEach(opt=>{const o=document.createElement('option');o.value=opt.value;o.textContent=opt.label;o.selected=opt.value===current;select.append(o);});
-  if(field==='gender'){
-    select.addEventListener('change',()=>{
-      assignments[speaker].gender=select.value;
-      assignments[speaker].voices={en:'',te:''};
-      if(select.value==='male'){assignments[speaker].voices.en=chooseDefaultVoice('male','en',speaker);assignments[speaker].voices.te=chooseDefaultVoice('male','te',speaker);}
-      if(select.value==='female'){assignments[speaker].voices.en=chooseDefaultVoice('female','en',speaker);assignments[speaker].voices.te=chooseDefaultVoice('female','te',speaker);}
-      renderSpeakers();
-      saveLocalState();
-    });
-    label.append(select);
-    return label;
+function showToast(message, error = false) {
+  let el = $("toast");
+  if (!el) {
+    el = document.createElement("div"); el.id = "toast"; el.className = "toast"; document.body.append(el);
   }
-  const group=document.createElement('div'); group.className='voice-select-control';
-  label.append(select);
-  const preview=document.createElement('button');
-  preview.type='button'; preview.className='preview-voice';
-  preview.textContent='Create preview'; preview.disabled=!current;
-  preview.addEventListener('click',()=>createVoicePreview(field,select.value,preview));
-  select.addEventListener('change',()=>{
-    assignments[speaker].voices[field]=select.value;
-    preview.disabled=!select.value;
-    saveLocalState();
-  });
-  group.append(label,preview);
-  return group;
+  el.textContent = message; el.classList.toggle("error", error); el.classList.add("visible");
+  clearTimeout(el._timer); el._timer = setTimeout(() => el.classList.remove("visible"), 4500);
 }
+function projectId() { return currentProject?.project_id || $("projectSelect")?.value || "default"; }
+function styleChoice() { return document.querySelector('input[name="visualStyle"]:checked')?.value || "realistic"; }
+function sourceChoice() { return document.querySelector('input[name="assetSource"]:checked')?.value || "upload"; }
 
-async function createVoicePreview(language, voiceId, button) {
-  if(!voiceId) return showStatus('Choose a voice before creating a preview.',true);
-  const previous=button.textContent;
-  button.disabled=true; button.textContent='Preparing…';
-  try{
-    const result=await api('/api/voices/preview',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({voice_id:voiceId,language,text:document.getElementById('previewTextInput')?.value.trim() || undefined})
-    });
-    const player=document.getElementById('voicePreviewPlayer');
-    player.src=result.file;
-    document.getElementById('previewVoiceLabel').textContent=
-      `${result.voice} · ${language==='en'?'English':'Telugu'}${result.cross_lingual?' · cross-lingual':''}`;
-    document.getElementById('voicePreviewResult').hidden=false;
-    showStatus('Voice preview is ready. Use the player above to listen before rendering the screenplay.');
-  }catch(error){showStatus(error.message,true);}
-  finally{button.disabled=false;button.textContent=previous;}
-}
-
-function renderSegments() {
-  segmentsEl.className='segment-list'; segmentsEl.replaceChildren();
-  parsed.segments.forEach(segment=>{
-    const row=document.createElement('div');row.className='segment';
-    const type=document.createElement('span');type.className='seg-type';type.textContent=segment.kind.replace('_',' ');
-    const speaker=document.createElement('span');speaker.className='seg-speaker';speaker.textContent=segment.speaker||'—';
-    const content=document.createElement('div');content.className='seg-text';
-    if(segment.delivery){const note=document.createElement('span');note.className='seg-delivery';note.textContent=`(${segment.delivery}) `;content.append(note);}
-    content.append(document.createTextNode(segment.text));row.append(type,speaker,content);segmentsEl.append(row);
-  });
-}
-async function renderAudio() {
-  if(!parsed) return showStatus('Parse the screenplay first.',true);
-  const language=document.getElementById('outputLanguage').value;
-  for(const speaker of parsed.speakers){
-    const hasSpeech=parsed.segments.some(s=>s.speaker===speaker && (s.kind==='dialogue' || (s.kind==='narration' && document.getElementById('includeNarration').checked)));
-    if(!hasSpeech) continue;
-    const assigned=assignments[speaker]?.voices?.[language];
-    if(!assigned) return showStatus(`Choose a ${language==='en'?'English':'Telugu'} voice for ${speaker}.`,true);
-  }
-  renderBtn.disabled=true;renderBtn.textContent='Generating…';showStatus('Sending dialogue blocks to the GCP speech service. Long scripts may take time.');
-  try{
-    const result=await api('/api/render',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({script:input.value,assignments,language,pause_ms:Number(document.getElementById('pauseMs').value),include_narration:document.getElementById('includeNarration').checked})});
-    const player=document.getElementById('audioPlayer');player.src=result.file;
-    const download=document.getElementById('downloadLink');download.href=result.download;download.download=`studiovoice-${language}.wav`;
-    document.getElementById('audioResult').hidden=false;
-    const crossNote = result.cross_lingual_voices?.length ? ` Cross-lingual voices: ${result.cross_lingual_voices.map(item=>`${item.speaker} (${item.voice})`).join(', ')} — listen carefully for accent/pronunciation differences.` : '';
-    showStatus(`Audio generated successfully · ${result.segments} speech blocks · ${(result.bytes/1024/1024).toFixed(1)} MB WAV.${crossNote}`);
-  }catch(error){showStatus(error.message,true);}
-  finally{renderBtn.disabled=false;renderBtn.innerHTML='Generate WAV <span>→</span>';}
-}
-function saveLocalState(){
-  try{localStorage.setItem('studiovoice-workspace',JSON.stringify({script:input.value,assignments}));}catch(error){/* storage may be unavailable in private browsing */}
-}
-function restoreLocalState(){
-  try{const saved=JSON.parse(localStorage.getItem('studiovoice-workspace')||'null');if(saved){input.value=saved.script||'';assignments=saved.assignments||{};input.dispatchEvent(new Event('input'));}}catch(error){/* ignore corrupt local state */}
-}
-function showStatus(message,error=false){const el=document.getElementById('renderStatus');el.textContent=message;el.classList.toggle('error',error);}
-async function loadLexicon(){
-  try{const data=await api('/api/lexicon');const list=document.getElementById('lexiconList');list.replaceChildren();
-    document.getElementById('lexiconCount').textContent=`${data.entries.length} entries`;
-    data.entries.forEach(entry=>{const row=document.createElement('div');row.className='lex-row';const term=document.createElement('span');term.textContent=`${entry.term} (${entry.language}) → ${entry.spoken_form}`;const del=document.createElement('button');del.className='text-button';del.textContent='Remove';del.addEventListener('click',async()=>{await api(`/api/lexicon?term=${encodeURIComponent(entry.term)}&language=${entry.language}`,{method:'DELETE'});loadLexicon();});row.append(term,del);list.append(row);});
-  }catch(error){document.getElementById('lexiconCount').textContent='Unavailable';}
-}
-async function savePronunciation(event){event.preventDefault();
-  try{await api('/api/lexicon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({term:document.getElementById('lexTerm').value,language:document.getElementById('lexLanguage').value,spoken_form:document.getElementById('lexSpoken').value})});event.target.reset();loadLexicon();showStatus('Pronunciation saved to the StudioVoice dictionary.');}
-  catch(error){showStatus(error.message,true);}
-}
-restoreLocalState();checkHealth();setInterval(checkHealth,10000);loadLexicon();
-
-
-async function submitCharacterDesign(event) {
-  event.preventDefault();
-  const button = document.getElementById('characterGenerateBtn');
-  const status = document.getElementById('characterDesignStatus');
-  const results = document.getElementById('characterDesignResults');
-  const payload = {
-    name: document.getElementById('characterName').value.trim(),
-    description: document.getElementById('characterDescription').value.trim(),
-    candidate_count: Number(document.getElementById('characterCandidateCount').value),
-    project_id: 'default'
-  };
-  if (payload.description.length < 20) {
-    status.textContent = 'Please provide at least 20 characters describing the character appearance.';
-    status.classList.add('error');
+window.addEventListener("studiovoice-auth-ready", onAuthReady);
+async function onAuthReady(event) {
+  const user = event.detail?.user || window.SVAuth?.currentUser || null;
+  const error = event.detail?.error || window.SVAuth?.error || "";
+  if (!user) {
+    authUser = null; $("authPanel").hidden = false; $("appShell").hidden = true;
+    $("signedInUser").hidden = true; $("statusText").textContent = error ? "Sign-in setup required" : "Not signed in";
+    $("statusDot").classList.remove("ready");
+    if (error) status("authError", error, true);
     return;
   }
-  button.disabled = true;
-  results.replaceChildren();
-  status.classList.remove('error');
-  status.textContent = 'Submitting character design to the private GCP GPU worker…';
-  try {
-    const job = await api('/api/characters/design', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(payload)
-    });
-    status.textContent = 'Character design queued. The GPU worker will generate original cinematic portraits.';
-    await watchCharacterDesign(job.job_id, button, status, results);
-  } catch (error) {
-    status.textContent = error.message;
-    status.classList.add('error');
-    button.disabled = false;
-  }
+  authUser = user; $("authPanel").hidden = true; $("appShell").hidden = false;
+  $("signedInUser").hidden = false; $("userLabel").textContent = user.displayName || user.email || "Signed in";
+  $("statusText").textContent = "Signed in · cloud workspace"; $("statusDot").classList.add("ready");
+  status("authError", "");
+  await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
 }
 
-async function watchCharacterDesign(jobId, button, status, results) {
-  let attempts = 0;
-  const maxAttempts = 720;
-  const poll = async () => {
-    attempts += 1;
-    try {
-      const job = await api(`/api/media-jobs/${encodeURIComponent(jobId)}`);
-      const progress = Number(job.progress || 0);
-      if (job.status === 'queued' || job.status === 'processing') {
-        status.textContent = `Generating ${job.character?.name || 'character'} · ${progress}% · GCP GPU worker`;
-        if (attempts < maxAttempts) window.setTimeout(poll, 5000);
-        else {
-          status.textContent = 'This render is taking longer than the browser session. The job continues on GCP; use the job ID to check status later: ' + jobId;
-          button.disabled = false;
-        }
-        return;
-      }
-      if (job.status === 'completed') {
-        status.textContent = `Generated ${job.assets.length} original design candidates for ${job.character?.name || 'the character'}.`;
-        renderCharacterCandidates(job, results);
-      } else {
-        status.textContent = job.error || 'The GPU worker could not complete this character design.';
-        status.classList.add('error');
-      }
-      button.disabled = false;
-    } catch (error) {
-      if (attempts < maxAttempts) {
-        status.textContent = 'Checking GCP render status… ' + error.message;
-        window.setTimeout(poll, 8000);
-      } else {
-        status.textContent = 'Could not retrieve the render status. Job ID: ' + jobId;
-        status.classList.add('error');
-        button.disabled = false;
-      }
+$("googleSignInBtn").addEventListener("click", async () => {
+  status("authError", "");
+  try { await window.SVAuth.signInGoogle(); } catch (e) { status("authError", e.message, true); }
+});
+let registerMode = false;
+$("toggleRegisterBtn").addEventListener("click", () => {
+  registerMode = !registerMode;
+  $("emailAuthBtn").textContent = registerMode ? "Create account" : "Sign in";
+  $("toggleRegisterBtn").textContent = registerMode ? "I already have an account" : "Create an account";
+  $("authPassword").autocomplete = registerMode ? "new-password" : "current-password";
+});
+$("emailAuthForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); status("authError", "");
+  try {
+    const email = $("authEmail").value.trim(), password = $("authPassword").value;
+    if (registerMode) await window.SVAuth.registerEmail(email, password);
+    else await window.SVAuth.signInEmail(email, password);
+  } catch (e) { status("authError", e.message, true); }
+});
+$("forgotPasswordBtn").addEventListener("click", async () => {
+  const email = $("authEmail").value.trim();
+  if (!email) return status("authError", "Enter your email address first.", true);
+  try { await window.SVAuth.resetPassword(email); status("authError", "Password reset email sent. Check your inbox."); }
+  catch (e) { status("authError", e.message, true); }
+});
+$("signOutBtn").addEventListener("click", async () => {
+  try { await window.SVAuth.signOut(); $("appShell").hidden = true; $("authPanel").hidden = false; }
+  catch (e) { showToast(e.message, true); }
+});
+
+function setPage(page) {
+  const views = {
+    "video-studio": "videoStudioView", "audio-studio": "audioStudioView",
+    "video-library": "videoLibraryView", "audio-library": "audioLibraryView"
+  };
+  Object.entries(views).forEach(([key, id]) => { $(id).hidden = key !== page; });
+  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  if (page === "video-library") loadLibrary("video");
+  if (page === "audio-library") loadLibrary("audio");
+  if (page === "video-studio") loadCharacters();
+}
+document.querySelectorAll(".nav-tab").forEach((b) => b.addEventListener("click", () => setPage(b.dataset.page)));
+
+async function loadProjects() {
+  try {
+    let result = await api("/api/projects");
+    if (!result.projects?.length) {
+      await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "My Studio" }) });
+      result = await api("/api/projects");
     }
+    const select = $("projectSelect"); select.replaceChildren();
+    result.projects.forEach((p) => {
+      const opt = document.createElement("option"); opt.value = p.project_id; opt.textContent = p.name; select.append(opt);
+    });
+    const chosen = result.projects.find((p) => p.project_id === currentProject?.project_id) || result.projects[0];
+    select.value = chosen.project_id; await openProject(chosen.project_id);
+  } catch (e) { status("projectSaveStatus", e.message, true); }
+}
+async function openProject(id) {
+  try {
+    currentProject = await api("/api/projects/" + encodeURIComponent(id));
+    input.value = currentProject.script || ""; assignments = currentProject.assignments || {};
+    $("charCount").textContent = input.value.length.toLocaleString() + " characters";
+    status("projectSaveStatus", "Cloud project loaded");
+    resetParsed();
+    await loadCharacters(); await loadCounters();
+    if (input.value.trim()) await parseScript(false);
+  } catch (e) { status("projectSaveStatus", e.message, true); }
+}
+$("projectSelect").addEventListener("change", (e) => openProject(e.target.value));
+$("newProjectBtn").addEventListener("click", async () => {
+  const name = $("newProjectName").value.trim();
+  if (!name) return showToast("Enter a project name.", true);
+  try {
+    const p = await api("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+    const opt = document.createElement("option"); opt.value = p.project_id; opt.textContent = p.name;
+    $("projectSelect").prepend(opt); $("projectSelect").value = p.project_id; $("newProjectName").value = "";
+    await openProject(p.project_id); setPage("video-studio");
+  } catch (e) { showToast(e.message, true); }
+});
+function scheduleSave() {
+  if (!authUser || !currentProject) return;
+  status("projectSaveStatus", "Saving…"); clearTimeout(saveTimer); saveTimer = setTimeout(saveProject, 650);
+}
+async function saveProject() {
+  if (!currentProject || !authUser) return;
+  try {
+    currentProject = await api("/api/projects/" + encodeURIComponent(projectId()), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script: input.value, assignments })
+    });
+    status("projectSaveStatus", "All changes saved");
+  } catch (e) { status("projectSaveStatus", "Save failed: " + e.message, true); }
+}
+input.addEventListener("input", () => {
+  $("charCount").textContent = input.value.length.toLocaleString() + " characters"; scheduleSave();
+});
+$("sampleBtn").addEventListener("click", () => { input.value = sample; input.dispatchEvent(new Event("input")); });
+$("scriptFile").addEventListener("change", importScript);
+$("parseBtn").addEventListener("click", () => parseScript(true));
+$("renderBtn").addEventListener("click", renderAudio);
+$("lexiconForm").addEventListener("submit", saveLexicon);
+$("characterDesignForm").addEventListener("submit", submitCharacterDesign);
+$("referenceUploadForm").addEventListener("submit", uploadReference);
+$("generateVideoBtn").addEventListener("click", generateVideo);
+$("videoUpload").addEventListener("change", (e) => uploadMedia(e, "video"));
+$("audioUpload").addEventListener("change", (e) => uploadMedia(e, "audio"));
+
+document.querySelectorAll('input[name="assetSource"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    $("uploadReferencePanel").hidden = sourceChoice() !== "upload";
+    $("generateCharacterPanel").hidden = sourceChoice() !== "generate";
+  });
+});
+
+async function importScript(event) {
+  const file = event.target.files?.[0]; if (!file) return;
+  const form = new FormData(); form.append("file", file);
+  try {
+    const data = await api("/api/import-script", { method: "POST", body: form });
+    input.value = data.text; input.dispatchEvent(new Event("input")); await saveProject(); await parseScript(true);
+  } catch (e) { showToast(e.message, true); }
+  finally { event.target.value = ""; }
+}
+function resetParsed() {
+  parsed = null; renderBtn.disabled = true;
+  speakerList.className = "empty"; speakerList.innerHTML = '<div class="empty-icon">♫</div><strong>No characters detected yet</strong><p>Parse your screenplay to assign voices.</p>';
+  segmentsEl.className = "segments-empty"; segmentsEl.textContent = "Parsed dialogue and narration will appear here.";
+  $("speakerCount").textContent = "0 speakers"; $("segmentCount").textContent = "0 segments"; $("parsedCount").textContent = "Not parsed";
+}
+async function loadVoices() {
+  const result = await api("/api/voices"); voices = result.voice_slots || [];
+}
+async function parseScript(showMessage = true) {
+  if (!input.value.trim()) { if (showMessage) showToast("Paste or import a screenplay first.", true); return; }
+  const result = await api("/api/parse", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ script: input.value })
+  });
+  if (!voices.length) await loadVoices();
+  parsed = result;
+  parsed.speakers.forEach((name) => {
+    if (!assignments[name]) assignments[name] = name === "NARRATOR"
+      ? { gender: "male", voices: { en: "Anirban", te: "Anirban" } }
+      : { gender: "", voices: { en: "", te: "" } };
+  });
+  renderSpeakers(); renderSegments(); scheduleSave();
+  $("speakerCount").textContent = parsed.speakers.length + " speakers";
+  $("segmentCount").textContent = parsed.segment_count + " segments";
+  $("parsedCount").textContent = parsed.dialogue_count + " dialogue · " + parsed.narration_count + " narration";
+  renderBtn.disabled = !parsed.speakers.length;
+  if (showMessage) showToast("Screenplay parsed. Assign character voices in Audio Studio.");
+}
+function voiceOptions(language, gender) {
+  if (!gender) return [{ value: "", label: "Choose gender first" }];
+  return [{ value: "", label: "Choose voice" }, ...voices.filter((v) => v.gender === gender)
+    .map((v) => ({ value: v.id, label: v.name + " · " + (v.trained_languages.includes(language) ? "trained" : "cross-lingual") }))];
+}
+function defaultVoice(gender, language, speaker) {
+  const pool = gender === "male" ? ["Siddhant", "Satvik", "Nakul", "Anirban", "Vasant"] : ["Vaidehi", "Ahana", "Malini", "Charvi", "Jahnavi"];
+  const list = pool.filter((id) => voices.some((v) => v.id === id && v.gender === gender && v.trained_languages.includes(language)));
+  const used = new Set(Object.entries(assignments).filter(([n, a]) => n !== speaker && a.gender === gender).map(([, a]) => a.voices?.[language]));
+  return list.find((id) => !used.has(id)) || list[0] || "";
+}
+function makeVoiceSelect(title, field, current, options, speaker) {
+  const label = document.createElement("label"); label.textContent = title;
+  const select = document.createElement("select");
+  options.forEach((opt) => { const o = document.createElement("option"); o.value = opt.value; o.textContent = opt.label; o.selected = opt.value === current; select.append(o); });
+  if (field === "gender") {
+    select.addEventListener("change", () => {
+      assignments[speaker].gender = select.value; assignments[speaker].voices = { en: "", te: "" };
+      if (select.value) {
+        assignments[speaker].voices.en = defaultVoice(select.value, "en", speaker);
+        assignments[speaker].voices.te = defaultVoice(select.value, "te", speaker);
+      }
+      renderSpeakers(); scheduleSave();
+    });
+    label.append(select); return label;
+  }
+  const group = document.createElement("div"); group.className = "voice-select-control";
+  label.append(select);
+  const preview = document.createElement("button"); preview.type = "button"; preview.className = "preview-voice";
+  preview.textContent = "Create preview"; preview.disabled = !current;
+  preview.addEventListener("click", () => previewVoice(field, select.value, preview));
+  select.addEventListener("change", () => { assignments[speaker].voices[field] = select.value; preview.disabled = !select.value; scheduleSave(); });
+  group.append(label, preview); return group;
+}
+function renderSpeakers() {
+  speakerList.className = "speaker-list"; speakerList.replaceChildren();
+  parsed.speakers.forEach((name) => {
+    const config = assignments[name];
+    const card = document.createElement("div"); card.className = "speaker-card";
+    const top = document.createElement("div"); top.className = "speaker-top";
+    const title = document.createElement("strong"); title.className = "speaker-name"; title.textContent = name;
+    const kind = document.createElement("span"); kind.className = "speaker-kind"; kind.textContent = name === "NARRATOR" ? "Narration" : "Character";
+    top.append(title, kind);
+    const controls = document.createElement("div"); controls.className = "voice-controls";
+    controls.append(makeVoiceSelect("Gender", "gender", config.gender, [{value:"",label:"Choose gender"},{value:"male",label:"Male"},{value:"female",label:"Female"}], name));
+    controls.append(makeVoiceSelect("English voice", "en", config.voices.en, voiceOptions("en",config.gender), name));
+    controls.append(makeVoiceSelect("Telugu voice", "te", config.voices.te, voiceOptions("te",config.gender), name));
+    card.append(top, controls); speakerList.append(card);
+  });
+}
+function renderSegments() {
+  segmentsEl.className = "segment-list"; segmentsEl.replaceChildren();
+  parsed.segments.forEach((s) => {
+    const row = document.createElement("div"); row.className = "segment";
+    const type = document.createElement("span"); type.className = "seg-type"; type.textContent = s.kind.replace("_"," ");
+    const speaker = document.createElement("span"); speaker.className = "seg-speaker"; speaker.textContent = s.speaker || "—";
+    const body = document.createElement("div"); body.className = "seg-text";
+    if (s.delivery) { const note = document.createElement("span"); note.className = "seg-delivery"; note.textContent = "(" + s.delivery + ") "; body.append(note); }
+    body.append(document.createTextNode(s.text)); row.append(type,speaker,body); segmentsEl.append(row);
+  });
+}
+async function previewVoice(language, voiceId, button) {
+  const old = button.textContent; button.disabled = true; button.textContent = "Preparing…";
+  try {
+    const result = await api("/api/voices/preview", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({voice_id:voiceId,language,project_id:projectId(),text:$("previewTextInput")?.value.trim() || undefined})
+    });
+    $("voicePreviewPlayer").src = result.file;
+    $("previewVoiceLabel").textContent = result.voice + " · " + language.toUpperCase();
+    $("voicePreviewResult").hidden = false; await loadCounters();
+  } catch(e) { showToast(e.message,true); }
+  finally { button.disabled = false; button.textContent = old; }
+}
+async function renderAudio() {
+  if (!parsed) return showToast("Parse the screenplay first.",true);
+  const language = $("outputLanguage").value;
+  for (const speaker of parsed.speakers) {
+    const has = parsed.segments.some((s) => s.speaker === speaker && (s.kind === "dialogue" || (s.kind === "narration" && $("includeNarration").checked)));
+    if (has && !assignments[speaker]?.voices?.[language]) return showToast("Choose a " + language + " voice for " + speaker + ".",true);
+  }
+  renderBtn.disabled = true; renderBtn.textContent = "Generating…";
+  status("renderStatus","Generating speech and saving the WAV to your cloud project…");
+  try {
+    const result = await api("/api/render", {
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({script:input.value,assignments,language,project_id:projectId(),pause_ms:Number($("pauseMs").value),include_narration:$("includeNarration").checked})
+    });
+    $("audioPlayer").src = result.file; $("downloadLink").href = result.download;
+    $("audioResult").hidden = false; status("renderStatus","WAV generated and saved to your Audio Library."); await loadCounters();
+  } catch(e) { status("renderStatus",e.message,true); }
+  finally { renderBtn.disabled = false; renderBtn.textContent = "Generate WAV →"; }
+}
+async function saveLexicon(event) {
+  event.preventDefault();
+  try {
+    await api("/api/lexicon",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+      term:$("lexTerm").value,language:$("lexLanguage").value,spoken_form:$("lexSpoken").value
+    })});
+    event.target.reset(); await loadLexicon(); showToast("Pronunciation saved.");
+  } catch(e) { showToast(e.message,true); }
+}
+async function loadLexicon() {
+  try {
+    const result = await api("/api/lexicon"), list = $("lexiconList"); list.replaceChildren();
+    $("lexiconCount").textContent = result.entries.length + " entries";
+    result.entries.forEach((entry) => {
+      const row=document.createElement("div");row.className="lex-row";
+      const text=document.createElement("span");text.textContent=entry.term+" ("+entry.language+") → "+entry.spoken_form;
+      const del=document.createElement("button");del.className="text-button";del.textContent="Remove";
+      del.addEventListener("click",async()=>{try{await api("/api/lexicon?term="+encodeURIComponent(entry.term)+"&language="+entry.language,{method:"DELETE"});loadLexicon();}catch(e){showToast(e.message,true);}});
+      row.append(text,del);list.append(row);
+    });
+  } catch { $("lexiconCount").textContent="Unavailable"; }
+}
+async function checkHealth() {
+  try {
+    const h=await api("/api/health");$("statusText").textContent=h.tts_available?"Speech service ready":"Speech worker unavailable";
+    $("statusDot").classList.toggle("ready",Boolean(h.tts_available));
+  } catch { $("statusText").textContent="Backend unavailable";$("statusDot").classList.remove("ready"); }
+}
+
+async function submitCharacterDesign(event) {
+  event.preventDefault();const button=$("characterGenerateBtn"),target=$("characterDesignResults");
+  const payload={name:$("characterName").value.trim(),description:$("characterDescription").value.trim(),candidate_count:Number($("characterCandidateCount").value),project_id:projectId(),visual_style:styleChoice()};
+  button.disabled=true;target.replaceChildren();status("characterDesignStatus","Submitting original design request to GCP…");
+  try {
+    const job=await api("/api/characters/design",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    await pollCharacterJob(job.job_id,button,target);
+  } catch(e) { status("characterDesignStatus",e.message,true);button.disabled=false; }
+}
+async function pollCharacterJob(jobId,button,target) {
+  let tries=0;
+  const poll=async()=>{
+    tries++;
+    try {
+      const job=await api("/api/media-jobs/"+encodeURIComponent(jobId));
+      if(job.status==="queued"||job.status==="processing"){
+        status("characterDesignStatus","Generating "+(job.character?.name||"character")+" · "+(job.progress||0)+"%");
+        if(tries<720)setTimeout(poll,5000);else{status("characterDesignStatus","Still processing on GCP. Job ID: "+jobId);button.disabled=false;}return;
+      }
+      if(job.status==="completed"){status("characterDesignStatus","Select your preferred character design.");await renderCandidates(job,target);}
+      else status("characterDesignStatus",job.error||"Character generation failed.",true);
+      button.disabled=false;
+    } catch(e) { if(tries<720)setTimeout(poll,8000);else{status("characterDesignStatus",e.message,true);button.disabled=false;} }
   };
   await poll();
 }
-
-function renderCharacterCandidates(job, target) {
+async function renderCandidates(job,target) {
   target.replaceChildren();
-  job.assets.forEach((asset, index) => {
-    const card = document.createElement('article');
-    card.className = 'character-candidate';
-    const image = document.createElement('img');
-    image.loading = 'lazy';
-    image.alt = `${job.character?.name || 'Character'} — ${asset.name || 'Design'}`;
-    image.src = `/api/media-jobs/${encodeURIComponent(job.job_id)}/assets/${index}`;
-    const details = document.createElement('div');
-    details.className = 'character-candidate-details';
-    const title = document.createElement('strong');
-    title.textContent = asset.name || `Candidate ${index + 1}`;
-    const meta = document.createElement('span');
-    meta.textContent = `${asset.width || 1024} × ${asset.height || 1024} · Original cinematic portrait`;
-    details.append(title, meta);
-    const approve = document.createElement('button');
-    approve.type = 'button';
-    approve.className = 'secondary canonical-approve';
-    approve.textContent = 'Approve this character';
-    approve.addEventListener('click', async () => {
-      approve.disabled = true;
-      approve.textContent = 'Saving…';
-      try {
-        const saved = await api(`/api/characters/design/${encodeURIComponent(job.job_id)}/approve`, {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({asset_index:index})
-        });
-        document.querySelectorAll('.canonical-approve').forEach(button => {
-          button.disabled = true;
-          button.textContent = 'Not selected';
-        });
-        approve.textContent = 'Canonical design approved ✓';
-        document.getElementById('characterDesignStatus').textContent =
-          `${saved.name} is now saved as a canonical character reference for future scene generation.`;
-      } catch (error) {
-        approve.disabled = false;
-        approve.textContent = 'Approve this character';
-        document.getElementById('characterDesignStatus').textContent = error.message;
-        document.getElementById('characterDesignStatus').classList.add('error');
-      }
+  job.assets.forEach((asset,index)=>{
+    const card=document.createElement("article");card.className="character-candidate";
+    const img=document.createElement("img");img.alt=job.character?.name||"Character design";
+    const details=document.createElement("div");details.className="character-candidate-details";
+    const name=document.createElement("strong");name.textContent=asset.name||("Candidate "+(index+1));
+    const meta=document.createElement("span");meta.textContent=(job.visual_style||"realistic")+" · "+(asset.width||1024)+"×"+(asset.height||1024);
+    details.append(name,meta);
+    const approve=document.createElement("button");approve.className="secondary canonical-approve";approve.textContent="Approve this character";
+    approve.addEventListener("click",async()=>{
+      approve.disabled=true;approve.textContent="Saving…";
+      try{
+        const saved=await api("/api/characters/design/"+encodeURIComponent(job.job_id)+"/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({asset_index:index})});
+        approve.textContent="Approved ✓";status("characterDesignStatus",saved.name+" saved to your cloud project.");
+        target.querySelectorAll("button").forEach(b=>{if(b!==approve){b.disabled=true;b.textContent="Not selected";}});
+        await loadCharacters();
+      }catch(e){approve.disabled=false;approve.textContent="Approve this character";status("characterDesignStatus",e.message,true);}
     });
-    card.append(image, details, approve);
-    target.append(card);
+    card.append(img,details,approve);target.append(card);
+    fetchBlob("/api/media-jobs/"+encodeURIComponent(job.job_id)+"/assets/"+index).then(blob=>img.src=URL.createObjectURL(blob)).catch(e=>meta.textContent=e.message);
   });
 }
+async function uploadReference(event) {
+  event.preventDefault();const file=$("referenceImageFile").files?.[0];if(!file)return showToast("Choose a reference image.",true);
+  const form=new FormData();form.append("file",file);form.append("character_name",$("referenceCharacterName").value.trim());
+  form.append("description",$("referenceCharacterDescription").value.trim());form.append("visual_style",styleChoice());
+  $("uploadReferenceBtn").disabled=true;status("characterDesignStatus","Uploading reference to private project storage…");
+  try {
+    const result=await api("/api/projects/"+encodeURIComponent(projectId())+"/characters/reference",{method:"POST",body:form});
+    event.target.reset();status("characterDesignStatus",result.name+" reference saved to project.");
+    await loadCharacters();await loadCounters();
+  } catch(e) { status("characterDesignStatus",e.message,true); }
+  finally { $("uploadReferenceBtn").disabled=false; }
+}
+async function loadCharacters() {
+  if(!currentProject||!authUser)return;
+  try {
+    const result=await api("/api/projects/"+encodeURIComponent(projectId())+"/characters");
+    savedCharacters=result.characters||[];
+    const select=$("videoCharacterSelect"),previous=select.value;select.replaceChildren();
+    const empty=document.createElement("option");empty.value="";empty.textContent="No character (text-to-video)";select.append(empty);
+    savedCharacters.forEach(c=>{const opt=document.createElement("option");opt.value=c.character_id;opt.textContent=c.name+" · "+c.visual_style+" · "+c.asset_source;select.append(opt);});
+    if(savedCharacters.some(c=>c.character_id===previous))select.value=previous;
+    const box=$("savedCharacters");box.replaceChildren();
+    if(savedCharacters.length){const h=document.createElement("h3");h.textContent="Saved project characters";box.append(h);
+      const row=document.createElement("div");row.className="saved-character-row";
+      savedCharacters.forEach(c=>{const item=document.createElement("div");item.className="saved-character-chip";const img=document.createElement("img");img.alt=c.name;img.src="/api/projects/"+encodeURIComponent(projectId())+"/characters/"+encodeURIComponent(c.character_id)+"/image";const label=document.createElement("span");label.textContent=c.name+" · "+c.visual_style;item.append(img,label);row.append(item);});box.append(row);}
+  } catch(e) { status("characterDesignStatus",e.message,true); }
+}
+async function generateVideo() {
+  const prompt=$("videoPrompt").value.trim(),style=styleChoice(),source=sourceChoice(),characterId=$("videoCharacterSelect").value||null;
+  if(prompt.length<20)return status("videoJobStatus","Describe your scene in at least 20 characters.",true);
+  const character=savedCharacters.find(c=>c.character_id===characterId);
+  if(character&&character.visual_style!==style)return status("videoJobStatus","Selected character uses "+character.visual_style+" style. Choose the matching style.",true);
+  if(source==="upload"&&!characterId)return status("videoJobStatus","Upload a character reference or select a saved character first.",true);
+  $("generateVideoBtn").disabled=true;status("videoJobStatus","Submitting video job to GCP…");
+  try{
+    const job=await api("/api/video/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+      project_id:projectId(),prompt,visual_style:style,asset_source:source,character_id:characterId,
+      duration_seconds:Number($("videoDuration").value),orientation:$("videoOrientation").value
+    })});
+    await pollVideoJob(job.job_id);
+  }catch(e){status("videoJobStatus",e.message,true);}
+  finally{$("generateVideoBtn").disabled=false;}
+}
+async function pollVideoJob(jobId) {
+  let tries=0;
+  const poll=async()=>{
+    tries++;
+    try{
+      const job=await api("/api/media-jobs/"+encodeURIComponent(jobId));
+      if(job.status==="queued"||job.status==="processing"){
+        status("videoJobStatus","Rendering on GCP · "+(job.progress||0)+"% · "+jobId);
+        if(tries<720)setTimeout(poll,7000);else status("videoJobStatus","Still processing. Job ID: "+jobId);return;
+      }
+      if(job.status==="completed"){
+        status("videoJobStatus","Video completed and saved in your Video Library.");
+        const result=$("videoJobResult");result.replaceChildren();
+        const b=document.createElement("button");b.className="secondary";b.textContent="Open Video Library";b.addEventListener("click",()=>setPage("video-library"));result.append(b);
+        await loadCounters();
+      }else status("videoJobStatus",job.error||"Video render failed.",true);
+    }catch(e){if(tries<720)setTimeout(poll,9000);else status("videoJobStatus",e.message,true);}
+  };await poll();
+}
+async function uploadMedia(event,type) {
+  const file=event.target.files?.[0];if(!file)return;
+  const form=new FormData();form.append("file",file);form.append("media_type",type);form.append("title",file.name);
+  if(type==="audio")form.append("script_text",$("audioScriptAttachment").value);
+  const sid=type==="audio"?"audioUploadStatus":"videoUploadStatus";
+  status(sid,"Uploading to your private cloud library…");event.target.disabled=true;
+  try{
+    await api("/api/projects/"+encodeURIComponent(projectId())+"/media",{method:"POST",body:form});
+    event.target.value="";if(type==="audio")$("audioScriptAttachment").value="";
+    status(sid,"Saved to your "+type+" library.");await loadLibrary(type);await loadCounters();
+  }catch(e){status(sid,e.message,true);}finally{event.target.disabled=false;}
+}
+async function loadLibrary(type) {
+  if(!currentProject||!authUser)return;
+  const target=$(type==="audio"?"audioLibrary":"videoLibrary");target.innerHTML='<div class="empty">Loading saved '+type+'…</div>';
+  try{
+    const result=await api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type="+type);
+    target.replaceChildren();
+    if(!result.items?.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="No "+type+" files in this project yet.";target.append(empty);return;}
+    result.items.forEach(item=>target.append(renderMediaCard(item)));
+  }catch(e){target.textContent=e.message;}
+}
+function renderMediaCard(item) {
+  const card=document.createElement("article");card.className="media-card";
+  const head=document.createElement("div");head.className="media-card-head";
+  const title=document.createElement("strong");title.textContent=item.title||item.filename;
+  const meta=document.createElement("span");meta.textContent=formatBytes(item.size_bytes)+" · "+new Date(item.created_at).toLocaleString();
+  head.append(title,meta);card.append(head);
+  const player=document.createElement(item.media_type==="video"?"video":"audio");player.controls=true;player.preload="metadata";player.className="media-player";card.append(player);
+  const url="/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(item.asset_id)+"/content";
+  fetchBlob(url).then(blob=>player.src=URL.createObjectURL(blob)).catch(e=>{const t=document.createElement("p");t.className="error-text";t.textContent="Preview unavailable: "+e.message;card.append(t);});
+  const actions=document.createElement("div");actions.className="media-card-actions";
+  const download=document.createElement("a");download.className="download";download.textContent="Download";
+  download.href=url+"?download=true";download.target="_blank";download.rel="noopener";
+  const del=document.createElement("button");del.className="danger-button";del.textContent="Delete from server";
+  del.addEventListener("click",async()=>{
+    if(!confirm("Delete this file and its attached screenplay from your server library?"))return;
+    del.disabled=true;
+    try{await api("/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(item.asset_id),{method:"DELETE"});card.remove();await loadCounters();}
+    catch(e){showToast(e.message,true);del.disabled=false;}
+  });
+  actions.append(download,del);card.append(actions);
+  if(item.has_script){
+    const toggle=document.createElement("button");toggle.className="text-button";toggle.textContent="Show attached screenplay text";
+    const pre=document.createElement("pre");pre.className="attached-script";pre.hidden=true;
+    toggle.addEventListener("click",async()=>{pre.hidden=!pre.hidden;if(!pre.hidden&&!pre.textContent){try{const data=await api("/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(item.asset_id)+"/script");pre.textContent=data.text;}catch(e){pre.textContent=e.message;}}toggle.textContent=pre.hidden?"Show attached screenplay text":"Hide attached screenplay text";});
+    card.append(toggle,pre);
+  }
+  return card;
+}
+async function loadCounters() {
+  if(!currentProject||!authUser)return;
+  try{
+    const [a,v]=await Promise.all([
+      api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type=audio"),
+      api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type=video")
+    ]);
+    $("audioLibraryCount").textContent=a.items.length;$("videoLibraryCount").textContent=v.items.length;
+  }catch{}
+}
+async function loadCharacterLibraryFallback() {}
+async function checkHealth() {
+  try{const h=await api("/api/health");$("statusText").textContent=h.tts_available?"Speech service ready":"Speech worker unavailable";$("statusDot").classList.toggle("ready",!!h.tts_available);}
+  catch{$("statusText").textContent="Backend unavailable";$("statusDot").classList.remove("ready");}
+}
+function formatBytes(value) {
+  const n=Number(value||0);if(n<1024)return n+" B";if(n<1048576)return(n/1024).toFixed(1)+" KB";if(n<1073741824)return(n/1048576).toFixed(1)+" MB";return(n/1073741824).toFixed(2)+" GB";
+}
+
