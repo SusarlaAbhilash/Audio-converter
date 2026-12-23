@@ -15,6 +15,7 @@ from workers.conventional.spatial_audio import (
     _speaker_gains,
     render_spatial_audio_mix,
 )
+from workers.production_runtime import _run as run_production_command
 
 
 def make_wav(path: Path, seconds: float = 2.0, channels: int = 1, frequency: float = 440.0) -> Path:
@@ -333,3 +334,15 @@ def test_diffuse_rain_ambience_reaches_front_and_surround_channels(tmp_path: Pat
     rms = read_51_rms(surround)
     assert all(rms[index] > 0.001 for index in (0, 1, 2, 4, 5))
     assert rms[3] < 1e-6
+
+
+def test_production_command_runner_returns_ffprobe_json(tmp_path: Path):
+    source = make_wav(tmp_path / "probe.wav", seconds=0.5)
+    output = run_production_command([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=channels,sample_rate",
+        "-of", "json", str(source),
+    ])
+    details = json.loads(output)
+    assert details["streams"][0]["channels"] == 1
+    assert details["streams"][0]["sample_rate"] == "48000"
