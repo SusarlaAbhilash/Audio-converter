@@ -174,6 +174,8 @@ def submit_production(
                 "scene_index": scene["scene_index"],
                 "heading": scene["heading"],
                 "shot_count": scene["shot_count"],
+                "shots_completed": 0,
+                "next_shot_index": 1,
                 "status": "queued",
                 "created_at": now,
                 "updated_at": now,
@@ -243,7 +245,7 @@ def _all_shots(job_id: str) -> list[dict[str, Any]]:
 
 
 def advance_production(job_id: str) -> dict[str, Any]:
-    """Queue the next pending shot, or queue final assembly when all are complete."""
+    """Queue exactly the next not-yet-completed shot using scene pointers."""
     job = project_database.get_job(job_id)
     if not job:
         raise ProductionError("Production job was not found.")
@@ -259,10 +261,47 @@ def advance_production(job_id: str) -> dict[str, Any]:
     if job.get("status") in {"completed", "failed", "cancelled"}:
         return {"status": job["status"]}
 
-    shots = _all_shots(job_id)
-    pending = next((shot for shot in shots if shot.get("status") != "completed"), None)
-    if pending:
-        scene_id = pending["scene_id"]
+    completed = int(job.get("shots_completed", 0))
+    total = int(job.get("shots_total", 0))
+    if total > 0 and completed >= total:
+        project_database.update_job(job_id, {
+            "status": "processing",
+            "current_stage": "assembling",
+            "progress": 96,
+            "stage_detail": "All shots are rendered. Assembling the final movie.",
+            "remaining_seconds": max(15, int(job.get("remaining_seconds", 60) * 0.25)),
+        })
+        _publish_event({
+            "job_id": job_id,
+            "job_type": "production_assemble",
+            "engine": job["engine"],
+        })
+        return {"status": "assembling"}
+
+    # One scene document per scene; use next_shot_index instead of reading all
+    # shot documents on every completion. This remains efficient for large scripts.
+    for scene in project_database.list_scenes(job_id):
+        next_index = int(scene.get("next_shot_index", 1))
+        shot_count = int(scene.get("shot_count", 0))
+        if next_index > shot_count:
+            continue
+        shot_id = f"{scene['scene_id']}-shot-{next_index:04d}"
+        pending = project_database.get_shot(job_id, scene["scene_id"], shot_id)
+        if not pending:
+            # Compatibility with storyboards created before next_shot_index existed.
+            old_shots = project_database.list_shots(job_id, scene["scene_id"])
+            pending = next((shot for shot in old_shots if shot.get("status") != "completed"), None)
+            if not pending:
+                continue
+            next_index = int(pending.get("shot_index", next_index))
+        if pending.get("status") == "completed":
+            # A legacy pointer may lag a completed checkpoint; advance it safely.
+            project_database.update_scene(job_id, scene["scene_id"], {
+                "next_shot_index": int(pending.get("shot_index", next_index)) + 1,
+            })
+            continue
+
+        scene_id = scene["scene_id"]
         shot_id = pending["shot_id"]
         project_database.update_job(job_id, {
             "status": "processing",
@@ -281,19 +320,12 @@ def advance_production(job_id: str) -> dict[str, Any]:
         })
         return {"status": "processing", "scene_id": scene_id, "shot_id": shot_id}
 
-    project_database.update_job(job_id, {
-        "status": "processing",
-        "current_stage": "assembling",
-        "progress": 96,
-        "stage_detail": "All shots are rendered. Assembling the final movie.",
-        "remaining_seconds": max(15, int(job.get("remaining_seconds", 60) * 0.25)),
-    })
-    _publish_event({
-        "job_id": job_id,
-        "job_type": "production_assemble",
-        "engine": job["engine"],
-    })
-    return {"status": "assembling"}
+    # If pointers are stale, reconcile only the scene summaries (not the entire
+    # 1,200-shot storyboard) and then schedule assembly if the atomic counters say done.
+    refreshed = project_database.get_job(job_id) or job
+    if int(refreshed.get("shots_completed", 0)) >= int(refreshed.get("shots_total", 0)) > 0:
+        return advance_production(job_id)
+    raise ProductionError("No pending production shot was found although the job is incomplete.")
 
 
 def complete_shot(
@@ -307,60 +339,19 @@ def complete_shot(
     job = project_database.get_job(job_id)
     if not job:
         raise ProductionError("Production job was not found.")
-    shot = next(
-        (s for s in project_database.list_shots(job_id, scene_id) if s["shot_id"] == shot_id),
-        None,
+    outcome = project_database.complete_shot_checkpoint(
+        job_id,
+        scene_id,
+        shot_id,
+        clip_uri,
+        render_seconds,
+        size_bytes,
     )
-    if not shot:
-        raise ProductionError("Production shot was not found.")
-    if shot.get("status") != "completed":
-        project_database.update_shot(job_id, scene_id, shot_id, {
-            "status": "completed",
-            "output_uri": clip_uri,
-            "render_seconds": round(max(0.0, render_seconds), 2),
-            "size_bytes": int(size_bytes),
-            "completed_at": _now(),
-            "lease_owner": None,
-            "lease_expires_at": None,
-        })
-    all_shots = _all_shots(job_id)
-    completed = [s for s in all_shots if s.get("status") == "completed"]
-    completed_count = len(completed)
-    scenes = project_database.list_scenes(job_id)
-    completed_scenes = 0
-    for scene in scenes:
-        scene_shots = project_database.list_shots(job_id, scene["scene_id"])
-        if scene_shots and all(s.get("status") == "completed" for s in scene_shots):
-            completed_scenes += 1
-            project_database.update_scene(job_id, scene["scene_id"], {"status": "completed"})
-        else:
-            project_database.update_scene(job_id, scene["scene_id"], {"status": "processing"})
-    elapsed = _seconds_since(job.get("started_at") or job.get("created_at"))
-    default_avg = float(
-        os.environ.get(
-            "STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE" if job["engine"] == "ai"
-            else "STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE",
-            "240" if job["engine"] == "ai" else "45",
-        )
-    )
-    samples = [float(s.get("render_seconds", 0)) for s in completed if s.get("render_seconds")]
-    average = sum(samples) / len(samples) if samples else default_avg
-    remaining_shots = max(0, len(all_shots) - completed_count)
-    remaining = int(remaining_shots * average + max(15, remaining_shots * 1.5))
-    progress = 5 + int(85 * completed_count / max(1, len(all_shots)))
-    project_database.update_job(job_id, {
-        "status": "processing",
-        "current_stage": "rendering",
-        "progress": min(94, progress),
-        "shots_completed": completed_count,
-        "shots_total": len(all_shots),
-        "scenes_completed": completed_scenes,
-        "elapsed_seconds": int(elapsed),
-        "remaining_seconds": remaining,
-        "eta_updated_at": _now(),
-        "estimated_total_seconds": int(elapsed + remaining),
-        "stage_detail": f"Completed {completed_count} of {len(all_shots)} shots.",
-    })
+    if outcome.get("cancel_requested"):
+        return advance_production(job_id)
+    if not outcome.get("newly_completed"):
+        # Pub/Sub redelivery after a durable shot checkpoint must not double-count.
+        return advance_production(job_id)
     return advance_production(job_id)
 
 
