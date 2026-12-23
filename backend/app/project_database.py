@@ -377,3 +377,79 @@ def list_user_jobs(owner_uid: str, project_id: str | None = None) -> list[dict[s
         wanted = _id(project_id, "project ID")
         values = [item for item in values if item.get("project_id") == wanted]
     return sorted(values, key=lambda item: item.get("created_at", ""), reverse=True)
+
+def _shot_ref(job_id: str, scene_id: str, shot_id: str):
+    return job_ref(job_id).collection("scenes").document(_id(scene_id, "scene ID")).collection("shots").document(_id(shot_id, "shot ID"))
+
+def claim_shot(job_id: str, scene_id: str, shot_id: str, worker_id: str, lease_seconds: int = 150) -> str:
+    """Claim a pending shot. Firestore transaction prevents duplicate concurrent renders."""
+    from datetime import timedelta
+    db = client()
+    ref = _shot_ref(job_id, scene_id, shot_id)
+    current_time = datetime.now(timezone.utc)
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            raise DatabaseError("Production shot was not found.")
+        document = snapshot.to_dict() or {}
+        if document.get("status") == "completed":
+            return "completed"
+        lease_until = document.get("lease_expires_at")
+        if document.get("status") == "processing" and lease_until:
+            try:
+                expires = datetime.fromisoformat(lease_until)
+                if expires > current_time and document.get("lease_owner") != worker_id:
+                    return "busy"
+            except (TypeError, ValueError):
+                pass
+        attempts = int(document.get("attempt_count", 0)) + 1
+        transaction.update(ref, {
+            "status": "processing",
+            "lease_owner": worker_id,
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "attempt_count": attempts,
+            "started_at": current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return "claimed"
+    return apply(db.transaction())
+
+def renew_shot_lease(job_id: str, scene_id: str, shot_id: str, worker_id: str, lease_seconds: int = 150) -> bool:
+    from datetime import timedelta
+    db = client()
+    ref = _shot_ref(job_id, scene_id, shot_id)
+    current_time = datetime.now(timezone.utc)
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        document = snapshot.to_dict() or {}
+        if document.get("status") != "processing" or document.get("lease_owner") != worker_id:
+            return False
+        transaction.update(ref, {
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return True
+    return apply(db.transaction())
+
+def release_shot_lease(job_id: str, scene_id: str, shot_id: str, worker_id: str) -> None:
+    ref = _shot_ref(job_id, scene_id, shot_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return
+    document = snapshot.to_dict() or {}
+    if document.get("lease_owner") != worker_id or document.get("status") == "completed":
+        return
+    ref.update({
+        "status": "queued",
+        "lease_owner": None,
+        "lease_expires_at": None,
+        "updated_at": now(),
+    })
+
+def list_active_productions() -> list[dict[str, Any]]:
+    values = [doc.to_dict() for doc in client().collection(_JOBS).stream()]
+    return [item for item in values if item.get("job_type") == "movie_production" and item.get("status") in {"queued", "processing"}]
