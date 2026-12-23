@@ -19,10 +19,16 @@ class LocalTTSHTTP:
 
     base_url: str = os.environ.get("STUDIOVOICE_TTS_URL", "http://127.0.0.1:8080")
     timeout_seconds: float = float(os.environ.get("STUDIOVOICE_TTS_TIMEOUT", "600"))
+    auth_token: str = os.environ.get("STUDIOVOICE_TTS_TOKEN", "")
+
+    def _headers(self) -> dict[str, str]:
+        if not self.auth_token:
+            return {}
+        return {"Authorization": f"Bearer {self.auth_token}"}
 
     def health(self) -> dict:
         try:
-            response = httpx.get(f"{self.base_url.rstrip('/')}/health", timeout=5)
+            response = httpx.get(f"{self.base_url.rstrip('/')}/health", headers=self._headers(), timeout=5)
             response.raise_for_status()
             details = (
                 response.json()
@@ -54,6 +60,7 @@ class LocalTTSHTTP:
             response = httpx.post(
                 f"{self.base_url.rstrip('/')}/v1/audio/speech",
                 json=payload,
+                headers=self._headers(),
                 timeout=self.timeout_seconds,
             )
             response.raise_for_status()
