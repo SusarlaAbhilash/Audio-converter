@@ -148,3 +148,32 @@ def test_media_library_ignores_pending_upload_manifests(monkeypatch):
 
     assert len(result) == 1
     assert result[0]["media_type"] == "audio"
+
+
+
+def test_create_resumable_upload_session_accepts_private_glb_models(monkeypatch):
+    bucket = FakeBucket()
+    monkeypatch.setattr(user_storage, "_bucket", lambda: bucket)
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid, "name": "My Studio"})
+
+    result = user_storage.create_resumable_upload_session(
+        uid="firebase-user-01",
+        project_id="project01",
+        filename="original-character.glb",
+        content_type="model/gltf-binary",
+        size=25 * 1024 * 1024,
+        media_type="model",
+        title="Original 3D character",
+        origin="https://studio.example.com",
+    )
+
+    assert result["method"] == "PUT"
+    pending_path = (
+        "studiovoice/users/firebase-user-01/projects/project01/media/upload_sessions/"
+        + result["asset_id"] + ".json"
+    )
+    pending = json.loads(bucket.blobs[pending_path].download_as_text())
+    assert pending["media_type"] == "model"
+    assert pending["filename"] == "original-character.glb"
+    assert pending["object_name"].endswith(".glb")
+    assert pending["size_bytes"] == 25 * 1024 * 1024
