@@ -26,7 +26,8 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
     base_params = None
     selected_segments = [segment for segment in parsed.get("segments", [])
                          if segment["kind"] not in {"scene_heading", "transition"}
-                         and not (segment["kind"] == "narration" and not include_narration)]
+                         and not (segment["kind"] == "narration" and not include_narration)
+                         and segment.get("text", "").strip()]
     for segment_index, segment in enumerate(selected_segments):
         speaker = segment.get("speaker") or "NARRATOR"
         config = assignments.get(speaker) or {}

@@ -41,3 +41,16 @@ def test_renderer_rejects_unassigned_character():
         assert "No te voice is assigned" in str(exc)
     else:
         raise AssertionError("Expected a missing voice assignment to fail")
+
+
+def test_renderer_does_not_add_pause_after_final_speech_segment():
+    parsed = parse_screenplay("KARTHIK\nOnly one line.")
+    result = render_screenplay(
+        parsed,
+        {"KARTHIK": {"voices": {"en": "Siddhant"}}},
+        "en",
+        FakeEngine(),
+        pause_ms=700,
+    )
+    with wave.open(io.BytesIO(result), "rb") as wav:
+        assert wav.getnframes() == 2400

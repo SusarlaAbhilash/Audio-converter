@@ -23,8 +23,8 @@ def _is_cue(line: str) -> bool:
         return False
     if len(line.split()) <= 4 and re.fullmatch(r"[A-Z0-9][A-Z0-9 ._'()-]{0,47}", line) and re.search(r"[A-Z]", line):
         return True
-    # Accept Telugu/other non-Latin script cues, but avoid normal Title Case
-    # English action prose being mistaken for speaker names.
+    # Telugu/other non-Latin standalone speaker cues are supported. Consecutive
+    # Telugu prose without screenplay formatting remains inherently ambiguous.
     letters = [ch for ch in line if ch.isalpha()]
     non_latin = bool(letters) and all(not unicodedata.name(ch, "").startswith("LATIN ") for ch in letters)
     return non_latin and 1 <= len(line.split()) <= 4 and not re.search(r"[.!?,;:]", line)
@@ -78,8 +78,13 @@ def parse_screenplay(script: str) -> dict:
     while i < len(lines):
         line = lines[i].strip()
         if not line:
-            if active_speaker and dialogue:
-                dialogue.append("")
+            # In screenplay format a blank line closes the current speaker block.
+            # Without this reset, following action prose can be spoken by the actor.
+            if active_speaker:
+                flush_dialogue()
+                active_speaker = None
+                active_cue = None
+                delivery = None
             elif narration:
                 narration.append("")
             i += 1
@@ -124,9 +129,9 @@ def parse_screenplay(script: str) -> dict:
 
     flush_dialogue(); flush_narration()
     return {
-        "segments": [s.to_dict() for s in segments],
+        "segments": [segment.to_dict() for segment in segments],
         "speakers": speakers,
         "segment_count": len(segments),
-        "dialogue_count": sum(s.kind == "dialogue" for s in segments),
-        "narration_count": sum(s.kind == "narration" for s in segments),
+        "dialogue_count": sum(segment.kind == "dialogue" for segment in segments),
+        "narration_count": sum(segment.kind == "narration" for segment in segments),
     }

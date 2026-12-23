@@ -113,3 +113,28 @@ def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
     })
     assert response.status_code == 422
     assert "Assign a en voice to KARTHIK" in response.json()["detail"]
+
+
+def test_telugu_cross_lingual_voice_is_allowed_and_reported(monkeypatch):
+    import io
+    import wave
+    import numpy as np
+    import backend.app.main as main_module
+
+    class FakeEngine:
+        def synthesize(self, text, language, voice):
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
+                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
+            return buffer.getvalue()
+
+    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    response = client.post("/api/render", json={
+        "script": "NILA\nనమస్కారం.",
+        "language": "te",
+        "assignments": {"NILA": {"gender": "female", "voices": {"te": "Nivedita"}}},
+        "pause_ms": 0
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["cross_lingual_voices"] == [{"speaker": "NILA", "voice": "Nivedita"}]

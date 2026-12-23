@@ -91,7 +91,7 @@ function renderSpeakers() {
 }
 function voiceOptions(language, gender) {
   if (!gender) return [{value:'',label:'Choose gender first'}];
-  return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.trained_languages.includes(language) && v.gender===gender).map(v=>({value:v.id,label:`${v.name} · ${v.description}`}))];
+  return [{value:'',label:'Choose voice'}, ...voices.filter(v => v.gender===gender).map(v=>({value:v.id,label:`${v.name} · ${v.description} · ${v.trained_languages.includes(language) ? 'trained' : 'cross-lingual'}`}))];
 }
 function makeSelect(labelText, field, current, options, speaker) {
   const label=document.createElement('label'); label.textContent=labelText;
@@ -135,7 +135,8 @@ async function renderAudio() {
     const player=document.getElementById('audioPlayer');player.src=result.file;
     const download=document.getElementById('downloadLink');download.href=result.download;download.download=`studiovoice-${language}.wav`;
     document.getElementById('audioResult').hidden=false;
-    showStatus(`Audio generated successfully · ${result.segments} speech blocks · ${(result.bytes/1024/1024).toFixed(1)} MB WAV.`);
+    const crossNote = result.cross_lingual_voices?.length ? ` Cross-lingual voices: ${result.cross_lingual_voices.map(item=>`${item.speaker} (${item.voice})`).join(', ')} — listen carefully for accent/pronunciation differences.` : '';
+    showStatus(`Audio generated successfully · ${result.segments} speech blocks · ${(result.bytes/1024/1024).toFixed(1)} MB WAV.${crossNote}`);
   }catch(error){showStatus(error.message,true);}
   finally{renderBtn.disabled=false;renderBtn.innerHTML='Generate WAV <span>→</span>';}
 }

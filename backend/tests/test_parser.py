@@ -55,3 +55,14 @@ def test_title_case_english_action_is_not_detected_as_character():
     result = parse_screenplay("The door opens slowly\nKARTHIK\nWho is there?")
     assert "The door opens slowly" not in result["speakers"]
     assert "KARTHIK" in result["speakers"]
+
+
+def test_blank_line_ends_character_dialogue_before_action_narration():
+    result = parse_screenplay(
+        "KARTHIK\nThe signal is back.\n\nHe turns to the monitor.\n\nNILA\nWhat happened?"
+    )
+    dialogue = [s for s in result["segments"] if s["kind"] == "dialogue"]
+    narration = [s for s in result["segments"] if s["kind"] == "narration"]
+    assert [s["speaker"] for s in dialogue] == ["KARTHIK", "NILA"]
+    assert narration[0]["speaker"] == "NARRATOR"
+    assert narration[0]["text"] == "He turns to the monitor."

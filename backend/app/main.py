@@ -99,8 +99,8 @@ async def render(request: RenderRequest):
             raise HTTPException(status_code=422, detail=f"Choose male or female for {speaker} before assigning a voice.")
         if voice["gender"] != configured_gender:
             raise HTTPException(status_code=422, detail=f"The selected voice {voice_id} is {voice['gender']}, but {speaker} is configured as {configured_gender}.")
-        if request.language not in voice["trained_languages"]:
-            raise HTTPException(status_code=422, detail=f"Voice {voice_id} is not listed as trained for {request.language}. Choose a language-trained voice.")
+        # Maya supports cross-lingual synthesis for every named voice. The response
+        # flags voices outside their trained languages for a quality warning.
     try:
         audio = await run_in_threadpool(render_screenplay, parsed, request.assignments, request.language, engine,
                                         request.pause_ms, request.include_narration)
@@ -109,8 +109,15 @@ async def render(request: RenderRequest):
     job_id = uuid.uuid4().hex
     out_path = GENERATED / f"{job_id}.wav"
     out_path.write_bytes(audio)
+    cross_lingual = [
+        {"speaker": speaker, "voice": voice_id}
+        for speaker in active_speakers
+        for config in [request.assignments[speaker]]
+        for voice_id in [str(config.get("voices", {}).get(request.language) or config.get("voice_id"))]
+        if request.language not in get_voice(voice_id)["trained_languages"]
+    ]
     return {"job_id": job_id, "language": request.language, "file": f"/api/audio/{job_id}",
-            "download": f"/api/audio/{job_id}?download=true",
+            "download": f"/api/audio/{job_id}?download=true", "cross_lingual_voices": cross_lingual,
             "segments": len(active_segments), "bytes": len(audio), "format": "wav", "sample_rate": 24000}
 
 
