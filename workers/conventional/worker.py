@@ -32,6 +32,7 @@ class ConventionalCinemaWorker:
         self.subscription_path = self.subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_NAME)
         self._active_job: str | None = None
         self._active_shot: tuple[str, str, str] | None = None
+        self._active_assembly_job: str | None = None
         self.worker_id = uuid.uuid4().hex
         self._heartbeat_stop = threading.Event()
         self._recovery_stop = threading.Event()
@@ -61,6 +62,8 @@ class ConventionalCinemaWorker:
                     "remaining_seconds": remaining,
                     "stage_detail": job.get("stage_detail", "Rendering the current shot."),
                 })
+                if self._active_assembly_job == job_id:
+                    project_database.renew_assembly_lease(job_id, self.worker_id)
             except Exception:
                 LOG.exception("Could not update production heartbeat for %s", job_id)
 
@@ -156,6 +159,11 @@ class ConventionalCinemaWorker:
         if job.get("cancel_requested"):
             advance_production(job_id)
             return
+        claim = project_database.claim_assembly(job_id, self.worker_id)
+        if claim in {"busy", "completed"}:
+            return
+        if claim in {"failed", "cancelled"}:
+            return
         assemble_production(job_id)
         LOG.info("Conventional movie completed %s", job_id)
 
@@ -168,6 +176,7 @@ class ConventionalCinemaWorker:
             job_id = str(event.get("job_id", ""))
             self._active_job = job_id
             self._active_shot = (job_id, str(event.get("scene_id", "")), str(event.get("shot_id", ""))) if event.get("job_type") == "production_shot" else None
+            self._active_assembly_job = job_id if event.get("job_type") == "production_assemble" else None
             heartbeat = self._start_heartbeat(job_id) if job_id else None
             try:
                 if event.get("job_type") == "production_shot":
@@ -183,6 +192,7 @@ class ConventionalCinemaWorker:
                     heartbeat.join(timeout=2)
                 self._active_job = None
                 self._active_shot = None
+                self._active_assembly_job = None
             message.ack()
         except Exception as exc:
             LOG.exception("Conventional production task failed")
@@ -195,6 +205,8 @@ class ConventionalCinemaWorker:
                             job_id, str(failed_event.get("scene_id", "")),
                             str(failed_event.get("shot_id", "")), self.worker_id
                         )
+                    elif failed_event.get("job_type") == "production_assemble":
+                        project_database.release_assembly_lease(job_id, self.worker_id)
                     fail_production(
                         job_id, str(exc), retryable=True,
                         scene_id=str(failed_event.get("scene_id", "")) if failed_event.get("job_type") == "production_shot" else None,
