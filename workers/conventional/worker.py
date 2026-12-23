@@ -113,9 +113,16 @@ class ConventionalCinemaWorker:
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
             reference_path = None
-            reference_uri = (job.get("character_refs") or {}).get(str(shot.get("speaker") or "").strip().upper()) or job.get("character_reference_uri") or job.get("background_uri")
+            background_path = None
+            reference_uri = (
+                (job.get("character_refs") or {}).get(str(shot.get("speaker") or "").strip().upper())
+                or job.get("character_reference_uri")
+            )
+            background_uri = job.get("background_uri")
             if reference_uri:
-                reference_path = download_gcs_uri(reference_uri, Path(temp) / "reference-image")
+                reference_path = download_gcs_uri(reference_uri, Path(temp) / "character-reference")
+            if background_uri:
+                background_path = download_gcs_uri(background_uri, Path(temp) / "scene-background")
             output = Path(temp) / f"{shot_id}.mp4"
             render_conventional_shot(
                 scene=scene,
@@ -125,6 +132,7 @@ class ConventionalCinemaWorker:
                 duration_seconds=int(job.get("shot_duration_seconds", 8)),
                 destination=output,
                 reference_image=str(reference_path) if reference_path else None,
+                background_image=str(background_path) if background_path else None,
             )
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
 
