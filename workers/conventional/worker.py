@@ -137,11 +137,11 @@ class ConventionalCinemaWorker:
                 # project/job. The renderer never sees client-provided URLs or paths.
                 profiles = list(job.get("character_profiles") or [])
                 model_refs = job.get("character_model_refs") or {}
-                for profile in profiles:
+                for profile_index, profile in enumerate(profiles):
                     profile_name = str(profile.get("name") or "").strip().upper()
                     model_uri = model_refs.get(profile_name)
                     if model_uri:
-                        model_path = Path(temp) / ("model-" + str(len(profiles)) + Path(model_uri).suffix.lower())
+                        model_path = Path(temp) / ("model-" + str(profile_index) + Path(model_uri).suffix.lower())
                         download_gcs_uri(model_uri, model_path)
                         profile["model_path"] = str(model_path)
                 render_conventional_3d_shot(
