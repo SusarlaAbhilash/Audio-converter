@@ -79,6 +79,9 @@ class ConventionalCinemaWorker:
             raise ValueError("Conventional production job was not found.")
         if job.get("status") in {"completed", "failed", "cancelled"}:
             return
+        if job.get("cancel_requested"):
+            advance_production(job_id)
+            return
         scenes = project_database.list_scenes(job_id)
         scene = next((item for item in scenes if item["scene_id"] == scene_id), None)
         shots = project_database.list_shots(job_id, scene_id)
