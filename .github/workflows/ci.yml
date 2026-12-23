@@ -17,7 +17,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: pip install -r backend/requirements.txt
-      - run: python -m compileall -q backend tools
+      - run: python -m compileall -q backend tools workers
       - run: python -m pytest -q
       - run: node --check frontend/app.js
-      - run: bash -n start-model.sh
+      - run: bash -n start-model.sh deploy/gcp/bootstrap.sh
