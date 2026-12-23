@@ -73,7 +73,13 @@ def _probe(path: Path) -> tuple[float, int]:
     return duration, channels
 
 
-def _decode(path: Path, destination: Path, channels: int, lowpass_hz: int | None = None) -> int:
+def _decode(
+    path: Path,
+    destination: Path,
+    channels: int,
+    lowpass_hz: int | None = None,
+    duration_seconds: float | None = None,
+) -> int:
     filters = []
     if lowpass_hz:
         filters.append(f"lowpass=f={int(lowpass_hz)}")
@@ -81,6 +87,8 @@ def _decode(path: Path, destination: Path, channels: int, lowpass_hz: int | None
                "-map", "0:a:0", "-vn"]
     if filters:
         command.extend(["-af", ",".join(filters)])
+    if duration_seconds is not None:
+        command.extend(["-t", f"{max(0.001, float(duration_seconds)):.6f}"])
     command.extend(["-ar", str(SAMPLE_RATE), "-ac", str(channels),
                     "-f", "f32le", "-c:a", "pcm_f32le", str(destination)])
     _run(command)
@@ -116,7 +124,7 @@ def _prepare_cues(cues: list[dict[str, Any]], duration_seconds: float, work_dir:
             raise SpatialAudioError(f"Audio cue {index + 1} has an unsupported spatial mode.")
         decode_channels = 2 if mode == "stereo_bed" else 1
         raw_path = work_dir / f"cue-{index:04d}.f32"
-        sample_count = _decode(source, raw_path, decode_channels)
+        sample_count = _decode(source, raw_path, decode_channels, duration_seconds=actual_duration)
         sample_count = min(sample_count, int(math.ceil(actual_duration * SAMPLE_RATE)))
         if sample_count <= 0:
             continue
@@ -144,7 +152,7 @@ def _prepare_cues(cues: list[dict[str, Any]], duration_seconds: float, work_dir:
         lfe_path = None
         if lfe_send > 0:
             lfe_path = work_dir / f"cue-{index:04d}-lfe.f32"
-            _decode(source, lfe_path, 1, lowpass_hz=120)
+            _decode(source, lfe_path, 1, lowpass_hz=120, duration_seconds=actual_duration)
         prepared.append(PreparedCue(
             raw_path=raw_path,
             sample_count=sample_count,
