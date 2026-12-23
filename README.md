@@ -1,129 +1,134 @@
-# StudioVoice — Local English + Telugu screenplay narration
+# StudioVoice — GCP cinematic screenplay studio
 
-StudioVoice is a free, local-first screenplay-to-audio application. It parses a screenplay, assigns consistent synthetic voices to characters, generates English or Telugu speech on your own computer, and stitches the result into a WAV file.
+StudioVoice turns English and Telugu screenplays into multi-character narration and is expanding into a cinematic character-and-scene creation studio. The target runtime is **Google Cloud Platform**: the user's laptop is a browser client; speech inference and image/video generation run on private GCP services.
 
-The default speech engine is **Mithi v1 Edge**, a compact open model that explicitly supports CPU inference on laptops. It supports English and Telugu, has ten selectable voices (five male and five female), uses 39 MB of compressed weights (about 46 MB with tokenizer files), and is released under Apache-2.0. No cloud speech API, subscription, remote GPU or NVIDIA GPU is required. The first installation needs an internet connection to download software and model files; after that, speech generation runs locally.
+The visual direction is fixed: **original fictional realistic human characters with a cinematic live-action appearance**. StudioVoice creates the designs from written character descriptions; uploading reference portraits is optional, not required.
 
-## GCP cinematic video direction
-
-The next product milestone is a GCP-hosted workflow with original realistic human character design, cinematic scene generation, talking-character animation and MP4 export. The laptop is only a browser client; AI generation is intended to run on private GCP workers.
-
-The target model stack is FLUX.1 [schnell] for original character artwork, Wan 2.2 TI2V-5B for cinematic scene clips, and EchoMimicV3-Flash for speech-driven character animation. English and Telugu audio must each pass an actual lip-sync acceptance test before the corresponding language is marked ready.
-
-**Important:** the current code still implements screenplay parsing, voice assignment and WAV rendering. The GCP deployment, AI character generation, scene video generation, talking-character animation and MP4 export are not implemented yet. See [the GCP video and character pipeline design](docs/GCP_VIDEO_CHARACTER_PIPELINE.md) for the target architecture, GPU topology, model references, licences and acceptance criteria.
-
-## Features
+## Current implemented capabilities
 
 - FastAPI backend and browser UI.
-- UTF-8 TXT/Markdown and DOCX screenplay import, preserving Telugu Unicode.
-- Parser for uppercase Latin cues, Telugu-script cues, inline `NAME: dialogue`, scene headings, V.O./O.S. cues, parentheticals and action narration.
-- Manual character gender selection; the app does not guess gender from names.
-- Ten Mithi Edge synthetic voices, with five male and five female choices.
-- Each voice supports both English and Telugu; characters retain their selected voice mapping throughout the screenplay.
-- Voice preview, separate voice assignment for English and Telugu, and WAV playback/download.
-- Optional action narration, configurable pauses and chunked long-dialogue rendering.
-- Local SQLite pronunciation overrides and optional Wiktionary/Wiktextract import tool.
-- No hosted TTS account or usage charges.
+- UTF-8 TXT/Markdown and DOCX screenplay import, including Telugu Unicode.
+- Screenplay parsing for scene headings, uppercase and Telugu speaker cues, inline `NAME: dialogue`, V.O./O.S. cues, parentheticals and action narration.
+- Ten Mithi v1 Edge synthetic voices; five male and five female; English and Telugu.
+- Per-character voice assignments, voice previews, pronunciation dictionary and WAV rendering.
+- **Character Lab:** submit original realistic character portrait jobs from a written brief; choose 2–4 candidate designs; check job progress; view candidate images; approve one as the character's canonical portrait.
+- Durable character-design job metadata and private image assets in Cloud Storage, with Pub/Sub dispatch to a separate GPU worker.
+- Bearer-token authentication between the API and a private Mithi speech worker.
+- Dockerfiles for the API, CPU speech worker and CUDA GPU character worker.
+- GCP foundation bootstrap for the private bucket, Pub/Sub topic/subscription and separate API/GPU service accounts.
 
-## Hardware and speech model
+The GCP Character Lab is implemented in code, but it requires the GCP infrastructure to be provisioned and the GPU worker container to be running. GitHub commits do not create cloud resources in your project.
 
-### Local CPU model
+## GCP cinematic direction
 
-The integrated model is **[Oomni/Mithi v1 Edge](https://huggingface.co/Oomni/mithi-v1-edge)**. The model card describes a 47.6-million-parameter model with 39 MB of quantized weights, 24 kHz mono output, ten voices and CPU inference support for laptops and devices without a GPU. Apache-2.0 licensing applies to Mithi; keep the upstream credits and review component/package licenses when redistributing.
+The selected model stack is:
 
-The model is deliberately configured to use **CPU only**. Your NVIDIA GeForce MX250 is not used for speech inference, so its 2 GB of VRAM is not a blocker. CPU speed depends on your processor and available system RAM; a short scene is the first performance test. Mithi's stated limitations include flatter emotional intonation than larger models, occasional pronunciation errors for rare names and loanwords, sentence-by-sentence long-text handling, and no published human listening evaluation. Do not assume it is film-ready until you listen to your own Telugu and English outputs.
+| Purpose | Model | State |
+|---|---|---|
+| Original realistic human character portraits | [FLUX.1 schnell](https://huggingface.co/black-forest-labs/FLUX.1-schnell) | Character worker implemented |
+| Cinematic environment and scene video | [Wan 2.2 TI2V-5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B) | Planned; video worker not implemented |
+| Talking-character facial/body animation | [EchoMimicV3-Flash](https://github.com/antgroup/echomimic_v3) | Planned; Telugu audio validation still required |
+| English and Telugu speech | [Mithi v1 Edge](https://huggingface.co/Oomni/mithi-v1-edge) | Existing WAV narration integration |
 
-Model reference: https://huggingface.co/Oomni/mithi-v1-edge
+The model cards/repositories publish Apache-2.0 terms for these selected models. Review model and dependency licences again before redistribution or commercial production. Wan 2.2's documented single-GPU 720p pipeline calls for at least 24 GB VRAM; EchoMimicV3-Flash lists a 12 GB target. FLUX.1 schnell is the portrait model selected for the first GPU worker. These are reference configurations, not an assertion that every pipeline has already passed StudioVoice end-to-end testing.
 
-## One-time installation on Windows
+**Telugu lip-sync is an explicit acceptance gate.** EchoMimic's public examples show English and Chinese audio encoders, so Telugu animation must be tested with actual Mithi Telugu WAVs. It will not be marked production-ready unless phoneme coverage, mouth timing and visual quality pass review.
 
-Use Python 3.11 or 3.12. Keep this repository folder on a drive with several GB of free space for Python packages and the model runtime.
+## GCP architecture
 
-1. Double-click `install-local-tts.bat`.
-2. The installer creates the `.venv`, installs CPU-only PyTorch and Mithi's dependencies, downloads the English normalisation data and downloads the Mithi Edge model files into `models/mithi-v1-edge`.
-3. Wait for the message that the local CPU speech engine installation completed.
+- **API + browser UI:** CPU Cloud Run service.
+- **Speech:** private CPU Mithi worker, reached through `STUDIOVOICE_TTS_URL`.
+- **Character generation:** private GPU Compute Engine worker consuming Pub/Sub jobs.
+- **Queue:** Pub/Sub.
+- **Assets and durable job state:** private Cloud Storage bucket.
+- **Authentication:** separate service accounts, IAM roles and a shared Secret Manager bearer token for the speech worker.
 
-The model weights are not committed to Git. They are downloaded once to your computer and ignored by Git.
+For the first production-style deployment, a G4 Compute Engine GPU with NVIDIA RTX PRO 6000 (96 GB) is preferred for headroom. G2 with NVIDIA L4 (24 GB) is a cost-conscious minimum and requires memory offload for the planned video stack. Google has listed G4 capacity options in Mumbai/Delhi zones and L4 options in India, but a region/zone listing does not guarantee current quota or capacity. Check the project before provisioning. GPU VMs are billed while running; they are not an always-free resource. See [Google Cloud GPU documentation](https://cloud.google.com/compute/docs/gpus) and [GPU regions/zones](https://cloud.google.com/compute/docs/regions-zones/gpu-regions-zones).
 
-## Start StudioVoice
+## Deploy the GCP foundation
 
-Every time you want to generate audio:
+Read [deploy/gcp/README.md](deploy/gcp/README.md) for full build and deployment instructions. Start with:
 
-1. Double-click **`start-local-tts.bat`**. Keep its terminal open. It loads Mithi on CPU and listens only on `127.0.0.1:8080`.
-2. Double-click **`start.bat`** in a second terminal. This starts StudioVoice at `http://127.0.0.1:8000`.
-3. Open the browser UI and wait for the status to say **Local speech engine ready**.
-4. Import or paste your English screenplay, parse it, select each character's gender and assign voices.
-5. Generate English WAV. Change the output language to Telugu, assign Telugu voices, and use your Telugu adaptation to generate Telugu WAV.
+```bash
+export GCP_PROJECT_ID="your-project-id"
+export GCP_REGION="asia-south1"
+export STUDIOVOICE_GCS_BUCKET="studiovoice-media-unique-suffix"
+export STUDIOVOICE_MEDIA_TOPIC="studiovoice-media-jobs"
+export STUDIOVOICE_MEDIA_SUBSCRIPTION="studiovoice-media-worker"
 
-The speech server is restricted to localhost. Do not change it to listen on public interfaces or expose it to your network.
-
-## Recommended voice assignments
-
-| Character type | Suggested voice |
-|---|---|
-| Male lead | Siddhant |
-| Second male character | Anirban |
-| Third male character | Nakul |
-| Female lead | Vaidehi |
-| Second female character | Ahana |
-| Narrator | Vasant or Malini, depending on chosen gender |
-
-These are distinct voice IDs, not guarantees of particular acting styles. Listen to the voice previews and choose the cast before rendering a long script.
-
-## Test the local engine
-
-After both terminals are running, execute:
-
-```powershell
-.venv\Scripts\python.exe tools\smoke_test_local_tts.py
+gcloud auth login
+gcloud config set project "$GCP_PROJECT_ID"
+bash deploy/gcp/bootstrap.sh
 ```
 
-The test generates a short two-character scene in both languages through the actual StudioVoice API, downloads the two completed WAV files, and checks the format, duration and non-empty samples. It stores the audio under `generated/acceptance/`.
+The bootstrap script creates:
+- private Cloud Storage bucket with uniform access and public access prevention;
+- Pub/Sub media topic and GPU-worker subscription;
+- separate API and GPU-worker service accounts;
+- required storage and messaging IAM bindings.
 
-Listen to:
-- `studiovoice-english-character-scene.wav`
-- `studiovoice-telugu-character-scene.wav`
+Then build and deploy the containers as described in [the GCP deployment guide](deploy/gcp/README.md):
 
-Then try the test screenplay pack and finally a short scene from your own screenplay. Check Telugu diction, names, punctuation, pacing, voice distinction and whether every dialogue line is present.
+- Root `Dockerfile` — FastAPI/browser API.
+- `workers/speech/Dockerfile` — Mithi v1 Edge CPU speech worker.
+- `workers/gpu/Dockerfile` — CUDA + FLUX.1 schnell character worker.
 
-## Troubleshooting
+Do not expose speech/GPU worker ports or the media bucket publicly. Deploy the API behind an authenticated entry point. Provide its service account with Storage/Pub/Sub permissions and give the GPU service account the subscriber/storage permissions described in the guide.
 
-- **"Cannot reach local StudioVoice TTS server":** Start `start-local-tts.bat` first and keep its terminal open. Confirm `http://127.0.0.1:8080/health` returns JSON with `"ready": true`.
-- **Model files missing:** Run `install-local-tts.bat` again.
-- **Out of memory / slow generation:** Close memory-heavy apps, use CPU-only mode (already the default), and render a short scene first. Mithi is small, but PyTorch and its text-processing dependencies use additional RAM.
-- **Voice not found:** Choose one of the ten voices listed in the UI.
-- **Name pronunciation is wrong:** Add a pronunciation override in the dictionary and rerender the scene.
+## Character Lab API
 
-## API
+- `POST /api/characters/design` — submit a character name, written appearance brief and candidate count.
+- `GET /api/media-jobs/{job_id}` — retrieve durable job status and progress.
+- `GET /api/media-jobs/{job_id}/assets/{asset_index}` — read a candidate image through the API from the private bucket.
+- `POST /api/characters/design/{job_id}/approve` — save the selected portrait as the canonical character reference.
 
-- `GET /api/health` — StudioVoice and local engine readiness.
-- `POST /api/import-script` — import TXT, Markdown or DOCX.
-- `POST /api/parse` — parse screenplay text.
-- `GET /api/voices?language=en|te&gender=male|female` — list local voices.
-- `POST /api/voices/preview` — create a short voice sample.
-- `POST /api/render` — render and stitch the screenplay into WAV.
-- `GET /api/audio/{job_id}` — retrieve generated WAV.
-- `GET /api/lexicon`, `POST /api/lexicon`, `DELETE /api/lexicon` — manage local pronunciation overrides.
+Required API environment:
+- `GOOGLE_CLOUD_PROJECT`
+- `STUDIOVOICE_GCS_BUCKET`
+- `STUDIOVOICE_MEDIA_TOPIC`
 
-## Automated testing
+GPU worker environment:
+- `GOOGLE_CLOUD_PROJECT`
+- `STUDIOVOICE_GCS_BUCKET`
+- `STUDIOVOICE_MEDIA_SUBSCRIPTION`
+- `HF_TOKEN` only when model repository access requires it.
 
-Run from the repository root:
+Speech API environment:
+- `STUDIOVOICE_TTS_URL` (private speech-worker URL)
+- `STUDIOVOICE_TTS_TOKEN` (shared secret from Secret Manager)
 
-```powershell
-.venv\Scripts\python.exe -m pytest -q
-.venv\Scripts\python.exe -m compileall -q backend tools
+## Speech and narration
+
+Mithi v1 Edge provides ten named synthetic voices and supports English and Telugu. The API expects mono signed 16-bit 24 kHz PCM from the speech service and wraps it as WAV for the existing screenplay renderer. The service runs as a separate CPU worker on GCP; no NVIDIA GPU is required for Mithi inference.
+
+The narration renderer does not translate scripts. Supply the English screenplay for English speech and the Telugu adaptation for Telugu speech. Telugu names, coastal Andhra diction, timing and emotional delivery must be reviewed with actual sample output before film use.
+
+## Local development
+
+Local Windows scripts are retained for development and regression testing only; they are not the target production architecture. For a local TTS test:
+1. Run `install-local-tts.bat` once.
+2. Run `start-local-tts.bat`.
+3. Run `start.bat` in a second terminal.
+
+## Tests
+
+```bash
+python -m pip install -r backend/requirements.txt
+python -m pytest -q
+python -m compileall -q backend tools workers
 node --check frontend/app.js
+bash -n deploy/gcp/bootstrap.sh
 ```
 
-The CI suite mocks actual model inference; it verifies parser logic, voice assignment, API behavior, PCM/WAV conversion and error handling. The separate local acceptance script performs real inference on your computer. Automated tests cannot assess whether a voice sounds natural or whether coastal Andhra pronunciation is correct.
+CI runs the automated suite on Python 3.11 and 3.12. It mocks model inference and GCP services; it does not test actual FLUX generation, Cloud IAM, GCP provisioning, audio listening quality or Telugu lip-sync. Those require acceptance tests in the target GCP project.
 
-## What this app does not do
+## Roadmap still to implement
 
-- It does not translate English to Telugu or Telugu to English. Supply the screenplay in the language you want synthesized.
-- It does not create custom voice clones or train a new speech model.
-- It currently exports WAV, not MP3.
-- Synthetic voices are not actors. The compact CPU model trades some expressive nuance for low hardware requirements.
+- Wan 2.2 cinematic scene generation and storyboard-to-shot planning.
+- EchoMimicV3 talking-character animation with verified English and Telugu audio alignment.
+- Character wardrobe/expression/pose sheets and stronger identity consistency across shots.
+- Scene/timeline editor, shot ordering, transitions, subtitles, ambience and Foley.
+- FFmpeg scene composition and final H.264/AAC MP4 export.
+- Project persistence, revisions, resumable render jobs and cancellation.
 
-## Licenses and privacy
-
-Mithi Edge is published under Apache-2.0. The runtime dependencies retain their own licenses; review these before commercial redistribution. Keep scripts and generated audio private. Voice cloning is not part of this application.
+See [docs/GCP_VIDEO_CHARACTER_PIPELINE.md](docs/GCP_VIDEO_CHARACTER_PIPELINE.md) for the full architecture, model decisions and acceptance criteria.
