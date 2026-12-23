@@ -32,21 +32,22 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def build_prompt(character: dict[str, Any]) -> str:
+def build_prompt(character: dict[str, Any], visual_style: str = "realistic") -> str:
     name = str(character.get("name", "Original Character")).strip()
     description = str(character.get("description", "")).strip()
+    style_prompts = {
+        "realistic": "Photorealistic live-action human casting portrait, realistic anatomy and skin texture, natural eyes, individual hair strands, believable wardrobe materials, cinematic 85mm portrait photography, restrained professional film lighting, shallow depth of field and sophisticated feature-film color grading.",
+        "3d": "Premium 3D animated feature-film human character, expressive stylized anatomy, sculpted face, detailed physically based skin, hair and fabric shaders, cinematic global illumination, expressive eyes and polished studio animation quality.",
+        "2d": "Original 2D hand-illustrated animated human character, refined character-design artwork, expressive linework, painterly shading, carefully designed color palette and wardrobe, high-end theatrical animation production art, clean silhouette and readable facial features.",
+    }
+    style = style_prompts.get(visual_style, style_prompts["realistic"])
     return (
-        "Create an original fictional human character for a serious live-action feature film. "
-        "Photorealistic cinematic casting portrait, head and shoulders, looking slightly toward camera, "
-        "natural human anatomy and realistic skin texture with subtle pores, detailed natural eyes, "
-        "authentic hair strands, believable wardrobe materials, expressive but neutral face, "
-        "professional cinema lighting, soft key light and restrained rim light, 85mm portrait lens, "
-        "shallow depth of field, carefully composed film still, sophisticated color grading, "
-        "high-end cinematography, no text, no watermark, no logos. "
+        "Design an original fictional human character for a feature-film screenplay. "
+        + style + " Head-and-shoulders portrait, neutral but emotionally expressive face, "
+        "looking slightly toward camera, clear facial features, no text, no watermark, no logos. "
         f"Character name for internal reference: {name}. "
         f"Character design brief: {description}. "
-        "The character must be a newly invented person, not an imitation of an actor, celebrity, "
-        "public figure, or existing copyrighted character."
+        "Invent a new person; do not imitate an actor, celebrity, public figure or existing copyrighted character."
     )
 
 
