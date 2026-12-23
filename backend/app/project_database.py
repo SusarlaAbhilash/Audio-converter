@@ -361,6 +361,8 @@ def complete_shot_checkpoint(
         job = job_snapshot.to_dict() or {}
         if shot.get("status") == "completed":
             return {"newly_completed": False, "job": job}
+        if job.get("status") in {"failed", "cancelled"}:
+            return {"newly_completed": False, "job": job, "terminal": True}
         if worker_id and shot.get("lease_owner") != worker_id:
             return {"newly_completed": False, "job": job, "lease_lost": True}
         if job.get("cancel_requested"):
