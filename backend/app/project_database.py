@@ -115,7 +115,11 @@ def delete_project(uid: str, project_id: str) -> None:
     if not snapshot.exists:
         raise DatabaseError("Project was not found.")
     # Delete nested documents explicitly; Firestore does not cascade deletes.
-    for collection_name in ("media", "characters", "uploadSessions", "renderJobs"):
+    for media_doc in ref.collection("media").stream():
+        for text_doc in media_doc.reference.collection("scriptChunks").stream():
+            text_doc.reference.delete()
+        media_doc.reference.delete()
+    for collection_name in ("characters", "uploadSessions", "renderJobs", "scriptChunks"):
         for doc in ref.collection(collection_name).stream():
             doc.reference.delete()
     for job_snapshot in client().collection(_JOBS).where("owner_uid", "==", _uid(uid)).where(
@@ -137,13 +141,23 @@ def media_ref(uid: str, project_id: str, asset_id: str):
 
 
 def create_media(uid: str, project_id: str, record: dict[str, Any]) -> None:
-    media_ref(uid, project_id, record["asset_id"]).create(record)
-
+    payload = dict(record)
+    script_text = str(payload.pop("script_text", "") or "")
+    ref = media_ref(uid, project_id, record["asset_id"])
+    ref.create(payload)
+    if script_text:
+        _replace_text_chunks(ref.collection("scriptChunks"), [
+            script_text[i:i + TEXT_CHUNK_CHARS] for i in range(0, len(script_text), TEXT_CHUNK_CHARS)
+        ])
 
 def get_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any] | None:
-    snap = media_ref(uid, project_id, asset_id).get()
-    return snap.to_dict() if snap.exists else None
-
+    ref = media_ref(uid, project_id, asset_id)
+    snap = ref.get()
+    if not snap.exists:
+        return None
+    document = snap.to_dict() or {}
+    document["script_text"] = _read_text_chunks(ref.collection("scriptChunks"))
+    return document
 
 def list_media(uid: str, project_id: str, media_type: str | None = None) -> list[dict[str, Any]]:
     query = project_ref(uid, project_id).collection("media")
@@ -152,11 +166,11 @@ def list_media(uid: str, project_id: str, media_type: str | None = None) -> list
     result = [doc.to_dict() for doc in query.stream()]
     return sorted(result, key=lambda item: item.get("created_at", ""), reverse=True)
 
-
 def delete_media(uid: str, project_id: str, asset_id: str) -> None:
-    media_ref(uid, project_id, asset_id).delete()
-
-
+    ref = media_ref(uid, project_id, asset_id)
+    for doc in ref.collection("scriptChunks").stream():
+        doc.reference.delete()
+    ref.delete()
 def save_character(uid: str, project_id: str, character: dict[str, Any]) -> None:
     ref = project_ref(uid, project_id).collection("characters").document(_id(character["character_id"], "character ID"))
     ref.set({**character, "updated_at": now()})
