@@ -54,3 +54,48 @@ def test_renderer_does_not_add_pause_after_final_speech_segment():
     )
     with wave.open(io.BytesIO(result), "rb") as wav:
         assert wav.getnframes() == 2400
+
+
+def test_long_dialogue_is_chunked_below_maya_request_limit():
+    from backend.app.renderer import MAX_TTS_CHARS, split_for_tts
+
+    class RecordingEngine(FakeEngine):
+        def synthesize(self, text, language, voice):
+            assert len(text) <= MAX_TTS_CHARS
+            return super().synthesize(text, language, voice)
+
+    long_text = ("Karthik looks at the signal. " * 400)
+    chunks = split_for_tts(long_text)
+    assert len(chunks) > 1
+    assert all(0 < len(chunk) <= MAX_TTS_CHARS for chunk in chunks)
+    assert " ".join(chunks).replace("  ", " ") == long_text.strip().replace("  ", " ")
+
+    parsed = {"segments": [{"kind": "dialogue", "speaker": "KARTHIK", "text": long_text}]}
+    engine = RecordingEngine()
+    output = render_screenplay(
+        parsed,
+        {"KARTHIK": {"voices": {"en": "Siddhant"}}},
+        "en",
+        engine,
+        pause_ms=0,
+    )
+    assert len(engine.calls) == len(chunks)
+    assert all(call[1:] == ("en", "Siddhant") for call in engine.calls)
+    with wave.open(io.BytesIO(output), "rb") as wav:
+        expected_frames = len(chunks) * 2400 + (len(chunks) - 1) * 2400
+        assert wav.getnframes() == expected_frames
+
+
+def test_split_for_tts_handles_unbroken_long_tokens():
+    from backend.app.renderer import split_for_tts
+    chunks = split_for_tts("x" * 9000)
+    assert [len(chunk) for chunk in chunks] == [3800, 3800, 1400]
+    assert "".join(chunks) == "x" * 9000
+
+
+def test_split_for_tts_keeps_telugu_script_content():
+    from backend.app.renderer import split_for_tts
+    text = "నమస్కారం. " * 800
+    chunks = split_for_tts(text)
+    assert all(len(chunk) <= 3800 for chunk in chunks)
+    assert " ".join(chunks).replace("  ", " ") == text.strip().replace("  ", " ")
