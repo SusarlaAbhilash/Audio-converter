@@ -158,3 +158,20 @@ CI runs on Python 3.11 and 3.12. GCP services and model inference are mocked in 
 ## Local development
 
 Windows local TTS scripts remain for development/regression. GCP is the intended production runtime; the browser does not execute the AI models.
+
+
+## Dual-track spatial audio export — Conventional Cinema
+
+Every completed movie MP4 now carries two separately selectable audio programmes:
+- **AC-3 5.1 surround, 48 kHz, 640 kbps** (default track).
+- **AC-3 stereo 2.0, 48 kHz, 224 kbps** (compatibility track). 244 kbps is not an available standard AC-3 encoder rate; 224 kbps is the adjacent supported rate.
+
+The CPU mixer uses FFmpeg and NumPy; no AI model or NVIDIA GPU is used. It creates PCM masters and encodes them into the MP4. The final assembler verifies that exactly two AC-3 audio streams exist, with six and two channels at the expected rates and bitrates, before saving the movie to the Video Library.
+
+The production panel accepts audio-library assets as cue sources. Each cue can be positioned at front centre, rear surround, rear-left or rear-right, or moved left-to-right / right-to-left across the horizontal sound field. Mono dialogue and effects are spatialised using equal-power panning. Stereo music beds preserve their stereo image. A diffuse ambience preset spreads mono ambience across the front and surround speakers. Optional timing, duration and gain controls are saved in the production job.
+
+**Use genuine audio files:** dialogue, music, Foley and ambience are sourced from user-uploaded or user-generated Audio Library files. The mixer positions and mixes those files; it does not invent sound effects. Ensure every uploaded source is licensed for the intended use.
+
+**5.1 height limitation:** 5.1 has five ear-level channels plus LFE; it has no overhead/height channel. Rain can be spread through the surrounds to create an enveloping horizontal ambience, but true overhead placement requires an Atmos/height-channel master (for example 5.1.2) or a separately rendered binaural headphone mix. This 5.1 export does not claim Atmos or Dolby certification.
+
+For a file with both tracks, use a player with an audio-track selector (for example VLC or a compatible television/media player). Some browser-native video players do not expose audio-track selection, even though both tracks are present in the MP4.
