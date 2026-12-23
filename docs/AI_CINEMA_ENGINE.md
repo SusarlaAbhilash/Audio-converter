@@ -7,7 +7,7 @@ The movie creation workspace presents two independent options:
 1. **Conventional Cinema** (default): deterministic 2D/2.5D assets or Blender Cycles 3D.
 2. **AI Cinema Engine**: Wan 2.2 TI2V-5B per-shot text/image-to-video generation with saved character references, audio dialogue, subtitles and the shared multi-scene movie assembler.
 
-The selected value continues to use the existing `engine=conventional|ai` API contract. The job records its engine and the two worker subscriptions route work independently. The Conventional worker ignores AI jobs; the GPU video worker handles AI production shots and AI assembly.
+Accepted movie jobs are durable server-side jobs. The browser only submits and observes them; tab close, app switching, phone backgrounding and sign-out do not cancel a job. No browser lifecycle event requests cancellation. Only the authenticated project owner can request cancellation through the explicit Cancel action. The selected value continues to use the existing `engine=conventional|ai` API contract. The job records its engine and the two worker subscriptions route work independently. The Conventional worker ignores AI jobs; the GPU video worker handles AI production shots and AI assembly.
 
 ## AI movie workflow
 
@@ -18,9 +18,9 @@ The selected value continues to use the existing `engine=conventional|ai` API co
 5. The GPU worker builds a cinematic prompt from visual style, scene heading, shot direction, delivery, dialogue and relevant saved character-bible descriptions. It chooses the speaking character's approved reference image first, then a matched reference, then a project fallback.
 6. The seed is derived from job ID, scene ID and shot ID. A retry therefore uses the same seed rather than generating a different random seed.
 7. For dialogue and narration, the worker resolves the saved English/Telugu Audio Studio voice assignment and calls the authenticated private Mithi TTS service. The returned WAV is saved as a durable per-shot Cloud Storage checkpoint before visual generation. If the shot is retried, the stored WAV is reused.
-8. Wan 2.2 generates the visual clip. The worker writes the clip to the private temporary production prefix and advances the ordered shot pointer.
-9. After every shot is complete, the shared assembler downloads shot clips in screenplay order, writes subtitle cues, adds any selected music/soundtrack and the per-shot speech WAVs at their recorded timeline positions, and creates the final MP4 with AC-3 5.1 and stereo 2.0 audio tracks.
-10. The final media record is committed to the user's Video Library before temporary shot and dialogue artifacts are deleted.
+8. Wan 2.2 generates the visual clip. The worker writes a retry checkpoint to the private temporary production prefix and advances the ordered shot pointer.
+9. After every shot is complete, the shared assembler saves each rendered shot MP4 as a permanent Video Library item and each generated per-shot speech WAV as an Audio Library item with screenplay text, speaker and timing metadata. It creates one timed subtitle track per selected language, adds selected music/soundtrack and per-shot speech at their timeline positions, and creates the final MP4 with AC-3 5.1 and stereo 2.0 audio tracks.
+10. The final media record and permanent source assets are committed to the user's project libraries before temporary shot and dialogue checkpoints are deleted.
 
 ## Supported generation contract
 
@@ -32,7 +32,7 @@ The selected value continues to use the existing `engine=conventional|ai` API co
 - Visual styles: realistic, 3D animated and 2D illustrated prompt profiles.
 - Audio: Mithi English/Telugu synthesized WAV per dialogue/narration shot, plus optional project soundtrack/cues.
 - Final audio: AC-3 5.1 (48 kHz, 640 kbps) and AC-3 stereo 2.0 (48 kHz, 224 kbps).
-- Subtitles: MP4 `mov_text` subtitles from dialogue/narration text, timed from the shot/audio cue.
+- Subtitles: English and Telugu selected by default, plus optional selection of any of India's 22 scheduled languages. Each selected language gets its own translated, switchable MP4 `mov_text` track, timed to dialogue/narration cues.
 - Recovery: shot lease, stable seed, saved WAV, video checkpoint, bounded retry and stale-job recovery.
 
 ## GPU and storage requirements
@@ -53,6 +53,8 @@ For an AI production containing dialogue or narration, the GPU worker needs:
 
 The API rejects an AI production before queuing if a required English/Telugu voice is missing or invalid. The GPU worker also fails clearly if the private TTS URL/token is unavailable. Do not make the speech service public.
 
+Audio Studio's full-screenplay WAV render also uses a durable Firestore/Pub/Sub task on the private speech worker. It is independent of the browser request and supports progress, retries, worker-heartbeat recovery and explicit owner cancellation. Its completed WAV and attached screenplay text are saved in the Audio Library.
+
 The branch does not deploy Cloud Run, change Astra Nginx/TTS, or create a GPU VM. Those are deployment tasks and remain held separately.
 
 ## What is and is not complete
@@ -61,7 +63,8 @@ Implemented in source:
 - Two-choice movie engine selector, with Conventional Cinema as the default.
 - AI job/shot pipeline using Wan 2.2, character references, scene/character prompt context and stable shot seeds.
 - English/Telugu speech assignment validation and per-shot Mithi WAV synthesis.
-- Durable dialogue WAV and visual clip checkpoints.
+- Durable Audio Studio queue job handling with manual cancellation, progress, retries and worker-heartbeat recovery.
+- Permanent Video Library shot MP4s, Audio Library AI dialogue WAVs and Audio Studio screenplay WAVs with attached script text.
 - Global timeline offsets, subtitle cues, 5.1/stereo dialogue mixing and shared final multi-scene MP4 assembly.
 - GPU VRAM and persistent model-disk preflight checks.
 - Unit tests for seeds, language selection, voice resolution, reference selection, prompt context and a 92-scene/30-character storyboard scale fixture.
