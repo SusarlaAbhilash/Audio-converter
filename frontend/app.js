@@ -832,7 +832,7 @@ function productionCard(job) {
   storyboardButton.textContent = "View storyboard / shot status";
   storyboardButton.addEventListener("click", () => toggleProductionStoryboard(job.job_id, card, storyboardButton));
   actions.append(storyboardButton);
-  if (job.status === "queued" || job.status === "processing") {
+  if ((job.status === "queued" || job.status === "processing") && job.current_stage !== "assembling") {
     const cancel = document.createElement("button");
     cancel.className = "danger-button";
     cancel.type = "button";
