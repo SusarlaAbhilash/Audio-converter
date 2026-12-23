@@ -28,7 +28,7 @@ document.getElementById('sampleBtn').addEventListener('click', () => { input.val
 document.getElementById('scriptFile').addEventListener('change', importScriptFile);
 document.getElementById('parseBtn').addEventListener('click', parseScript);
 document.getElementById('renderBtn').addEventListener('click', renderAudio);
-document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);
+document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);\ndocument.getElementById('characterDesignForm').addEventListener('submit', submitCharacterDesign);
 
 async function api(url, options={}) {
   const response = await fetch(url, options);
@@ -44,9 +44,9 @@ async function checkHealth() {
     const label = document.getElementById('statusText');
     const notice = document.getElementById('engineNotice');
     dot.classList.toggle('ready', h.tts_available);
-    label.textContent = h.tts_available ? 'Local speech engine ready' : 'Local app ready · speech model offline';
+    label.textContent = h.tts_available ? 'GCP speech service ready' : 'Speech service unavailable';
     notice.hidden = h.tts_available;
-    if (!h.tts_available) notice.innerHTML = '<strong>Speech model server is not running.</strong> Parsing and voice assignment work locally. Run install-local-tts.bat once, then start start-local-tts.bat and keep its terminal open before rendering audio.';
+    if (!h.tts_available) notice.innerHTML = '<strong>GCP speech worker is not reachable.</strong> Check that the private Mithi service is running and STUDIOVOICE_TTS_URL points to its internal address.';
   } catch (error) {
     document.getElementById('statusText').textContent = 'Backend unavailable';
   }
@@ -230,3 +230,99 @@ async function savePronunciation(event){event.preventDefault();
   catch(error){showStatus(error.message,true);}
 }
 restoreLocalState();checkHealth();setInterval(checkHealth,10000);loadLexicon();
+
+
+async function submitCharacterDesign(event) {
+  event.preventDefault();
+  const button = document.getElementById('characterGenerateBtn');
+  const status = document.getElementById('characterDesignStatus');
+  const results = document.getElementById('characterDesignResults');
+  const payload = {
+    name: document.getElementById('characterName').value.trim(),
+    description: document.getElementById('characterDescription').value.trim(),
+    candidate_count: Number(document.getElementById('characterCandidateCount').value),
+    project_id: 'default'
+  };
+  if (payload.description.length < 20) {
+    status.textContent = 'Please provide at least 20 characters describing the character appearance.';
+    status.classList.add('error');
+    return;
+  }
+  button.disabled = true;
+  results.replaceChildren();
+  status.classList.remove('error');
+  status.textContent = 'Submitting character design to the private GCP GPU worker…';
+  try {
+    const job = await api('/api/characters/design', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    status.textContent = 'Character design queued. The GPU worker will generate original cinematic portraits.';
+    await watchCharacterDesign(job.job_id, button, status, results);
+  } catch (error) {
+    status.textContent = error.message;
+    status.classList.add('error');
+    button.disabled = false;
+  }
+}
+
+async function watchCharacterDesign(jobId, button, status, results) {
+  let attempts = 0;
+  const maxAttempts = 720;
+  const poll = async () => {
+    attempts += 1;
+    try {
+      const job = await api(`/api/media-jobs/${encodeURIComponent(jobId)}`);
+      const progress = Number(job.progress || 0);
+      if (job.status === 'queued' || job.status === 'processing') {
+        status.textContent = `Generating ${job.character?.name || 'character'} · ${progress}% · GCP GPU worker`;
+        if (attempts < maxAttempts) window.setTimeout(poll, 5000);
+        else {
+          status.textContent = 'This render is taking longer than the browser session. The job continues on GCP; use the job ID to check status later: ' + jobId;
+          button.disabled = false;
+        }
+        return;
+      }
+      if (job.status === 'completed') {
+        status.textContent = `Generated ${job.assets.length} original design candidates for ${job.character?.name || 'the character'}.`;
+        renderCharacterCandidates(job, results);
+      } else {
+        status.textContent = job.error || 'The GPU worker could not complete this character design.';
+        status.classList.add('error');
+      }
+      button.disabled = false;
+    } catch (error) {
+      if (attempts < maxAttempts) {
+        status.textContent = 'Checking GCP render status… ' + error.message;
+        window.setTimeout(poll, 8000);
+      } else {
+        status.textContent = 'Could not retrieve the render status. Job ID: ' + jobId;
+        status.classList.add('error');
+        button.disabled = false;
+      }
+    }
+  };
+  await poll();
+}
+
+function renderCharacterCandidates(job, target) {
+  target.replaceChildren();
+  job.assets.forEach((asset, index) => {
+    const card = document.createElement('article');
+    card.className = 'character-candidate';
+    const image = document.createElement('img');
+    image.loading = 'lazy';
+    image.alt = `${job.character?.name || 'Character'} — ${asset.name || 'Design'}`;
+    image.src = `/api/media-jobs/${encodeURIComponent(job.job_id)}/assets/${index}`;
+    const details = document.createElement('div');
+    details.className = 'character-candidate-details';
+    const title = document.createElement('strong');
+    title.textContent = asset.name || `Candidate ${index + 1}`;
+    const meta = document.createElement('span');
+    meta.textContent = `${asset.width || 1024} × ${asset.height || 1024} · Original cinematic portrait`;
+    details.append(title, meta);
+    card.append(image, details);
+    target.append(card);
+  });
+}
