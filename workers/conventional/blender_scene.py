@@ -426,9 +426,15 @@ def add_environment(scene, background_image=None):
         bus_body = material("Bus_Paint", (0.62, 0.18, 0.055), 0.42, metallic=0.12)
         bus_glass = material("Bus_Windows", (0.025, 0.12, 0.18), 0.2, metallic=0.22)
         rubber = material("Bus_Tires", (0.025, 0.028, 0.032), 0.86)
-        cube("Bus_Body", (4.0, 1.2, 1.55), (5.5, 1.75, 2.25), bus_body, 0.22)
-        cube("Bus_Windows", (4.0, 0.285, 2.02), (4.75, 0.045, 0.82), bus_glass, 0.045)
-        for wheel_x in (2.2, 5.7):
+        bpy.ops.object.empty_add(type="PLAIN_AXES", location=(0, 0, 0))
+        bus_root = bpy.context.object
+        bus_root.name = "Animated_Bus_Root"
+        bus_parts = [
+            cube("Bus_Body", (0.0, 1.2, 1.55), (5.5, 1.75, 2.25), bus_body, 0.22),
+            cube("Bus_Windows", (0.0, 0.285, 2.02), (4.75, 0.045, 0.82), bus_glass, 0.045),
+        ]
+        wheels = []
+        for wheel_x in (-1.75, 1.75):
             bpy.ops.mesh.primitive_torus_add(
                 major_radius=0.33, minor_radius=0.10,
                 location=(wheel_x, 0.22, 0.38), rotation=(math.radians(90), 0, 0),
@@ -436,15 +442,36 @@ def add_environment(scene, background_image=None):
             wheel = bpy.context.object
             wheel.name = "Bus_Wheel"
             wheel.data.materials.append(rubber)
+            wheels.append(wheel)
+        for part in bus_parts + wheels:
+            part.parent = bus_root
+            part.matrix_parent_inverse = bus_root.matrix_world.inverted()
+        total = max(2, bpy.context.scene.frame_end)
+        reverse = "right to left" in context or "moves left" in context
+        bus_root.location.x = 4.5 if reverse else -4.5
+        bus_root.keyframe_insert(data_path="location", frame=1)
+        bus_root.location.x = -4.5 if reverse else 4.5
+        bus_root.keyframe_insert(data_path="location", frame=total)
+        for wheel in wheels:
+            wheel.rotation_mode = "XYZ"
+            wheel.rotation_euler.y = 0.0
+            wheel.keyframe_insert(data_path="rotation_euler", frame=1)
+            wheel.rotation_euler.y = math.tau * 2.0
+            wheel.keyframe_insert(data_path="rotation_euler", frame=total)
 
     if rain:
         rain_mat = material("RainAtmosphere", (0.24, 0.34, 0.44), 0.22, metallic=0.12)
-        # Sparse vertical rain streaks: decorative geometry, not a fluid simulation.
+        # Lightweight animated rain streaks; this is a stylised particle treatment,
+        # not a physically simulated fluid or volumetric weather system.
         rng = random.Random(417)
+        total = max(2, bpy.context.scene.frame_end)
         for _ in range(120):
             x, y, z = rng.uniform(-10, 10), rng.uniform(-2, 8), rng.uniform(1, 8)
             streak = cylinder("RainStreak", (x, y, z), 0.006, 0.16, rain_mat, vertices=6)
             streak.rotation_euler.x = 0.18
+            streak.keyframe_insert(data_path="location", frame=1)
+            streak.location.z -= 1.8
+            streak.keyframe_insert(data_path="location", frame=total)
     return {"night": night, "interior": interior, "rain": rain}
 
 
@@ -489,12 +516,22 @@ def setup_camera(shot, orientation, duration, fps, actor_count):
     end = start.copy()
     end.y += 0.8 if close else 0.45
     end.x += 0.10
+    if "dolly out" in direction or "pull back" in direction:
+        end.y -= 1.2
+    if "tracking left" in direction or "track left" in direction:
+        end.x -= 1.2
+    if "tracking right" in direction or "track right" in direction:
+        end.x += 1.2
+    if "crane up" in direction:
+        end.z += 1.5
+    if "crane down" in direction:
+        end.z -= 1.0
     camera.location = start
     camera.keyframe_insert(data_path="location", frame=1)
     camera.location = end
     camera.keyframe_insert(data_path="location", frame=total)
     target.keyframe_insert(data_path="location", frame=1)
-    target.location.x = 0.05
+    target.location.x = -0.5 if "pan left" in direction else (0.5 if "pan right" in direction else 0.05)
     target.keyframe_insert(data_path="location", frame=total)
     for anim_obj in (camera, target):
         if anim_obj.animation_data and anim_obj.animation_data.action:
