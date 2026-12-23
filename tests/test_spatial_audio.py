@@ -287,11 +287,16 @@ def read_51_rms(path: Path) -> np.ndarray:
 
 def test_rear_voice_and_lfe_send_reach_the_requested_channels(tmp_path: Path):
     voice = make_wav(tmp_path / "rear-voice.wav", seconds=1.0, frequency=180)
+    rumble = make_wav(tmp_path / "low-frequency-rumble.wav", seconds=1.0, frequency=60)
     surround = tmp_path / "rear-voice-51.wav"
     stereo = tmp_path / "rear-voice-stereo.wav"
     render_spatial_audio_mix(
-        [{"source_path": str(voice), "mode": "point", "from_azimuth": 180,
-          "to_azimuth": 180, "gain_db": -3, "lfe_send": 0.8}],
+        [
+            {"source_path": str(voice), "mode": "point", "from_azimuth": 180,
+             "to_azimuth": 180, "gain_db": -3},
+            {"source_path": str(rumble), "mode": "point", "from_azimuth": 0,
+             "to_azimuth": 0, "gain_db": -6, "lfe_send": 0.8},
+        ],
         1.0, surround, stereo, tmp_path / "rear-work", chunk_seconds=1,
     )
     rms = read_51_rms(surround)
