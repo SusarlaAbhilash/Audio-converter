@@ -17,6 +17,7 @@ JOB_PREFIX = "studiovoice/jobs/"
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID")
 BUCKET_NAME = os.environ.get("STUDIOVOICE_GCS_BUCKET", "")
 TOPIC_NAME = os.environ.get("STUDIOVOICE_MEDIA_TOPIC", "studiovoice-media-jobs")
+from . import project_database
 
 
 class MediaJobError(RuntimeError):
@@ -98,6 +99,8 @@ def submit_character_design(
     }
     blob = None
     try:
+        if project_database.enabled():
+            project_database.create_job(document)
         storage_client = _storage_client()
         bucket = storage_client.bucket(bucket_name)
         blob = _job_blob(bucket, job_id)
@@ -133,6 +136,11 @@ def submit_character_design(
 def get_media_job(job_id: str, owner_uid: str | None = None) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise MediaJobError("Invalid media job ID.")
+    if project_database.enabled():
+        document = project_database.get_job(job_id, owner_uid=owner_uid)
+        if not document:
+            raise MediaJobError("Media job was not found.")
+        return document
     _, _, bucket_name = _configuration()
     try:
         blob = _job_blob(_storage_client().bucket(bucket_name), job_id)
@@ -155,6 +163,11 @@ def update_media_job(job_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     allowed = {"status", "progress", "assets", "error", "started_at", "completed_at", "model", "seed", "render"}
     if set(updates) - allowed:
         raise MediaJobError("Media job update contains unsupported fields.")
+    if project_database.enabled():
+        try:
+            return project_database.update_job(job_id, updates)
+        except Exception as exc:
+            raise MediaJobError(f"Could not update database job: {exc}") from exc
     _, _, bucket_name = _configuration()
     try:
         blob = _job_blob(_storage_client().bucket(bucket_name), job_id)
@@ -297,6 +310,8 @@ def submit_video_generation(
     }
     blob = None
     try:
+        if project_database.enabled():
+            project_database.create_job(document)
         blob = _storage_client().bucket(bucket_name).blob(f"{JOB_PREFIX}{job_id}.json")
         blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json",
                                 if_generation_match=0)
