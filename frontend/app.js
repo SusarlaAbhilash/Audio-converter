@@ -659,6 +659,21 @@ async function loadProductionOptions() {
     });
     if ([...audioSelect.options].some((o) => o.value === oldAudio)) audioSelect.value = oldAudio;
 
+    const characterSelect = $("productionCharacterSelect");
+    const oldCharacter = characterSelect.value;
+    characterSelect.replaceChildren();
+    const noCharacter = document.createElement("option");
+    noCharacter.value = "";
+    noCharacter.textContent = "Use only matched speaker references / no primary character";
+    characterSelect.append(noCharacter);
+    (savedCharacters || []).forEach((character) => {
+      const option = document.createElement("option");
+      option.value = character.character_id;
+      option.textContent = character.name + " · " + character.visual_style + " · " + character.asset_source;
+      characterSelect.append(option);
+    });
+    if ([...characterSelect.options].some((o) => o.value === oldCharacter)) characterSelect.value = oldCharacter;
+
     const backgroundSelect = $("productionBackgroundSelect");
     const oldBackground = backgroundSelect.value;
     backgroundSelect.replaceChildren();
@@ -850,6 +865,7 @@ $("startProductionBtn").addEventListener("click", startProduction);
 $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
 $("productionEngine").addEventListener("change", () => {
   const isAI = $("productionEngine").value === "ai";
+  loadProductionOptions();
   $("productionEngineNote").textContent = isAI
     ? "AI Cinema uses Wan 2.2 to generate every storyboard shot. It requires the private GCP GPU worker and a separate persistent model disk (the Wan checkpoint is larger than the 24 GiB boot disk)."
     : "Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.";
