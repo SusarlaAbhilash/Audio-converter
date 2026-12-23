@@ -71,6 +71,7 @@ class ProductionRequest(BaseModel):
     visual_style: str = Field(default="realistic", pattern=r"^(realistic|3d|2d)$")
     shot_duration: int = Field(default=8, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+    subtitle_languages: list[str] = Field(default_factory=lambda: ["en-IN", "te-IN"], min_length=1, max_length=23)
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     audio_cues: list[SpatialAudioCueRequest] = Field(default_factory=list, max_length=80)
     main_audio_azimuth: float = Field(default=0, ge=-180, le=180)
@@ -327,6 +328,7 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             visual_style=request.visual_style,
             shot_duration=request.shot_duration,
             orientation=request.orientation,
+            subtitle_languages=request.subtitle_languages,
             audio_asset_id=request.audio_asset_id,
             audio_cues=[cue.model_dump() for cue in request.audio_cues],
             main_audio_azimuth=request.main_audio_azimuth,
