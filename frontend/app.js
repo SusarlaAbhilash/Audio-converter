@@ -229,4 +229,4 @@ async function savePronunciation(event){event.preventDefault();
   try{await api('/api/lexicon',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({term:document.getElementById('lexTerm').value,language:document.getElementById('lexLanguage').value,spoken_form:document.getElementById('lexSpoken').value})});event.target.reset();loadLexicon();showStatus('Pronunciation saved to the local dictionary.');}
   catch(error){showStatus(error.message,true);}
 }
-restoreLocalState();checkHealth();loadLexicon();
+restoreLocalState();checkHealth();setInterval(checkHealth,10000);loadLexicon();
