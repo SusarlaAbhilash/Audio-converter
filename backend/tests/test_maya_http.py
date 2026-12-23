@@ -23,7 +23,7 @@ def test_maya_client_uses_documented_http_speech_contract(monkeypatch):
 
     def fake_post(url, json, timeout):
         captured.update({"url": url, "json": json, "timeout": timeout})
-        return httpx.Response(200, content=expected_wav)
+        return httpx.Response(200, content=expected_wav, request=httpx.Request('POST', url))
 
     monkeypatch.setattr(httpx, "post", fake_post)
     client = MayaHTTP(base_url="http://127.0.0.1:8080", timeout_seconds=123)
@@ -56,7 +56,7 @@ def test_maya_client_rejects_non_wav_server_response(monkeypatch):
     monkeypatch.setattr(
         httpx,
         "post",
-        lambda *args, **kwargs: httpx.Response(200, content=b"not-a-wav"),
+        lambda *args, **kwargs: httpx.Response(200, content=b"not-a-wav", request=httpx.Request("POST", "http://127.0.0.1:8080/v1/audio/speech")),
     )
     client = MayaHTTP()
     with pytest.raises(ValueError, match="valid WAV"):
