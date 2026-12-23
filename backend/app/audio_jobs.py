@@ -66,7 +66,7 @@ def submit_audio_render(
         config = assignments.get(speaker, {})
         voice_id = (config.get("voices") or {}).get(language) or config.get("voice_id")
         if not voice_id:
-            raise AudioJobError(f"Assign a {language.upper()} voice to {speaker} before rendering.")
+            raise AudioJobError(f"Assign a {language} voice to {speaker} before rendering.")
         voice = get_voice(str(voice_id))
         if not voice:
             raise AudioJobError(f"Unknown voice '{voice_id}' for {speaker}.")
