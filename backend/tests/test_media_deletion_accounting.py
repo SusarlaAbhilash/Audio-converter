@@ -23,7 +23,7 @@ class ChildCollection:
     def __init__(self, documents=None):
         self.documents = list(documents or [])
 
-    def stream(self):
+    def stream(self, transaction=None):
         return [document for document in self.documents if document.data is not None]
 
 
