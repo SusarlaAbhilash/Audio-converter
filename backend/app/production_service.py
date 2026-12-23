@@ -173,7 +173,6 @@ def submit_production(
                 "scene_id": scene["scene_id"],
                 "scene_index": scene["scene_index"],
                 "heading": scene["heading"],
-                "scene_text": scene["scene_text"],
                 "shot_count": scene["shot_count"],
                 "status": "queued",
                 "created_at": now,
