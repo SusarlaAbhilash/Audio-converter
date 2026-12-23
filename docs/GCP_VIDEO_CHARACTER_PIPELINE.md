@@ -153,3 +153,16 @@ This section reflects the implementation present in the repository at the time o
 - GitHub Actions tests Python compilation, backend tests with cloud/model dependencies mocked, frontend JavaScript syntax and deployment shell syntax. They do not execute real FLUX/Wan inference, provision the user's GCP resources or verify real cross-device access, VM restart recovery, object deletion or GPU output quality.
 - The repository's automated tests therefore establish code-level regression coverage only. Real GCP end-to-end acceptance is still required before claiming production readiness.
 
+
+
+## Conventional Cinema — spatial audio delivery
+
+The shared movie assembler builds a six-channel 48 kHz PCM surround master and a two-channel 48 kHz PCM stereo fold-down from user-owned Audio Library cues. It then muxes two switchable AC-3 tracks into MP4: 5.1 at 640 kbps (default), and stereo 2.0 at 224 kbps. A final FFprobe acceptance check rejects the output unless exactly two AC-3 tracks with six/two channels, 48 kHz and the configured bitrates are present.
+
+Sound cues can be mono point sources with a fixed or moving horizontal azimuth, diffuse ambience routed to both surround channels, or stereo beds preserved in front left/right. API requests contain media asset IDs only; the service resolves those IDs against the authenticated user's current project and stores trusted GCS object references in the production job. The worker never accepts a client-supplied arbitrary file path or GCS URI.
+
+The renderer uses FFmpeg and NumPy on the Conventional Cinema CPU worker. It does not need FLUX, Wan or GPU resources. Dialogue, Foley, music and environmental recordings must be supplied as appropriately licensed Audio Library files. The renderer positions/mixes these sources; it does not synthesize real-world recordings.
+
+Standard 5.1 has no height channel. The rain preset creates a diffuse horizontal surround bed, not true overhead sound. True overhead placement needs an Atmos/height-channel format (for example 5.1.2) or a binaural rendering path. The dual AC-3 MP4 is not Dolby-certified, and the stereo AC-3 bitrate is 224 kbps because 244 kbps is not a supported standard encoder rate.
+
+Code-level verification covers mono/stereo cue decoding, rear/left/right panning, left-to-right movement, six/two-channel PCM masters and an MP4 with the two expected AC-3 tracks. Real-cloud deployment and listening acceptance on a calibrated 5.1 speaker system remain required before claiming production-quality surround sound.

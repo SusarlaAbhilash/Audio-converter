@@ -61,6 +61,8 @@ def submit_production(
     shot_duration: int = 8,
     orientation: str = "landscape",
     audio_asset_id: str | None = None,
+    audio_cues: list[dict[str, Any]] | None = None,
+    main_audio_azimuth: float = 0.0,
     character_id: str | None = None,
     background_asset_id: str | None = None,
 ) -> dict[str, Any]:
@@ -87,6 +89,19 @@ def submit_production(
         if audio.get("media_type") != "audio":
             raise ProductionError("The selected soundtrack must be an audio-library item.")
         audio_uri = audio["gs_uri"]
+    if not isinstance(main_audio_azimuth, (int, float)) or not -180 <= float(main_audio_azimuth) <= 180:
+        raise ProductionError("Main audio position must be between -180 and +180 degrees.")
+    prepared_audio_cues = []
+    for cue_index, cue in enumerate(audio_cues or []):
+        cue_asset_id = str(cue.get("asset_id") or "")
+        cue_asset = user_storage.get_media(owner_uid, project_id, cue_asset_id)
+        if cue_asset.get("media_type") != "audio":
+            raise ProductionError(f"Spatial audio cue {cue_index + 1} must reference an audio-library item.")
+        prepared_audio_cues.append({
+            **cue,
+            "asset_id": cue_asset_id,
+            "gs_uri": cue_asset["gs_uri"],
+        })
     character_reference_uri = None
     if character_id:
         character = user_storage.get_character(owner_uid, project_id, character_id)
@@ -150,6 +165,15 @@ def submit_production(
         "orientation": orientation,
         "audio_asset_id": audio_asset_id,
         "audio_uri": audio_uri,
+        "audio_cues": prepared_audio_cues,
+        "main_audio_azimuth": float(main_audio_azimuth),
+        "audio_export": {
+            "container": "mp4",
+            "tracks": [
+                {"codec": "ac3", "channels": 6, "channel_layout": "5.1", "bitrate": 640000, "sample_rate": 48000},
+                {"codec": "ac3", "channels": 2, "channel_layout": "stereo", "bitrate": 224000, "sample_rate": 48000},
+            ],
+        },
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,
         "character_refs": character_refs,

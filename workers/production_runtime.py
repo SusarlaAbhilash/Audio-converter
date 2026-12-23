@@ -1,6 +1,7 @@
 """Shared production clip storage, final MP4 assembly and cleanup."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ from google.cloud import storage
 
 from backend.app import project_database, user_storage
 from backend.app.production_service import finish_production
+from workers.conventional.spatial_audio import render_spatial_audio_mix
 
 
 def _project_id() -> str:
@@ -53,10 +55,11 @@ def save_intermediate_clip(job_id: str, scene_id: str, shot_id: str, local_path:
     return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
 
 
-def _run(command: list[str], timeout: int = 7200) -> None:
+def _run(command: list[str], timeout: int = 7200) -> str:
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg production assembly failed: " + (result.stderr or result.stdout)[-5000:])
+    return result.stdout
 
 
 def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
@@ -172,33 +175,108 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         subtitles = work / "dialogue.srt"
         _write_srt(ordered, subtitles)
 
+        total_movie_seconds = sum(float(shot.get("duration_seconds", shot_duration)) for shot in ordered)
+        spatial_cues: list[dict[str, Any]] = []
+        if job.get("audio_uri"):
+            main_audio_path = work / "production-main-audio"
+            download_gcs_uri(job["audio_uri"], main_audio_path)
+            spatial_cues.append({
+                "source_path": str(main_audio_path),
+                "start_seconds": 0,
+                "duration_seconds": total_movie_seconds,
+                "from_azimuth": float(job.get("main_audio_azimuth", 0)),
+                "to_azimuth": float(job.get("main_audio_azimuth", 0)),
+                # Preserve stereo beds at centre, but collapse an off-centre
+                # mono/stereo dialogue master to a point source so rear/side
+                # positioning is honoured even when the uploaded WAV is stereo.
+                "mode": "point" if abs(float(job.get("main_audio_azimuth", 0))) > 0.001 else "auto",
+            })
+        for cue_index, cue in enumerate(job.get("audio_cues") or []):
+            source_uri = cue.get("gs_uri")
+            if not source_uri:
+                raise RuntimeError(f"Audio cue {cue_index + 1} has no verified Cloud Storage reference.")
+            cue_path = work / f"spatial-cue-{cue_index:03d}"
+            download_gcs_uri(source_uri, cue_path)
+            spatial_cues.append({
+                **cue,
+                "source_path": str(cue_path),
+            })
+
+        surround_master = work / "movie-audio-5.1.wav"
+        stereo_master = work / "movie-audio-stereo.wav"
+        mix_summary = render_spatial_audio_mix(
+            spatial_cues,
+            total_movie_seconds,
+            surround_master,
+            stereo_master,
+            work / "spatial-audio-work",
+            chunk_seconds=int(os.environ.get("STUDIOVOICE_AUDIO_MIX_CHUNK_SECONDS", "5")),
+        )
+
+        # Both switchable audio programmes are always present, even when the
+        # project has no dialogue/music/SFX selected (in that case they are silent).
         final_path = work / f"studiovoice-{job_id}.mp4"
-        command = ["ffmpeg", "-y", "-i", str(silent_movie)]
-        input_index = 1
-        has_audio = bool(job.get("audio_uri"))
-        if has_audio:
-            audio_path = work / "production-audio"
-            download_gcs_uri(job["audio_uri"], audio_path)
-            command.extend(["-i", str(audio_path)])
-            audio_index = input_index
-            input_index += 1
         has_subtitles = subtitles.stat().st_size > 0
+        command = [
+            "ffmpeg", "-y",
+            "-i", str(silent_movie),
+            "-i", str(surround_master),
+            "-i", str(stereo_master),
+        ]
         if has_subtitles:
             command.extend(["-i", str(subtitles)])
-            subtitle_index = input_index
-        command.extend(["-map", "0:v:0"])
-        if has_audio:
-            command.extend(["-map", f"{audio_index}:a:0"])
+        command.extend([
+            "-map", "0:v:0",
+            "-map", "1:a:0",
+            "-map", "2:a:0",
+            "-c:v", "copy",
+            "-c:a:0", "ac3",
+            "-b:a:0", "640k",
+            "-ar:a:0", "48000",
+            "-ac:a:0", "6",
+            "-tag:a:0", "ac-3",
+            "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps",
+            "-disposition:a:0", "default",
+            "-c:a:1", "ac3",
+            "-b:a:1", "224k",
+            "-ar:a:1", "48000",
+            "-ac:a:1", "2",
+            "-tag:a:1", "ac-3",
+            "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
+            "-disposition:a:1", "0",
+        ])
         if has_subtitles:
-            command.extend(["-map", f"{subtitle_index}:s:0"])
-        command.extend(["-c:v", "copy"])
-        if has_audio:
-            command.extend(["-af", "apad", "-c:a", "aac", "-b:a", "192k"])
-        if has_subtitles:
-            command.extend(["-c:s", "mov_text"])
-        total_movie_seconds = sum(float(shot.get("duration_seconds", shot_duration)) for shot in ordered)
-        command.extend(["-t", f"{total_movie_seconds:.3f}", "-movflags", "+faststart", str(final_path)])
+            command.extend(["-map", "3:s:0", "-c:s", "mov_text"])
+        command.extend([
+            "-t", f"{total_movie_seconds:.3f}",
+            "-movflags", "+faststart",
+            str(final_path),
+        ])
         _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
+        audio_probe = json.loads(_run([
+            "ffprobe", "-v", "error", "-select_streams", "a",
+            "-show_entries", "stream=codec_name,channels,sample_rate,bit_rate,channel_layout",
+            "-of", "json", str(final_path),
+        ]))
+        audio_streams = audio_probe.get("streams", [])
+        if len(audio_streams) != 2:
+            raise RuntimeError(f"Final MP4 must contain exactly two audio tracks; found {len(audio_streams)}.")
+        expected_tracks = [(6, 640000), (2, 224000)]
+        for index, (stream, expected) in enumerate(zip(audio_streams, expected_tracks)):
+            channels, bitrate = expected
+            if stream.get("codec_name") != "ac3" or int(stream.get("channels", 0)) != channels:
+                raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected codec or channel count.")
+            if int(stream.get("sample_rate", 0)) != 48000:
+                raise RuntimeError(f"Final MP4 audio track {index + 1} is not 48 kHz.")
+            expected_layout = "5.1(side)" if channels == 6 else "stereo"
+            if stream.get("channel_layout") != expected_layout:
+                raise RuntimeError(
+                    f"Final MP4 audio track {index + 1} has channel layout "
+                    f"{stream.get('channel_layout')!r}; expected {expected_layout!r}."
+                )
+            actual_bitrate = int(stream.get("bit_rate", 0) or 0)
+            if actual_bitrate and abs(actual_bitrate - bitrate) > 1000:
+                raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected bitrate.")
 
         file_size = final_path.stat().st_size
         if file_size <= 0 or file_size > max_output:
@@ -223,6 +301,12 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "shot_duration_seconds": shot_duration,
                 "fps": 24,
                 "orientation": job["orientation"],
+                "audio_tracks": [
+                    {"title": "AC-3 5.1 Surround", "codec": "ac3", "channels": 6, "bitrate_bps": 640000, "sample_rate": 48000},
+                    {"title": "AC-3 Stereo 2.0", "codec": "ac3", "channels": 2, "bitrate_bps": 224000, "sample_rate": 48000},
+                ],
+                "spatial_audio_cues": int(mix_summary["audio_cues"]),
+                "spatial_audio_layout": "5.1 + stereo",
             },
         )
 

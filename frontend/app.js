@@ -4,7 +4,7 @@ const speakerList = $("speakerList");
 const segmentsEl = $("segments");
 const renderBtn = $("renderBtn");
 let parsed = null, voices = [], assignments = {}, currentProject = null, authUser = null;
-let saveTimer = null, savedCharacters = [];
+let saveTimer = null, savedCharacters = [], productionAudioAssets = [];
 
 const sample = [
   "INT. COASTAL CONTROL ROOM - NIGHT", "",
@@ -716,6 +716,155 @@ function updateProjectStorageStatus(project) {
   $("projectStorageStatus").title = "Project media storage. Delete unused assets from Audio or Video Library to free space.";
 }
 
+function spatialCuePreset(value) {
+  const presets = {
+    front_center: { from_azimuth: 0, to_azimuth: 0, mode: "point" },
+    rear_center: { from_azimuth: 180, to_azimuth: 180, mode: "point" },
+    rear_left: { from_azimuth: -110, to_azimuth: -110, mode: "point" },
+    rear_right: { from_azimuth: 110, to_azimuth: 110, mode: "point" },
+    bus_left_right: { from_azimuth: -30, to_azimuth: 30, mode: "point" },
+    bus_right_left: { from_azimuth: 30, to_azimuth: -30, mode: "point" },
+    rain_surround: { from_azimuth: 0, to_azimuth: 0, mode: "ambience" },
+    stereo_bed: { from_azimuth: 0, to_azimuth: 0, mode: "stereo_bed" }
+  };
+  return presets[value] || presets.front_center;
+}
+
+function makeSpatialAudioCueRow(saved = {}) {
+  const row = document.createElement("div");
+  row.className = "spatial-audio-cue-row";
+  const sourceLabel = document.createElement("label");
+  sourceLabel.textContent = "Audio Library file";
+  const source = document.createElement("select");
+  source.className = "cue-source";
+  const empty = document.createElement("option");
+  empty.value = ""; empty.textContent = "Choose dialogue / Foley / ambience";
+  source.append(empty);
+  (productionAudioAssets || []).forEach((asset) => {
+    const option = document.createElement("option");
+    option.value = asset.asset_id;
+    option.textContent = (asset.title || asset.filename) + " · " + formatBytes(asset.size_bytes);
+    source.append(option);
+  });
+  source.value = saved.asset_id || "";
+  sourceLabel.append(source);
+
+  const presetLabel = document.createElement("label");
+  presetLabel.textContent = "Spatial movement";
+  const preset = document.createElement("select");
+  preset.className = "cue-preset";
+  [
+    ["front_center", "Front centre"],
+    ["rear_center", "Rear surround"],
+    ["rear_left", "Rear / surround left"],
+    ["rear_right", "Rear / surround right"],
+    ["bus_left_right", "Move left → right"],
+    ["bus_right_left", "Move right → left"],
+    ["rain_surround", "Rain / diffuse surround"],
+    ["stereo_bed", "Stereo music bed"]
+  ].forEach(([value, label]) => {
+    const option = document.createElement("option");
+    option.value = value; option.textContent = label; preset.append(option);
+  });
+  preset.value = saved.preset || "front_center";
+  presetLabel.append(preset);
+
+  const defaultSpatial = spatialCuePreset(preset.value);
+  const fromLabel = document.createElement("label");
+  fromLabel.textContent = "From azimuth (−180 to 180)";
+  const fromAzimuth = document.createElement("input");
+  fromAzimuth.type = "number"; fromAzimuth.className = "cue-from-azimuth";
+  fromAzimuth.min = "-180"; fromAzimuth.max = "180"; fromAzimuth.step = "1";
+  fromAzimuth.value = saved.from_azimuth ?? defaultSpatial.from_azimuth; fromLabel.append(fromAzimuth);
+
+  const toLabel = document.createElement("label");
+  toLabel.textContent = "To azimuth (−180 to 180)";
+  const toAzimuth = document.createElement("input");
+  toAzimuth.type = "number"; toAzimuth.className = "cue-to-azimuth";
+  toAzimuth.min = "-180"; toAzimuth.max = "180"; toAzimuth.step = "1";
+  toAzimuth.value = saved.to_azimuth ?? defaultSpatial.to_azimuth; toLabel.append(toAzimuth);
+
+  preset.addEventListener("change", () => {
+    const selected = spatialCuePreset(preset.value);
+    fromAzimuth.value = selected.from_azimuth;
+    toAzimuth.value = selected.to_azimuth;
+  });
+
+  const startLabel = document.createElement("label");
+  startLabel.textContent = "Start (seconds)";
+  const start = document.createElement("input");
+  start.type = "number"; start.className = "cue-start";
+  start.min = "0"; start.max = "43200"; start.step = "0.1";
+  start.value = saved.start_seconds ?? 0; startLabel.append(start);
+
+  const durationLabel = document.createElement("label");
+  durationLabel.textContent = "Duration (blank = full file)";
+  const duration = document.createElement("input");
+  duration.type = "number"; duration.className = "cue-duration";
+  duration.min = "0.1"; duration.max = "43200"; duration.step = "0.1";
+  duration.placeholder = "Full file";
+  duration.value = saved.duration_seconds ?? ""; durationLabel.append(duration);
+
+  const gainLabel = document.createElement("label");
+  gainLabel.textContent = "Gain (dB)";
+  const gain = document.createElement("input");
+  gain.type = "number"; gain.className = "cue-gain";
+  gain.min = "-60"; gain.max = "12"; gain.step = "1";
+  gain.value = saved.gain_db ?? 0; gainLabel.append(gain);
+
+  const lfeLabel = document.createElement("label");
+  lfeLabel.textContent = "LFE send (0–1)";
+  const lfe = document.createElement("input");
+  lfe.type = "number"; lfe.className = "cue-lfe";
+  lfe.min = "0"; lfe.max = "1"; lfe.step = "0.1";
+  lfe.value = saved.lfe_send ?? 0; lfeLabel.append(lfe);
+
+  const remove = document.createElement("button");
+  remove.type = "button"; remove.className = "danger-button";
+  remove.textContent = "Remove";
+  remove.addEventListener("click", () => row.remove());
+  row.append(sourceLabel, presetLabel, fromLabel, toLabel, startLabel, durationLabel, gainLabel, lfeLabel, remove);
+  return row;
+}
+
+function renderSpatialAudioCueRows() {
+  const container = $("spatialAudioCueList");
+  if (!container) return;
+  const saved = [...container.querySelectorAll(".spatial-audio-cue-row")].map((row) => ({
+    asset_id: row.querySelector(".cue-source")?.value || "",
+    preset: row.querySelector(".cue-preset")?.value || "front_center",
+    from_azimuth: row.querySelector(".cue-from-azimuth")?.value || 0,
+    to_azimuth: row.querySelector(".cue-to-azimuth")?.value || 0,
+    start_seconds: row.querySelector(".cue-start")?.value || 0,
+    duration_seconds: row.querySelector(".cue-duration")?.value || "",
+    gain_db: row.querySelector(".cue-gain")?.value || 0,
+    lfe_send: row.querySelector(".cue-lfe")?.value || 0
+  }));
+  container.replaceChildren();
+  saved.forEach((cue) => container.append(makeSpatialAudioCueRow(cue)));
+}
+
+function readSpatialAudioCues() {
+  return [...$("spatialAudioCueList").querySelectorAll(".spatial-audio-cue-row")]
+    .map((row) => {
+      const asset_id = row.querySelector(".cue-source").value;
+      if (!asset_id) return null;
+      const spatial = spatialCuePreset(row.querySelector(".cue-preset").value);
+      const durationValue = row.querySelector(".cue-duration").value.trim();
+      return {
+        asset_id,
+        ...spatial,
+        from_azimuth: Number(row.querySelector(".cue-from-azimuth").value || 0),
+        to_azimuth: Number(row.querySelector(".cue-to-azimuth").value || 0),
+        start_seconds: Number(row.querySelector(".cue-start").value || 0),
+        duration_seconds: durationValue ? Number(durationValue) : null,
+        gain_db: Number(row.querySelector(".cue-gain").value || 0),
+        lfe_send: Number(row.querySelector(".cue-lfe").value || 0)
+      };
+    })
+    .filter(Boolean);
+}
+
 async function loadProductionOptions() {
   if (!currentProject || !authUser) return;
   const base = "/api/projects/" + encodeURIComponent(projectId()) + "/media";
@@ -724,6 +873,8 @@ async function loadProductionOptions() {
       api(base + "?media_type=audio"),
       api(base + "?media_type=image")
     ]);
+    productionAudioAssets = audio.items || [];
+    renderSpatialAudioCueRows();
     const audioSelect = $("productionAudioSelect");
     const oldAudio = audioSelect.value;
     audioSelect.replaceChildren();
@@ -973,6 +1124,8 @@ async function startProduction() {
         shot_duration: Number($("productionShotDuration").value),
         orientation: $("productionOrientation").value,
         audio_asset_id: $("productionAudioSelect").value || null,
+        main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
+        audio_cues: readSpatialAudioCues(),
         character_id: $("productionCharacterSelect").value || null,
         background_asset_id: $("productionBackgroundSelect").value || null
       })
@@ -1003,6 +1156,9 @@ async function cancelProduction(jobId, button) {
 
 $("startProductionBtn").addEventListener("click", startProduction);
 $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
+$("addSpatialAudioCueBtn").addEventListener("click", () => {
+  $("spatialAudioCueList").append(makeSpatialAudioCueRow());
+});
 document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });

@@ -339,3 +339,33 @@ Keep permanent user media under the account quotas, and do not enable object ver
 - Both paths share scene/shot storyboards, durable job progress, ETA, final MP4 assembly and cloud libraries.
 - Dialogue text is placed into subtitles. To include spoken dialogue in the final movie, first render or upload a soundtrack WAV in Audio Studio and select it in the production panel. The current pipeline does not yet synthesize and time-align every screenplay line into per-shot audio automatically.
 - This implementation has passed source-level CI tests with GCP mocked. Actual GCP IAM, queue delivery, Wan inference, FFmpeg production assembly, device-to-device access and restart recovery must be acceptance-tested in your project before relying on it for a full feature film.
+
+
+### Dual-track 5.1 spatial audio export
+
+The shared final assembler now uses FFmpeg/NumPy on the CPU-only Conventional Cinema worker to mix Audio Library dialogue, Foley, music and ambience cues into two PCM masters, then muxes two AC-3 tracks into the final MP4:
+
+| Track | Channels | Sample rate | Bitrate | Default |
+|---|---:|---:|---:|---|
+| AC-3 5.1 surround | 6 | 48 kHz | 640 kbps | Yes |
+| AC-3 stereo 2.0 | 2 | 48 kHz | 224 kbps | No |
+
+The requested 244 kbps is not a supported standard AC-3 encoder bitrate; the build uses 224 kbps instead. The worker runs FFprobe on the finished MP4 and fails assembly if the two AC-3 streams, channel counts, sample rate or bitrates do not match the expected profile.
+
+The production panel can add up to 80 Audio Library cues. A cue records its asset ID (resolved and ownership-checked by the API), start time, optional duration, gain, LFE send and spatial preset. Available presets include front centre, rear surround, surround-left, surround-right, left-to-right movement, right-to-left movement, diffuse rain/ambience and stereo music bed. Mono point-source cues use equal-power panning; stereo beds retain their left/right content. The main soundtrack can be positioned when it is mono; stereo files retain their stereo image.
+
+**No extra audio model or GPU is required.** FFmpeg is already installed by workers/conventional/Dockerfile; NumPy is already in backend/requirements.txt. Use real, appropriately licensed source audio uploaded to the user's Audio Library. The mixer does not create Foley/music/rain recordings. For character dialogue and scene effects to occupy different speaker positions, provide separate dialogue/voice/SFX stems as separate Audio Library assets; a single pre-mixed stereo movie soundtrack cannot be separated into independent sources by this mixer.
+
+**Important channel limit:** 5.1 has no height speakers. The rain/ambience preset distributes sound through the front and surround bed but does not render true overhead audio. True overhead effects require a separate Atmos/height-capable format (such as 5.1.2) or a binaural headphone mix. The MP4 contains AC-3 tracks; this is not a Dolby certification claim.
+
+To inspect a completed MP4 from a terminal:
+
+```bash
+ffprobe -v error -select_streams a \
+  -show_entries stream=index,codec_name,channels,channel_layout,sample_rate,bit_rate:stream_tags=title \
+  -of json "StudioVoice-sample.mp4"
+```
+
+The expected order is AC-3 5.1(side), six channels, 48 kHz, 640000 bps; then AC-3 stereo, two channels, 48 kHz, 224000 bps.
+
+After deploying the updated Conventional Cinema image, create a short sample production with (1) a mono dialogue file routed to rear surround, (2) a mono bus/vehicle effect with left-to-right movement, and (3) a real rain ambience file set to the diffuse surround preset. Download the MP4 and inspect/select each track in a player that exposes audio-track selection. Test on a correctly configured 5.1 speaker system; stereo headphones or laptop speakers cannot verify physical surround placement.
