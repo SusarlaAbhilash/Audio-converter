@@ -35,7 +35,7 @@ StudioVoice turns screenplay text into a stitched WAV narration track using a **
 
 ### Local speech engine
 
-The current integrated target is **Maya 2 Native** (`maya-research/maya2-native`). Its published quickstart targets Linux, Python 3.10–3.12 and NVIDIA CUDA 12.8. Its 2.5B model uses about 5 GB of BF16 weights and documented single-seat loading peaks around 9.2 GB plus CUDA context; a 12 GB or larger NVIDIA GPU is recommended. It supports English and Telugu, has 20 built-in synthetic voices and can register permitted reference voices. See the model documentation before selecting hardware:
+The current integrated target is **Maya 2 Native** (`maya-research/maya2-native`). Its published quickstart targets Linux, Python 3.10–3.12 and an NVIDIA GPU with a CUDA 12.8 driver. The 2.5B model's documented single-seat peak during load is around 9.2 GB of GPU memory plus CUDA context; a 12 GB or larger NVIDIA GPU is a practical recommendation for this one-seat configuration. See the model documentation before selecting hardware:
 
 - Model card: https://huggingface.co/maya-research/maya2-native
 - Inference code: https://github.com/MayaResearch/maya2-native
@@ -71,6 +71,25 @@ chmod +x start-model.sh
 The first launch downloads the model, codec and speaker-encoder assets from their upstream repositories. It may take several gigabytes of disk space and some time. The script uses one model seat to reduce GPU memory requirements. Wait until `curl http://127.0.0.1:8080/health` returns HTTP 200.
 
 For WSL2, `127.0.0.1:8080` is usually reachable from Windows when WSL localhost forwarding is enabled. If the model runs on another machine, set `STUDIOVOICE_TTS_URL` to that server's reachable URL. Maya's reference server does not provide authentication by default: keep it bound to localhost or protect it with a firewall, VPN and authenticated reverse proxy before exposing it to a network. Do not make an unauthenticated TTS endpoint public.
+
+## Verify real English and Telugu inference
+
+The regular CI suite mocks the model server and does not need a GPU. After the Maya server has loaded and `GET /health` returns HTTP 200, run this separate end-to-end check from the repository root:
+
+```bash
+python tools/smoke_test_maya.py
+```
+
+The script generates short real English and Telugu WAV files in `generated/acceptance/`, validates their WAV headers, sample rate, channel count, bit depth, duration and non-empty audio, and reports pass/fail per language. Override the server or voices when needed:
+
+```bash
+python tools/smoke_test_maya.py --base-url http://127.0.0.1:8080 \\
+  --english-voice Siddhant --telugu-voice Sreekar
+```
+
+**Important implementation detail:** Maya documents raw PCM as signed 16-bit little-endian, mono, 24 kHz. Its HTTP WAV mode is streamed and may use unknown RIFF size fields. StudioVoice therefore requests PCM, waits for the response body to complete, and wraps those bytes into a finite WAV file locally. This avoids treating a streaming WAV header as a completed file.
+
+Passing this smoke test verifies that the real model can produce both sample files on the machine where it is run. It does not certify natural-sounding Telugu, pronunciation, dialogue performance or film-ready quality. Listen to both files and then generate a short scene with multiple assigned characters before rendering the full screenplay.
 
 ## API
 
@@ -114,10 +133,12 @@ Run from the repository root:
 ```bash
 python -m pip install -r backend/requirements.txt
 python -m pytest -q
-python -m compileall -q backend
+python -m compileall -q backend tools
+node --check frontend/app.js
+bash -n start-model.sh
 ```
 
-The test suite mocks speech server responses, verifies the Maya OpenAI-compatible request contract, checks native and cross-lingual voice labeling, and validates the audio stitching pipeline. A successful automated build does not by itself prove voice naturalness. A real audio-generation acceptance test must be performed on a supported GPU after the model downloads; listen to Telugu dialogue, English dialogue, character separation, pacing and pronunciation.
+Automated CI tests run on Python 3.11 and 3.12. The unit suite mocks speech inference, exercises the PCM-to-WAV adapter and checks parser, voice routing, pronunciation dictionary and audio-stitching logic. Real GPU inference is deliberately an opt-in acceptance test; CI does not claim that the sound quality has been human-approved.
 
 ## Safety and rights
 
