@@ -805,6 +805,34 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
         update_project(uid, project_id, {"name": ensure_project(uid, project_id).get("name", "My Studio")})
         return record
     except UserStorageError:
+        try:
+            media_blob.delete() if "media_blob" in locals() and media_blob is not None else None
+            if "script_object" in locals() and script_object:
+                bucket.blob(script_object).delete()
+            if project_database.enabled():
+                existing = project_database.get_media(uid, project_id, asset_id)
+                if existing:
+                    project_database.delete_media(uid, project_id, asset_id)
+                    project_database.record_asset_usage(uid, project_id, -int(existing.get("size_bytes", 0)))
+                project_database.delete_upload_session(uid, project_id, asset_id)
+            elif pending_blob.exists():
+                pending_blob.delete()
+        except Exception:
+            pass
         raise
     except Exception as exc:
+        try:
+            media_blob.delete() if "media_blob" in locals() and media_blob is not None else None
+            if "script_object" in locals() and script_object:
+                bucket.blob(script_object).delete()
+            if project_database.enabled():
+                existing = project_database.get_media(uid, project_id, asset_id)
+                if existing:
+                    project_database.delete_media(uid, project_id, asset_id)
+                    project_database.record_asset_usage(uid, project_id, -int(existing.get("size_bytes", 0)))
+                project_database.delete_upload_session(uid, project_id, asset_id)
+            elif pending_blob.exists():
+                pending_blob.delete()
+        except Exception:
+            pass
         raise UserStorageError(f"Could not finalize the Cloud Storage upload: {exc}") from exc
