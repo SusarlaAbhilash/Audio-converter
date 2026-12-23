@@ -32,7 +32,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="StudioVoice", version="0.2.0",
-              description="Local English and Telugu screenplay-to-audio studio", lifespan=lifespan)
+              description="English and Telugu screenplay narration studio", lifespan=lifespan)
 
 
 class ParseRequest(BaseModel):
@@ -65,7 +65,7 @@ class VoicePreviewRequest(BaseModel):
 def health():
     tts = engine.health()
     return {"status": "ok", "app": "StudioVoice", "version": app.version,
-            "speech_engine": "mithi-v1-edge-local-cpu", "tts_available": tts["available"], "tts": tts}
+            "speech_engine": "mithi-v1-edge", "tts_available": tts["available"], "tts": tts}
 
 
 @app.post("/api/parse")
@@ -112,7 +112,7 @@ def voices(language: str | None = None, gender: str | None = None, allow_cross_l
     if language not in (None, "en", "te"):
         raise HTTPException(status_code=422, detail="language must be en or te")
     return {"languages": [{"id": "en", "label": "English"}, {"id": "te", "label": "Telugu"}],
-            "model": "Maya 2 Native", "voice_slots": list_voices(language, gender, allow_cross_language)}
+            "model": "Mithi v1 Edge", "voice_slots": list_voices(language, gender, allow_cross_language)}
 
 
 @app.post("/api/voices/preview")
