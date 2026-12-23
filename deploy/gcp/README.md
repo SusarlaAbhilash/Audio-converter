@@ -110,7 +110,7 @@ The worker container requires:
 Example container invocation after the VM's NVIDIA runtime is configured:
 
 ```bash
-docker run --rm --gpus all \
+docker run -d --name studiovoice-character-worker --restart unless-stopped --gpus all \
   --restart unless-stopped \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
