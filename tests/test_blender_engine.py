@@ -81,10 +81,10 @@ def test_render_runs_blender_and_encodes_expected_frame_count(monkeypatch, tmp_p
     kwargs = sample_kwargs(tmp_path)
     calls = []
 
-    def fake_run(command, **_kwargs):
+    def fake_run(command, **kwargs):
         calls.append(command)
         if "--python" in command:
-            config_path = Path(command[command.index("--config") + 1])
+            config_path = Path(kwargs["env"]["STUDIOVOICE_BLENDER_CONFIG"])
             config = json.loads(config_path.read_text(encoding="utf-8"))
             frame_dir = Path(config["output_dir"])
             for number in range(1, config["duration_seconds"] * 24 + 1):
