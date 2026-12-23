@@ -119,9 +119,8 @@ class CharacterDesignWorker:
         prompt = build_prompt(character)
         with self._lock:
             for index in range(count):
-                generator = torch.Generator(device="cpu").manual_seed(
-                    int.from_bytes(os.urandom(4), "big")
-                )
+                seed = int.from_bytes(os.urandom(4), "big")
+                generator = torch.Generator(device="cpu").manual_seed(seed)
                 result = self.pipeline(
                     prompt=prompt,
                     height=1024,
@@ -145,6 +144,8 @@ class CharacterDesignWorker:
                     "content_type": "image/png",
                     "width": image.width,
                     "height": image.height,
+                    "seed": seed,
+                    "prompt": prompt,
                 })
                 self._update_job(job_id, {
                     "status": "processing",
