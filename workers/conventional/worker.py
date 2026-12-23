@@ -7,6 +7,7 @@ import os
 import tempfile
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from typing import Any
 from google.cloud import pubsub_v1, storage
 
 from backend.app import project_database
-from backend.app.production_service import advance_production, complete_shot, fail_production
+from backend.app.production_service import advance_production, complete_shot, fail_production, recover_stale_productions
 from workers.conventional.renderer import render_conventional_shot
 from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_clip
 
@@ -30,7 +31,10 @@ class ConventionalCinemaWorker:
         self.subscriber = pubsub_v1.SubscriberClient()
         self.subscription_path = self.subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_NAME)
         self._active_job: str | None = None
+        self._active_shot: tuple[str, str, str] | None = None
+        self.worker_id = uuid.uuid4().hex
         self._heartbeat_stop = threading.Event()
+        self._recovery_stop = threading.Event()
 
     def _heartbeat(self, job_id: str) -> None:
         while not self._heartbeat_stop.wait(20):
@@ -48,6 +52,8 @@ class ConventionalCinemaWorker:
                 elapsed = int(max(0, (now - started_at).total_seconds()))
                 delta = max(0, int((now - eta_anchor).total_seconds()))
                 remaining = max(0, int(job.get("remaining_seconds", 0)) - delta)
+                if self._active_shot:
+                    project_database.renew_shot_lease(*self._active_shot, self.worker_id)
                 project_database.update_job(job_id, {
                     "heartbeat_at": now.isoformat(),
                     "eta_updated_at": now.isoformat(),
@@ -80,6 +86,12 @@ class ConventionalCinemaWorker:
         if not scene or not shot:
             raise ValueError("Storyboard scene or shot was not found.")
         if shot.get("status") == "completed":
+            advance_production(job_id)
+            return
+        claim = project_database.claim_shot(job_id, scene_id, shot_id, self.worker_id)
+        if claim == "busy":
+            return
+        if claim == "completed":
             advance_production(job_id)
             return
 
@@ -140,6 +152,7 @@ class ConventionalCinemaWorker:
                 return
             job_id = str(event.get("job_id", ""))
             self._active_job = job_id
+            self._active_shot = (job_id, str(event.get("scene_id", "")), str(event.get("shot_id", ""))) if event.get("job_type") == "production_shot" else None
             heartbeat = self._start_heartbeat(job_id) if job_id else None
             try:
                 if event.get("job_type") == "production_shot":
@@ -154,19 +167,41 @@ class ConventionalCinemaWorker:
                 if heartbeat:
                     heartbeat.join(timeout=2)
                 self._active_job = None
+                self._active_shot = None
             message.ack()
         except Exception as exc:
             LOG.exception("Conventional production task failed")
             try:
-                job_id = str(json.loads(message.data.decode("utf-8")).get("job_id", ""))
+                failed_event = json.loads(message.data.decode("utf-8"))
+                job_id = str(failed_event.get("job_id", ""))
                 if job_id:
+                    if failed_event.get("job_type") == "production_shot":
+                        project_database.release_shot_lease(
+                            job_id, str(failed_event.get("scene_id", "")),
+                            str(failed_event.get("shot_id", "")), self.worker_id
+                        )
                     fail_production(job_id, str(exc), retryable=True)
                 message.ack()
             except Exception:
                 LOG.exception("Could not persist conventional worker failure; requesting redelivery")
                 message.nack()
 
+    def _recovery_loop(self) -> None:
+        while not self._recovery_stop.wait(60):
+            try:
+                count = recover_stale_productions("conventional")
+                if count:
+                    LOG.warning("Requeued %s stale Conventional Cinema jobs", count)
+            except Exception:
+                LOG.exception("Conventional production recovery scan failed")
     def run(self) -> None:
+        try:
+            count = recover_stale_productions("conventional", stale_after_seconds=0)
+            if count:
+                LOG.warning("Recovered %s Conventional Cinema jobs at startup", count)
+        except Exception:
+            LOG.exception("Conventional startup recovery failed")
+        threading.Thread(target=self._recovery_loop, daemon=True).start()
         flow = pubsub_v1.types.FlowControl(max_messages=1, max_lease_duration=3600)
         future = self.subscriber.subscribe(
             self.subscription_path,
