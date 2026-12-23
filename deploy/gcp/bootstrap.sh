@@ -69,7 +69,7 @@ fi
 
 if ! gcloud firestore databases describe --database="(default)" >/dev/null 2>&1; then
   gcloud firestore databases create \
-    --database="(default)" --location="$GCP_REGION" --type=firestore-native
+    --database="(default)" --location="$GCP_REGION" --edition=standard --type=firestore-native
 fi
 
 for sa in "$API_SA_NAME" "$GPU_SA_NAME" "$SPEECH_SA_NAME" "$CONVENTIONAL_SA_NAME"; do
