@@ -8,7 +8,7 @@ from .lexicon import apply_lexicon
 from .voices import get_voice
 from .speech.maya_http import MayaHTTP
 
-# Maya's HTTP API accepts at most 4,000 characters per request. Leave a margin
+# Mithi HTTP API accepts at most 4,000 characters per request. Leave a margin
 # for normalisation and keep long scripts renderable as separate voice-consistent
 # clauses rather than failing halfway through a feature-length screenplay.
 MAX_TTS_CHARS = 3800
@@ -89,7 +89,7 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
             if base_params is None:
                 base_params = params
             elif signature != (base_params.framerate, base_params.sampwidth, base_params.nchannels):
-                raise ValueError("Maya TTS returned inconsistent audio formats between dialogue blocks.")
+                raise ValueError("Mithi TTS returned inconsistent audio formats between dialogue blocks.")
             dtype = np.int16 if params.sampwidth == 2 else np.int32
             audio_parts.append(samples.astype(dtype))
             if chunk_index < len(chunks) - 1:
