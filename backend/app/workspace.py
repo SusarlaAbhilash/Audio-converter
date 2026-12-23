@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from .auth import get_current_user
 from . import user_storage
 from .media_jobs import MediaJobError, submit_video_generation
+from .production_service import ProductionError, submit_production, get_production, request_cancel
+from . import project_database
 
 router = APIRouter(prefix="/api", tags=["workspace"])
 
@@ -44,6 +46,19 @@ class VideoRequest(BaseModel):
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     duration_seconds: int = Field(default=5, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+
+
+
+
+class ProductionRequest(BaseModel):
+    project_id: str = Field(default="default", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    script: str = Field(default="", max_length=500_000)
+    engine: str = Field(default="conventional", pattern=r"^(conventional|ai)$")
+    visual_style: str = Field(default="realistic", pattern=r"^(realistic|3d|2d)$")
+    shot_duration: int = Field(default=8, ge=5, le=10)
+    orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+    audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
 
 
 def _upload_size(file: UploadFile) -> int:
@@ -268,6 +283,72 @@ def stream_character_image(project_id: str, character_id: str, user: dict = Depe
     except user_storage.UserStorageError as exc:
         status = 404 if "not found" in str(exc).lower() else 403
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+
+
+@router.post("/productions", status_code=202)
+def create_movie_production(request: ProductionRequest, user: dict = Depends(get_current_user)):
+    try:
+        if not project_database.enabled():
+            raise HTTPException(
+                status_code=503,
+                detail="Long-form production requires Firestore. Set STUDIOVOICE_DATABASE_BACKEND=firestore and deploy the updated API.",
+            )
+        project = user_storage.ensure_project(user["uid"], request.project_id)
+        script = request.script.strip() or project.get("script", "").strip()
+        if not script:
+            raise HTTPException(status_code=422, detail="Save or upload a screenplay before starting production.")
+        if request.script.strip():
+            user_storage.update_project(user["uid"], request.project_id, {"script": script})
+        job = submit_production(
+            owner_uid=user["uid"],
+            project_id=request.project_id,
+            script=script,
+            engine=request.engine,
+            visual_style=request.visual_style,
+            shot_duration=request.shot_duration,
+            orientation=request.orientation,
+            audio_asset_id=request.audio_asset_id,
+            character_id=request.character_id,
+        )
+        return {
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "engine": job["engine"],
+            "scenes_total": job["scenes_total"],
+            "shots_total": job["shots_total"],
+            "estimated_total_seconds": job["estimated_total_seconds"],
+            "status_url": f"/api/productions/{job['job_id']}",
+        }
+    except (ProductionError, user_storage.UserStorageError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/productions")
+def list_movie_productions(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        if not project_database.enabled():
+            return {"items": []}
+        return {"items": project_database.list_jobs(user["uid"], project_id)}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not list production jobs: {exc}") from exc
+
+
+@router.get("/productions/{job_id}")
+def movie_production_status(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return get_production(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/productions/{job_id}/cancel")
+def cancel_movie_production(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return request_cancel(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/video/generate", status_code=202)
