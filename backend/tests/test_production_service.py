@@ -34,6 +34,8 @@ def test_submit_production_persists_scenes_and_shots_before_queueing(monkeypatch
     assert len(scenes) == 1
     assert len(shots) == job["shots_total"]
     assert jobs[job["job_id"]]["character_refs"]["KARTHIK"].endswith("reference.png")
+    assert jobs[job["job_id"]]["character_profiles"]["KARTHIK"]["name"] == "KARTHIK"
+    assert jobs[job["job_id"]]["character_profiles"]["NILA"]["name"] == "NILA"
 
 
 def test_ai_production_and_conventional_production_are_independent_modes(monkeypatch):
