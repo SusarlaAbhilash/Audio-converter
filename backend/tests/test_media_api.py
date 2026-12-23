@@ -25,6 +25,8 @@ def test_character_design_endpoint_queues_gcp_job(monkeypatch):
         "description": "A coastal Andhra marine radio engineer in a worn navy work shirt.",
         "candidate_count": 3,
         "project_id": "last_signal",
+        "owner_uid": "studiovoice-test-user",
+        "visual_style": "realistic",
     })
 
     assert response.status_code == 202
