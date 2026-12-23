@@ -2,7 +2,7 @@
 
 StudioVoice is a browser-based film-previsualization and narration workspace. Production jobs run on GCP; the browser is only the client. The product has two production engines:
 
-1. **Conventional Cinema** — no generative image/video AI. A CPU worker creates deterministic image-based 2D/2.5D animatic shots from uploaded project artwork and assembles them into an MP4.
+1. **Conventional Cinema** — deterministic scene and shot rendering. Realistic/2D styles retain the image-based 2D/2.5D renderer; the 3D style uses a headless Blender scene renderer with articulated procedural actors, imported rigged GLB/glTF/FBX models, action retargeting, camera animation, generated sets, selected props/VFX and final MP4 assembly.
 2. **AI Cinema** — FLUX character artwork and Wan 2.2 text/image-to-video shots rendered by a private GCP GPU worker, followed by the same final movie assembler.
 
 Both engines share the screenplay, characters, project media library, storyboard/job database and production progress UI.
@@ -50,7 +50,7 @@ All six UI combinations are available:
 - AI-generated 2–4 candidate designs use FLUX.1 schnell; the user can approve a canonical reference and retain prompt/seed metadata.
 - Saved character references are matched to screenplay speaker names for dialogue shots.
 
-The 3D and 2D choices select artwork styles; they do not automatically create rigged 3D models or full-body animation rigs.
+Conventional Cinema's 3D choice now invokes Blender. It can create procedural rigged actors or use uploaded GLB/glTF/FBX models with embedded animations where available. For custom models without clips, the renderer applies conservative humanoid bone-name retargeting.
 
 ## Long-form movie pipeline
 
@@ -175,3 +175,23 @@ The production panel accepts audio-library assets as cue sources. Each cue can b
 **5.1 height limitation:** 5.1 has five ear-level channels plus LFE; it has no overhead/height channel. Rain can be spread through the surrounds to create an enveloping horizontal ambience, but true overhead placement requires an Atmos/height-channel master (for example 5.1.2) or a separately rendered binaural headphone mix. This 5.1 export does not claim Atmos or Dolby certification.
 
 For a file with both tracks, use a player with an audio-track selector (for example VLC or a compatible television/media player). Some browser-native video players do not expose audio-track selection, even though both tracks are present in the MP4.
+
+
+## Conventional Cinema 3D stage
+
+Select **Conventional Cinema** and **3D animated characters** to route each storyboard shot through Blender in background mode. The CPU Cycles renderer creates a 24 fps image sequence and FFmpeg encodes a shot MP4. The shared production pipeline still owns shot checkpoints, Firestore status, Pub/Sub scheduling, final stitching, subtitles and the dual AC-3 audio export.
+
+The 3D stage currently includes:
+- Deterministic indoor, street/city, forest and coastal set dressing selected from scene headings.
+- Procedurally generated humanoid actors with a skeletal armature, clothing/hair/skin materials, eyes, nose and animated mouth.
+- Idle, talking, walk/run, sit, point, turn, laugh, cry, angry and fight gesture templates.
+- Text-driven approximate English/Telugu grapheme mouth-shape timing for generated procedural actors.
+- Camera push/pull coverage, focal-length changes, depth of field and key/fill/rim lighting.
+- Scene cues for moving cars/buses, rain and fire glow; uploaded still artwork can be placed as a distant background plate.
+- Per-character assignment of private rigged models (GLB/glTF/FBX), including use of a matching embedded animation clip or conservative bone-name action retargeting.
+
+Upload a self-contained rigged model from the **3D characters, rigs and performances** panel. GLB is the most convenient single-file choice because it can carry mesh, materials, textures, armature and animation clips in one asset. External resources referenced by a glTF file must also be available to Blender at import time; FBX texture paths likewise need their dependencies. Models are limited to 500 MB per asset. Without a model, the procedural humanoid is the fallback.
+
+The mouth animation is estimated from screenplay graphemes over the shot duration; it is not acoustic/phoneme-aligned lip-sync. It cannot guarantee exact Telugu or English viseme timing against a mixed soundtrack. Uploaded models need a compatible humanoid rig for useful retargeting; arbitrary non-humanoid rigs may remain static or require authoring/retargeting work. The procedural actor is a stylized base mesh, not a photorealistic digital human. Final visual quality depends on model, textures, materials, lighting, and render settings.
+
+The renderer uses Cycles CPU for compatibility with CPU-only workers. Cycles renders may take minutes per 5–10 second shot. For sustained use, run the Conventional worker on a larger CPU VM with sufficient RAM and scratch disk; the existing small E2-medium style VM is suitable only for limited smoke tests and is not a feature-film render farm. Tune STUDIOVOICE_BLENDER_THREADS, STUDIOVOICE_3D_SAMPLES, and STUDIOVOICE_3D_RESOLUTION_PERCENT to balance quality, time, and resource use.
