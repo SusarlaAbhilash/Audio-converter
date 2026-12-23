@@ -321,8 +321,17 @@ def render_spatial_audio_mix(
             if mmap is not None:
                 del mmap
 
+    # Convert and remove each large raw intermediate immediately to limit peak
+    # scratch-disk usage on long films. Decoded cue cache files are no longer
+    # needed after the mix has been committed to the two PCM masters.
     _raw_to_wav(raw_51, destination_51, 6, peak_51)
+    raw_51.unlink(missing_ok=True)
     _raw_to_wav(raw_stereo, destination_stereo, 2, peak_stereo)
+    raw_stereo.unlink(missing_ok=True)
+    for cue in prepared:
+        cue.raw_path.unlink(missing_ok=True)
+        if cue.lfe_path:
+            cue.lfe_path.unlink(missing_ok=True)
     return {
         "duration_seconds": float(duration_seconds),
         "sample_rate": SAMPLE_RATE,
