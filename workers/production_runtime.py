@@ -144,6 +144,11 @@ def assemble_production(job_id: str) -> dict[str, Any]:
 
         silent_movie = work / "movie-silent.mp4"
         _concat_group(batch_files, silent_movie)
+        # Reclaim the intermediate batch files before writing the final muxed MP4.
+        # Peak local use is therefore approximately two copies of the encoded movie,
+        # rather than three, on the conventional worker's 24 GB disk.
+        for batch_path in batch_files:
+            batch_path.unlink(missing_ok=True)
         subtitles = work / "dialogue.srt"
         _write_srt(ordered, subtitles)
 
