@@ -286,3 +286,12 @@ def add_shot_usage(job_id: str, delta_bytes: int) -> None:
     except Exception:
         # Shot usage is a secondary counter; final media records enforce quota.
         pass
+
+
+def list_jobs(owner_uid: str, project_id: str | None = None) -> list[dict[str, Any]]:
+    query = client().collection(_JOBS).where("owner_uid", "==", _uid(owner_uid))
+    if project_id:
+        query = query.where("project_id", "==", _id(project_id, "project ID"))
+    values = [doc.to_dict() for doc in query.stream()]
+    values = [item for item in values if item.get("job_type") == "movie_production"]
+    return sorted(values, key=lambda item: item.get("created_at", ""), reverse=True)
