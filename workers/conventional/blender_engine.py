@@ -59,6 +59,8 @@ def build_scene_payload(
             "shot_type": _safe_text(shot.get("shot_type"), 60) or "action_coverage",
             "speaker": _safe_text(shot.get("speaker"), 80),
             "dialogue_text": _safe_text(shot.get("dialogue_text"), 2400),
+            "delivery": _safe_text(shot.get("delivery"), 160),
+            "cue": _safe_text(shot.get("cue"), 80),
             "visual_direction": _safe_text(shot.get("visual_direction"), 2000),
             "prompt": _safe_text(shot.get("prompt"), 3000),
         },
