@@ -168,10 +168,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             command.extend(["-map", f"{subtitle_index}:s:0"])
         command.extend(["-c:v", "copy"])
         if has_audio:
-            command.extend(["-c:a", "aac", "-b:a", "192k"])
+            command.extend(["-c:a", "aac", "-b:a", "192k", "-af", "apad", "-shortest"])
         if has_subtitles:
             command.extend(["-c:s", "mov_text"])
-        command.extend(["-movflags", "+faststart", "-shortest", str(final_path)])
+        command.extend(["-movflags", "+faststart", str(final_path)])
         _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
 
         file_size = final_path.stat().st_size
