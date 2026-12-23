@@ -133,7 +133,8 @@ class MithiRuntime:
 
 def make_handler(runtime: MithiRuntime):
     expected_token = os.environ.get("STUDIOVOICE_TTS_TOKEN", "")
-\n    class Handler(BaseHTTPRequestHandler):
+
+    class Handler(BaseHTTPRequestHandler):
         server_version = "StudioVoiceLocalTTS/1.0"
 
         def _authorized(self) -> bool:
