@@ -66,14 +66,16 @@ gcloud builds submit --tag "$REGISTRY/conventional:latest" --file workers/conven
 
 The Conventional Cinema image now installs headless Blender, FFmpeg and Mesa software-rendering libraries. For a small CPU worker, start with conservative render settings and tune after the first accepted sample:
 
+Add these environment flags to the existing worker's `docker run` command (preserve all of its current service-account, volume, project, bucket and Pub/Sub settings):
+
 ```bash
-STUDIOVOICE_3D_RESOLUTION_PERCENT=75
-STUDIOVOICE_3D_EEVEE_SAMPLES=16
-STUDIOVOICE_3D_THREADS=2
-STUDIOVOICE_3D_SHOT_TIMEOUT=3600
+-e STUDIOVOICE_3D_RESOLUTION_PERCENT=75 \
+-e STUDIOVOICE_3D_EEVEE_SAMPLES=16 \
+-e STUDIOVOICE_3D_THREADS=2 \
+-e STUDIOVOICE_3D_SHOT_TIMEOUT=3600
 ```
 
-These are worker environment variables (set them on the existing container alongside its current environment, not as shell-only values during deployment). The default renderer is 100% resolution, 24 EEVEE samples and four threads. A 3D render can take longer than the previous 2D/2.5D animatic path.
+The default renderer is 100% resolution, 24 EEVEE samples and four threads. A 3D render can take longer than the previous 2D/2.5D animatic path.
 ```
 
 The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the current G2/G4 driver guidance) plus the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
