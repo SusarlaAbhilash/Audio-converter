@@ -865,13 +865,109 @@ function readSpatialAudioCues() {
     .filter(Boolean);
 }
 
+function updateConventional3DPanel() {
+  const visible = $("productionEngine").value === "conventional" && $("productionVisualStyle").value === "3d";
+  $("conventional3DPanel").hidden = !visible;
+}
+function updateProductionEngineNote() {
+  const engine = $("productionEngine").value;
+  const style = $("productionVisualStyle").value;
+  $("productionEngineNote").textContent = engine === "ai"
+    ? "AI Cinema uses Wan 2.2 for short generated shots. Conventional Cinema is a separate Blender-based 3D production path when 3D style is selected."
+    : style === "3d"
+      ? "Conventional Cinema 3D uses Blender to render 3D environments, articulated characters, animation actions, cinematic cameras and lighting. Use procedural actors or upload rigged GLB/glTF/FBX characters. Phoneme-level English/Telugu lip-sync is not yet provided."
+      : "Conventional Cinema uses a deterministic asset-based 2D/2.5D renderer for realistic reference artwork or 2D illustrations. Select 3D style to use the Blender 3D renderer.";
+}
+function render3DCharacterModelSelectors(models) {
+  const container = $("productionCharacterModelMap");
+  const previous = {};
+  container.querySelectorAll("[data-character-name]").forEach((row) => {
+    previous[row.dataset.characterName] = row.querySelector("select")?.value || "";
+  });
+  container.replaceChildren();
+  const active = $("productionEngine").value === "conventional" && $("productionVisualStyle").value === "3d";
+  const characters = (savedCharacters || []).filter((character) => character.visual_style === "3d");
+  if (!active || !characters.length) {
+    const note = document.createElement("p");
+    note.className = "audio-format-note";
+    note.textContent = active ? "No saved 3D characters yet. Create or upload a 3D character in Character Lab first; procedural lead actors are still available." : "";
+    container.append(note);
+    return;
+  }
+  characters.forEach((character) => {
+    const row = document.createElement("label");
+    row.className = "character-model-row";
+    row.dataset.characterName = character.name;
+    const title = document.createElement("strong");
+    title.textContent = character.name + " · optional rigged model";
+    const select = document.createElement("select");
+    const generated = document.createElement("option");
+    generated.value = "";
+    generated.textContent = "Use procedural 3D actor";
+    select.append(generated);
+    models.forEach((model) => {
+      const option = document.createElement("option");
+      option.value = model.asset_id;
+      option.textContent = (model.title || model.filename) + " · " + formatBytes(model.size_bytes);
+      select.append(option);
+    });
+    if (previous[character.name] && [...select.options].some((option) => option.value === previous[character.name])) {
+      select.value = previous[character.name];
+    }
+    row.append(title, select);
+    container.append(row);
+  });
+}
+function readCharacterModelAssignments() {
+  const mapping = {};
+  $("productionCharacterModelMap").querySelectorAll("[data-character-name]").forEach((row) => {
+    const assetId = row.querySelector("select")?.value;
+    if (assetId) mapping[row.dataset.characterName] = assetId;
+  });
+  return mapping;
+}
+async function uploadCharacterModel(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const control = event.target;
+  control.disabled = true;
+  status("characterModelUploadStatus", "Preparing secure model upload…");
+  try {
+    const session = await api("/api/projects/" + encodeURIComponent(projectId()) + "/media/upload-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        content_type: file.type || "application/octet-stream",
+        size_bytes: file.size,
+        media_type: "model",
+        title: file.name
+      })
+    });
+    await uploadToCloudStorage(session.upload_url, file, session.content_type, (fraction) => {
+      status("characterModelUploadStatus", "Uploading 3D model · " + Math.round(fraction * 100) + "%");
+    });
+    await api("/api/projects/" + encodeURIComponent(projectId()) + "/media/" + encodeURIComponent(session.asset_id) + "/complete-upload", { method: "POST" });
+    status("characterModelUploadStatus", file.name + " uploaded to this project's private 3D model library.");
+    control.value = "";
+    await loadProductionOptions();
+    await loadCounters();
+  } catch (error) {
+    status("characterModelUploadStatus", error.message, true);
+  } finally {
+    control.disabled = false;
+  }
+}
+$("characterModelUpload").addEventListener("change", uploadCharacterModel);
+
 async function loadProductionOptions() {
   if (!currentProject || !authUser) return;
   const base = "/api/projects/" + encodeURIComponent(projectId()) + "/media";
   try {
-    const [audio, images] = await Promise.all([
+    const [audio, images, models] = await Promise.all([
       api(base + "?media_type=audio"),
-      api(base + "?media_type=image")
+      api(base + "?media_type=image"),
+      api(base + "?media_type=model")
     ]);
     productionAudioAssets = audio.items || [];
     renderSpatialAudioCueRows();
@@ -901,7 +997,7 @@ async function loadProductionOptions() {
     const productionStyle = $("productionVisualStyle").value;
     (savedCharacters || [])
       .filter((character) => character.visual_style === productionStyle)
-      .filter((character) => productionEngine !== "conventional" || character.asset_source === "upload")
+      .filter((character) => productionEngine !== "conventional" || productionStyle === "3d" || character.asset_source === "upload")
       .forEach((character) => {
         const option = document.createElement("option");
         option.value = character.character_id;
@@ -910,6 +1006,7 @@ async function loadProductionOptions() {
       });
     if ([...characterSelect.options].some((o) => o.value === oldCharacter)) characterSelect.value = oldCharacter;
 
+    render3DCharacterModelSelectors(models.items || []);
     const backgroundSelect = $("productionBackgroundSelect");
     const oldBackground = backgroundSelect.value;
     backgroundSelect.replaceChildren();
@@ -1127,7 +1224,8 @@ async function startProduction() {
         main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
         audio_cues: readSpatialAudioCues(),
         character_id: $("productionCharacterSelect").value || null,
-        background_asset_id: $("productionBackgroundSelect").value || null
+        background_asset_id: $("productionBackgroundSelect").value || null,
+        character_model_assets: readCharacterModelAssignments()
       })
     });
     status("productionSubmitStatus",
@@ -1162,12 +1260,16 @@ $("addSpatialAudioCueBtn").addEventListener("click", () => {
 document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
-$("productionVisualStyle").addEventListener("change", () => loadProductionOptions());
-
 $("productionEngine").addEventListener("change", () => {
-  const isAI = $("productionEngine").value === "ai";
   loadProductionOptions();
-  $("productionEngineNote").textContent = isAI
-    ? "AI Cinema uses Wan 2.2 to generate every storyboard shot. It requires the private GCP GPU worker and a separate persistent model disk (the Wan checkpoint is larger than the 24 GiB boot disk)."
-    : "Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.";
+  updateConventional3DPanel();
+  updateProductionEngineNote();
 });
+$("productionVisualStyle").addEventListener("change", () => {
+  loadProductionOptions();
+  updateConventional3DPanel();
+  updateProductionEngineNote();
+});
+
+updateConventional3DPanel();
+updateProductionEngineNote();

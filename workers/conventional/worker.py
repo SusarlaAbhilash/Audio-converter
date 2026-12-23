@@ -17,6 +17,7 @@ from google.cloud import pubsub_v1, storage
 from backend.app import project_database
 from backend.app.production_service import advance_production, complete_shot, fail_production, recover_stale_productions
 from workers.conventional.renderer import render_conventional_shot
+from workers.conventional.blender_engine import render_conventional_3d_shot
 from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_clip
 
 LOG = logging.getLogger("studiovoice.conventional_worker")
@@ -114,7 +115,7 @@ class ConventionalCinemaWorker:
                 "eta_updated_at": started_at,
                 "status": "processing",
                 "current_stage": "rendering",
-                "stage_detail": "Conventional Cinema CPU renderer started.",
+                "stage_detail": "Blender 3D CPU renderer started." if job.get("visual_style") == "3d" else "Conventional Cinema CPU renderer started.",
             })
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
@@ -130,16 +131,40 @@ class ConventionalCinemaWorker:
             if background_uri:
                 background_path = download_gcs_uri(background_uri, Path(temp) / "scene-background")
             output = Path(temp) / f"{shot_id}.mp4"
-            render_conventional_shot(
-                scene=scene,
-                shot=shot,
-                visual_style=job.get("visual_style", "realistic"),
-                orientation=job.get("orientation", "landscape"),
-                duration_seconds=int(job.get("shot_duration_seconds", 8)),
-                destination=output,
-                reference_image=str(reference_path) if reference_path else None,
-                background_image=str(background_path) if background_path else None,
-            )
+            duration = int(job.get("shot_duration_seconds", 8))
+            if job.get("visual_style") == "3d":
+                # Resolve only private model assets attached to this authenticated
+                # project/job. The renderer never sees client-provided URLs or paths.
+                profiles = list(job.get("character_profiles") or [])
+                model_refs = job.get("character_model_refs") or {}
+                for profile_index, profile in enumerate(profiles):
+                    profile_name = str(profile.get("name") or "").strip().upper()
+                    model_uri = model_refs.get(profile_name)
+                    if model_uri:
+                        model_path = Path(temp) / ("model-" + str(profile_index) + Path(model_uri).suffix.lower())
+                        download_gcs_uri(model_uri, model_path)
+                        profile["model_path"] = str(model_path)
+                render_conventional_3d_shot(
+                    scene=scene,
+                    shot=shot,
+                    visual_style="3d",
+                    orientation=job.get("orientation", "landscape"),
+                    duration_seconds=duration,
+                    destination=output,
+                    characters=profiles,
+                    background_image=str(background_path) if background_path else None,
+                )
+            else:
+                render_conventional_shot(
+                    scene=scene,
+                    shot=shot,
+                    visual_style=job.get("visual_style", "realistic"),
+                    orientation=job.get("orientation", "landscape"),
+                    duration_seconds=duration,
+                    destination=output,
+                    reference_image=str(reference_path) if reference_path else None,
+                    background_image=str(background_path) if background_path else None,
+                )
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
 
         complete_shot(

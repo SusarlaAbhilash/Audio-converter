@@ -166,3 +166,21 @@ The renderer uses FFmpeg and NumPy on the Conventional Cinema CPU worker. It doe
 Standard 5.1 has no height channel. The rain preset creates a diffuse horizontal surround bed, not true overhead sound. True overhead placement needs an Atmos/height-channel format (for example 5.1.2) or a binaural rendering path. The dual AC-3 MP4 is not Dolby-certified, and the stereo AC-3 bitrate is 224 kbps because 244 kbps is not a supported standard encoder rate.
 
 Code-level verification covers mono/stereo cue decoding, rear/left/right panning, left-to-right movement, six/two-channel PCM masters and an MP4 with the two expected AC-3 tracks. Real-cloud deployment and listening acceptance on a calibrated 5.1 speaker system remain required before claiming production-quality surround sound.
+
+
+## Conventional Cinema 3D character-animation worker
+
+The Conventional Cinema production API now accepts a character_model_assets map. Each entry binds a saved 3D project character name to a project-owned model media ID. Uploads use the existing authenticated resumable Cloud Storage endpoint, accept GLB/glTF/FBX only, and are limited to 500 MiB. The API resolves each media ID for the authenticated UID/project and stores trusted GCS URIs in the durable job; the worker never accepts arbitrary client paths.
+
+For visual_style=3d, the Conventional worker uses:
+- Blender background mode and Cycles CPU to render a 24 fps shot image sequence.
+- Procedural rigged human base actors when no model is assigned.
+- User-uploaded rigged GLB/glTF/FBX models, matching embedded actions or conservative humanoid bone-name retargeting.
+- Rule-based acting templates (idle/talk/walk/run/sit/point/turn/laugh/cry/anger/fight).
+- Grapheme-timed mouth poses for generated procedural actors, based on English/Telugu text.
+- Generated scene sets, camera push/pull and depth-of-field, key/fill/rim lights, selected vehicle/rain/fire cues, and optional user background plates.
+- FFmpeg H.264 shot encoding and the existing durable checkpoint/final assembly flow.
+
+The worker image now installs Blender in addition to FFmpeg. Cycles CPU is selected for CPU-only compatibility; the renderer does not assume a GPU. CPU rendering is materially slower than a properly provisioned GPU render farm, so the small general-purpose VM is only appropriate for short validation jobs. A larger CPU VM with adequate RAM and scratch disk is recommended for sustained use.
+
+Current quality gates: the procedural actor is stylized, not a photorealistic digital human. Its mouth poses are estimated from English/Telugu graphemes spread over each line's shot duration; this is not phoneme-aligned to the generated speech waveform. Imported model action playback and bone-name retargeting depend on the source rig and clip quality. Full facial blend-shape performance, accurate acoustic lip-sync, authored choreography, physical contact, cloth/hair dynamics, crowd simulation and a professional asset/lighting library are not claimed as implemented. CI now also runs a low-resolution three-frame Blender Cycles CPU smoke render. A complete 5–10-second shot, imported-model render and GCP resource sizing must still be acceptance-tested on the deployed worker.

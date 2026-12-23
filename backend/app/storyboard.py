@@ -117,6 +117,8 @@ def build_storyboard(script: str, shot_duration: int = 8, max_shots: int = 1200)
                     "shot_type": shot_type,
                     "speaker": speaker,
                     "dialogue_text": chunk if speaker else "",
+                    "delivery": str(segment.get("delivery") or "")[:160],
+                    "cue": str(segment.get("cue") or "")[:80],
                     "visual_direction": chunk,
                     "prompt": (
                         f"Scene: {scene_context}. "

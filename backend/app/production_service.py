@@ -65,6 +65,7 @@ def submit_production(
     main_audio_azimuth: float = 0.0,
     character_id: str | None = None,
     background_asset_id: str | None = None,
+    character_model_assets: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if not project_database.enabled():
         raise ProductionError("Set STUDIOVOICE_DATABASE_BACKEND=firestore before starting production jobs.")
@@ -105,8 +106,8 @@ def submit_production(
     character_reference_uri = None
     if character_id:
         character = user_storage.get_character(owner_uid, project_id, character_id)
-        if engine == "conventional" and character.get("asset_source") != "upload":
-            raise ProductionError("Conventional Cinema uses uploaded character artwork, not AI-generated designs.")
+        if engine == "conventional" and visual_style != "3d" and character.get("asset_source") != "upload":
+            raise ProductionError("Conventional Cinema 2D/2.5D uses uploaded character artwork; 3D mode can use saved character profiles.")
         if character.get("visual_style") != visual_style:
             raise ProductionError("The selected character uses a different visual style.")
         character_reference_uri = character.get("canonical_image_uri")
@@ -117,15 +118,43 @@ def submit_production(
             raise ProductionError("Choose an image-library item for the scene background.")
         background_uri = background.get("gs_uri")
     character_refs = {}
-    for saved_character in user_storage.list_characters(owner_uid, project_id):
+    character_profiles = []
+    character_model_refs = {}
+    saved_characters = user_storage.list_characters(owner_uid, project_id)
+    for saved_character in saved_characters:
         if saved_character.get("visual_style") != visual_style:
             continue
-        if engine == "conventional" and saved_character.get("asset_source") != "upload":
+        # 3D production can use saved character bible metadata to produce a
+        # deterministic actor even before a custom rigged model is uploaded.
+        if engine == "conventional" and visual_style != "3d" and saved_character.get("asset_source") != "upload":
             continue
-        character_name = str(saved_character.get("name", "")).strip().upper()
+        character_name = str(saved_character.get("name", "")).strip()
+        character_key = character_name.upper()
         image_uri = saved_character.get("canonical_image_uri")
-        if character_name and image_uri:
-            character_refs[character_name] = image_uri
+        if character_key and image_uri:
+            character_refs[character_key] = image_uri
+        if character_name:
+            character_profiles.append({
+                "name": character_name,
+                "description": str(saved_character.get("description") or "")[:1200],
+            })
+
+    for character_name, asset_id in (character_model_assets or {}).items():
+        normalized_name = str(character_name or "").strip().upper()
+        if not normalized_name or len(normalized_name) > 80:
+            raise ProductionError("Character model mapping contains an invalid character name.")
+        if engine != "conventional" or visual_style != "3d":
+            raise ProductionError("Rigged 3D character models can only be assigned to Conventional Cinema 3D productions.")
+        matching = next((item for item in saved_characters if str(item.get("name", "")).strip().upper() == normalized_name and item.get("visual_style") == "3d"), None)
+        if not matching:
+            raise ProductionError(f"No saved 3D character named {character_name!r} exists in this project.")
+        model = user_storage.get_media(owner_uid, project_id, str(asset_id)) or {}
+        if model.get("media_type") != "model":
+            raise ProductionError(f"The model assigned to {character_name!r} is not a 3D model-library asset.")
+        extension = __import__("pathlib").Path(str(model.get("filename") or "")).suffix.lower()
+        if extension not in {".glb", ".gltf", ".fbx"}:
+            raise ProductionError(f"Unsupported rigged model format for {character_name!r}. Use GLB, glTF or FBX.")
+        character_model_refs[normalized_name] = model["gs_uri"]
 
     storyboard = build_storyboard(
         script,
@@ -137,6 +166,8 @@ def submit_production(
     default_shot_seconds = (
         float(os.environ.get("STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE", "240"))
         if engine == "ai"
+        else float(os.environ.get("STUDIOVOICE_3D_SECONDS_PER_SHOT_ESTIMATE", "300"))
+        if visual_style == "3d"
         else float(os.environ.get("STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE", "45"))
     )
     assembly_estimate = max(60.0, storyboard["shot_count"] * 1.5)
@@ -177,6 +208,8 @@ def submit_production(
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,
         "character_refs": character_refs,
+        "character_profiles": character_profiles,
+        "character_model_refs": character_model_refs,
         "background_asset_id": background_asset_id,
         "background_uri": background_uri,
         "storyboard_summary": {

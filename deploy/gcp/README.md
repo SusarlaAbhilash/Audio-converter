@@ -9,7 +9,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | API + web UI | Cloud Run CPU service | Firebase login, screenplay parsing, project API, job submission and progress |
 | Database | Firestore Native | Project, screenplay, character, media, scene/shot, job, lease, quota and ETA metadata |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
-| Conventional Cinema worker | Private CPU VM/container | Deterministic image-based 2D/2.5D shots and FFmpeg assembly; no generative AI |
+| Conventional Cinema worker | Private CPU VM/container | Blender Cycles 3D actors/environments and imported rigs, plus retained 2D/2.5D shots; FFmpeg assembly |
 | Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original character artwork |
 | AI Cinema worker | Private GPU Compute Engine VM | Wan 2.2 text/image-to-video shots and shared MP4 assembly |
 | Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
@@ -369,3 +369,23 @@ ffprobe -v error -select_streams a \
 The expected order is AC-3 5.1(side), six channels, 48 kHz, 640000 bps; then AC-3 stereo, two channels, 48 kHz, 224000 bps.
 
 After deploying the updated Conventional Cinema image, create a short sample production with (1) a mono dialogue file routed to rear surround, (2) a mono bus/vehicle effect with left-to-right movement, and (3) a real rain ambience file set to the diffuse surround preset. Download the MP4 and inspect/select each track in a player that exposes audio-track selection. Test on a correctly configured 5.1 speaker system; stereo headphones or laptop speakers cannot verify physical surround placement.
+
+
+## Conventional Cinema 3D deployment
+
+The Conventional worker image now includes Blender. Rebuild it whenever the 3D engine, Blender scene script or worker integration changes:
+
+gcloud builds submit --tag "$REGISTRY/conventional:latest" --file workers/conventional/Dockerfile .
+
+Deploy this image to the existing private Conventional worker VM/container. Preserve its existing service account, Firestore and GCS configuration, Pub/Sub subscription, work-volume mounts, restart policy and networking. Do not recreate subscriptions or bootstrap resources just to update the image.
+
+The 3D renderer uses Blender Cycles on CPU, so it does not need an NVIDIA runtime. It is much more CPU-intensive than the legacy image-based 2D/2.5D renderer. For sustained rendering, plan a larger VM (starting point: 8 vCPU / 32 GiB RAM) and a writable scratch volume sized for frame sequences. Validate with one 5-second sample shot before raising the queue concurrency. The current small E2-medium class VM is not recommended for long-form 3D productions.
+
+Optional environment settings:
+- STUDIOVOICE_BLENDER_THREADS: Blender render thread count; defaults to detected CPU count.
+- STUDIOVOICE_3D_SAMPLES: Cycles samples per pixel; default 12.
+- STUDIOVOICE_3D_RESOLUTION_PERCENT: render resolution percentage; default 100.
+
+In StudioVoice choose Conventional Cinema -> 3D animated characters. Characters without assigned models use the procedural rigged actor. To use a custom character, create/save a 3D character in Character Lab, upload a compatible rigged .glb, .gltf or .fbx model in the 3D panel, and select it for that character. Prefer self-contained GLB assets. A model import/animation smoke test is required after deployment.
+
+The Blender worker currently provides stylized procedural actors, rule-based action templates, estimated grapheme-based mouth poses, generated sets, camera/light rigs and selected effects. It is not yet a photorealistic digital-human pipeline and does not provide audio-aligned phoneme lip-sync or full physical choreography. Treat the first deployed result as an integration/visual acceptance sample, not as evidence of feature-film quality.

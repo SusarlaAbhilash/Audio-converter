@@ -107,3 +107,41 @@ def test_deleting_media_calls_server_side_delete(monkeypatch):
     assert response.status_code == 200
     assert response.json()["deleted"] is True
     assert captured["uid"] == "studiovoice-test-user"
+
+
+
+def test_private_3d_model_upload_session_accepts_glb_asset(monkeypatch):
+    captured = {}
+
+    def fake_session(uid, project_id, filename, content_type, size, media_type, title, script_text, origin):
+        captured.update({
+            "uid": uid,
+            "project_id": project_id,
+            "filename": filename,
+            "content_type": content_type,
+            "size": size,
+            "media_type": media_type,
+            "title": title,
+        })
+        return {"asset_id": "c" * 32, "upload_url": "https://storage.example/upload", "method": "PUT"}
+
+    monkeypatch.setattr(user_storage, "create_resumable_upload_session", fake_session)
+    response = client.post("/api/projects/project_3d/media/upload-session", json={
+        "filename": "ravi-character.glb",
+        "content_type": "model/gltf-binary",
+        "size_bytes": 2_000_000,
+        "media_type": "model",
+        "title": "Ravi rigged character",
+    })
+
+    assert response.status_code == 201, response.text
+    assert response.json()["asset_id"] == "c" * 32
+    assert captured == {
+        "uid": "studiovoice-test-user",
+        "project_id": "project_3d",
+        "filename": "ravi-character.glb",
+        "content_type": "model/gltf-binary",
+        "size": 2_000_000,
+        "media_type": "model",
+        "title": "Ravi rigged character",
+    }
