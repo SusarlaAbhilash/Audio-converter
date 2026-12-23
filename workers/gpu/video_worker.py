@@ -87,6 +87,35 @@ class WanVideoWorker:
         self.subscriber = pubsub_v1.SubscriberClient()
         self.subscription_path = self.subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_NAME)
         self._lock = threading.Lock()
+        self._heartbeat_stop = threading.Event()
+
+
+    def _heartbeat_loop(self, job_id: str) -> None:
+        while not self._heartbeat_stop.wait(20):
+            try:
+                job = project_database.get_job(job_id)
+                if not job:
+                    return
+                now = datetime.now(timezone.utc)
+                started_at = datetime.fromisoformat(job.get("started_at") or job.get("created_at"))
+                eta_anchor = datetime.fromisoformat(job.get("eta_updated_at") or job.get("updated_at") or job.get("created_at"))
+                elapsed = int(max(0, (now - started_at).total_seconds()))
+                delta = max(0, int((now - eta_anchor).total_seconds()))
+                remaining = max(0, int(job.get("remaining_seconds", 0)) - delta)
+                project_database.update_job(job_id, {
+                    "heartbeat_at": now.isoformat(),
+                    "eta_updated_at": now.isoformat(),
+                    "elapsed_seconds": elapsed,
+                    "remaining_seconds": remaining,
+                })
+            except Exception:
+                LOG.exception("Could not update AI production heartbeat for %s", job_id)
+
+    def _start_heartbeat(self, job_id: str) -> threading.Thread:
+        self._heartbeat_stop.clear()
+        thread = threading.Thread(target=self._heartbeat_loop, args=(job_id,), daemon=True)
+        thread.start()
+        return thread
 
     def load_model_files(self) -> None:
         generate = WAN_REPO_DIR / "generate.py"
@@ -345,12 +374,18 @@ class WanVideoWorker:
     def callback(self, message) -> None:
         try:
             event = json.loads(message.data.decode("utf-8"))
-            if event.get("engine") == "ai" and event.get("job_type") == "production_shot":
-                self.process_production_shot(event)
-                message.ack()
-                return
-            if event.get("engine") == "ai" and event.get("job_type") == "production_assemble":
-                self.process_production_assembly(event)
+            if event.get("engine") == "ai" and event.get("job_type") in {"production_shot", "production_assemble"}:
+                job_id = str(event.get("job_id", ""))
+                heartbeat = self._start_heartbeat(job_id) if job_id else None
+                try:
+                    if event.get("job_type") == "production_shot":
+                        self.process_production_shot(event)
+                    else:
+                        self.process_production_assembly(event)
+                finally:
+                    self._heartbeat_stop.set()
+                    if heartbeat:
+                        heartbeat.join(timeout=2)
                 message.ack()
                 return
             if event.get("job_type") != "video_generation":
