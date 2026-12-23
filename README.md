@@ -7,7 +7,7 @@ StudioVoice turns screenplay text into a stitched WAV narration track using a **
 - FastAPI backend and responsive browser UI.
 - Screenplay parser for uppercase Latin cues, Telugu-script cues, inline `NAME: dialogue`, scene headings, voice-over cues, parentheticals and action narration.
 - Manual gender selection (the app does not guess a character's gender from a name).
-- 20 documented Maya 2 Native built-in voice profiles with language/gender filtering; voice selection is independent for English and Telugu.
+- 20 documented Maya 2 Native built-in voice profiles with gender filtering, language coverage labels and per-voice audio previews; voice selection is independent for English and Telugu.
 - Per-character voice assignment and dialogue routing.
 - English/Telugu output selection, optional action narration, configurable pauses and WAV stitching.
 - Local pronunciation override dictionary stored in SQLite.
@@ -74,7 +74,8 @@ For WSL2, `127.0.0.1:8080` is usually reachable from Windows when WSL localhost 
 
 - `GET /api/health` — app and model-server status.
 - `POST /api/parse` — parse screenplay text.
-- `GET /api/voices?language=en|te&gender=male|female` — list trained built-in voices.
+- `GET /api/voices?language=en|te&gender=male|female&allow_cross_language=true` — list built-in voices and optionally include cross-lingual choices.
+- `POST /api/voices/preview` — generate a short WAV sample for a selected voice.
 - `POST /api/render` — generate and stitch the screenplay into WAV.
 - `GET /api/audio/{job_id}` — stream generated WAV.
 - `GET /api/lexicon?language=en|te` — list local pronunciation overrides.
@@ -97,7 +98,7 @@ Example render body:
 }
 ```
 
-The language selection controls synthesis language, **not translation**. Use your English screenplay for English output and the Telugu adaptation for Telugu output. The app currently renders one selected language per output track. Character assignments can store voices for both languages so the same cast can be rendered twice.
+Voices labelled `trained` have at least one hour of model training audio in that language; `cross-lingual` voices can still speak that language but may carry a different accent or pronunciation. Use the preview control to listen before choosing. The language selection controls synthesis language, **not translation**. Use your English screenplay for English output and the Telugu adaptation for Telugu output. The app currently renders one selected language per output track. Character assignments can store voices for both languages so the same cast can be rendered twice.
 
 ## Vocabulary and pronunciation
 

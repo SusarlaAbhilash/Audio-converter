@@ -138,3 +138,36 @@ def test_telugu_cross_lingual_voice_is_allowed_and_reported(monkeypatch):
     })
     assert response.status_code == 200, response.text
     assert response.json()["cross_lingual_voices"] == [{"speaker": "NILA", "voice": "Nivedita"}]
+
+
+def test_voice_preview_generates_audio_and_flags_cross_lingual_voice(monkeypatch):
+    import io
+    import wave
+    import numpy as np
+    import backend.app.main as main_module
+
+    class FakeEngine:
+        def __init__(self):
+            self.calls = []
+        def synthesize(self, text, language, voice):
+            self.calls.append((text, language, voice))
+            buffer = io.BytesIO()
+            with wave.open(buffer, "wb") as wav:
+                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
+                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
+            return buffer.getvalue()
+
+    fake = FakeEngine()
+    monkeypatch.setattr(main_module, "engine", fake)
+    response = client.post("/api/voices/preview", json={"voice_id": "Nivedita", "language": "te"})
+    assert response.status_code == 200, response.text
+    assert response.json()["cross_lingual"] is True
+    assert fake.calls[0][1:] == ("te", "Nivedita")
+    audio = client.get(response.json()["file"])
+    assert audio.status_code == 200
+    assert audio.content[:4] == b"RIFF"
+
+
+def test_voice_preview_rejects_unknown_voice():
+    response = client.post("/api/voices/preview", json={"voice_id": "UnknownVoice", "language": "en"})
+    assert response.status_code == 422

@@ -97,18 +97,53 @@ function makeSelect(labelText, field, current, options, speaker) {
   const label=document.createElement('label'); label.textContent=labelText;
   const select=document.createElement('select');
   options.forEach(opt=>{const o=document.createElement('option');o.value=opt.value;o.textContent=opt.label;o.selected=opt.value===current;select.append(o);});
-  select.addEventListener('change',()=>{
-    if(field==='gender'){
+  if(field==='gender'){
+    select.addEventListener('change',()=>{
       assignments[speaker].gender=select.value;
       assignments[speaker].voices={en:'',te:''};
       if(select.value==='male'){assignments[speaker].voices.en='Siddhant';assignments[speaker].voices.te='Siddhant';}
       if(select.value==='female'){assignments[speaker].voices.en='Vaidehi';assignments[speaker].voices.te='Vaidehi';}
       renderSpeakers();
-    } else {assignments[speaker].voices[field]=select.value;}
+      saveLocalState();
+    });
+    label.append(select);
+    return label;
+  }
+  const group=document.createElement('div'); group.className='voice-select-control';
+  label.append(select);
+  const preview=document.createElement('button');
+  preview.type='button'; preview.className='preview-voice';
+  preview.textContent='Create preview'; preview.disabled=!current;
+  preview.addEventListener('click',()=>createVoicePreview(field,select.value,preview));
+  select.addEventListener('change',()=>{
+    assignments[speaker].voices[field]=select.value;
+    preview.disabled=!select.value;
     saveLocalState();
   });
-  label.append(select); return label;
+  group.append(label,preview);
+  return group;
 }
+
+async function createVoicePreview(language, voiceId, button) {
+  if(!voiceId) return showStatus('Choose a voice before creating a preview.',true);
+  const previous=button.textContent;
+  button.disabled=true; button.textContent='Preparing…';
+  try{
+    const result=await api('/api/voices/preview',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({voice_id:voiceId,language})
+    });
+    const player=document.getElementById('voicePreviewPlayer');
+    player.src=result.file;
+    document.getElementById('previewVoiceLabel').textContent=
+      `${result.voice} · ${language==='en'?'English':'Telugu'}${result.cross_lingual?' · cross-lingual':''}`;
+    document.getElementById('voicePreviewResult').hidden=false;
+    showStatus('Voice preview is ready. Use the player above to listen before rendering the screenplay.');
+  }catch(error){showStatus(error.message,true);}
+  finally{button.disabled=false;button.textContent=previous;}
+}
+
 function renderSegments() {
   segmentsEl.className='segment-list'; segmentsEl.replaceChildren();
   parsed.segments.forEach(segment=>{

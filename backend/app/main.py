@@ -54,6 +54,12 @@ class PronunciationRequest(BaseModel):
     notes: str = Field(default="", max_length=500)
 
 
+class VoicePreviewRequest(BaseModel):
+    voice_id: str = Field(min_length=1, max_length=64)
+    language: str = Field(pattern="^(en|te)$")
+    text: str | None = Field(default=None, max_length=1200)
+
+
 @app.get("/api/health")
 def health():
     tts = engine.health()
@@ -75,6 +81,31 @@ def voices(language: str | None = None, gender: str | None = None, allow_cross_l
         raise HTTPException(status_code=422, detail="language must be en or te")
     return {"languages": [{"id": "en", "label": "English"}, {"id": "te", "label": "Telugu"}],
             "model": "Maya 2 Native", "voice_slots": list_voices(language, gender, allow_cross_language)}
+
+
+@app.post("/api/voices/preview")
+async def preview_voice(request: VoicePreviewRequest):
+    voice = get_voice(request.voice_id)
+    if not voice:
+        raise HTTPException(status_code=422, detail=f"Unknown voice '{request.voice_id}'.")
+    sample_text = (request.text or "").strip() or (
+        "Hello. This is a short StudioVoice sample." if request.language == "en"
+        else "నమస్కారం. ఇది స్టూడియో వాయిస్ పరీక్ష కోసం ఒక చిన్న నమూనా."
+    )
+    try:
+        audio = await run_in_threadpool(engine.synthesize, sample_text, request.language, voice["id"])
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    job_id = uuid.uuid4().hex
+    (GENERATED / f"{job_id}.wav").write_bytes(audio)
+    return {
+        "job_id": job_id,
+        "file": f"/api/audio/{job_id}",
+        "language": request.language,
+        "voice": voice["id"],
+        "cross_lingual": request.language not in voice["trained_languages"],
+        "format": "wav",
+    }
 
 
 @app.post("/api/render")
