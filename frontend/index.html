@@ -9,14 +9,14 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay to character narration</small></span></a>
-    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Checking local speech engine…</span></div>
+    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Checking speech service…</span></div>
   </header>
   <main class="shell">
     <section class="intro">
-      <div><p class="eyebrow">ENGLISH · తెలుగు · MULTI-CHARACTER</p><h1>Give every character<br/><em>their own voice.</em></h1><p class="sub">Import a screenplay, identify speakers, assign a different voice to each character, and render a stitched narration track locally.</p></div>
+      <div><p class="eyebrow">ENGLISH · తెలుగు · MULTI-CHARACTER</p><h1>Give every character<br/><em>their own voice.</em></h1><p class="sub">Import a screenplay, cast the voices, create original cinematic characters, and build film-style scene videos on your GCP studio.</p></div>
       <div class="step-pill"><span>01</span> Parse <b>→</b><span>02</span> Cast voices <b>→</b><span>03</span> Render audio</div>
     </section>
-    <section class="notice" id="engineNotice"><strong>Speech engine setup required.</strong> The StudioVoice interface can run without a GPU, but audio generation needs the local Maya 2 Native model server. Follow the local model setup instructions in README.md.</section>
+    <section class="notice" id="engineNotice"><strong>Speech service unavailable.</strong> Check the configured GCP speech worker and STUDIOVOICE_TTS_URL.</section>
     <section class="workspace">
       <div class="panel script-panel">
         <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Your script</h2></div><div class="script-actions"><label class="ghost upload-script" for="scriptFile">Import .txt / .md / .docx<input id="scriptFile" type="file" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label><button class="ghost" id="sampleBtn">Load sample</button></div></div>
@@ -48,6 +48,18 @@
       </div>
       <div id="renderStatus" class="render-status" aria-live="polite"></div>
       <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Download WAV ↓</a></div>
+    </section>
+    <section class="panel character-panel">
+      <div class="panel-head"><div><span class="kicker">ORIGINAL CHARACTER LAB</span><h2>Design cinematic human characters</h2></div><span class="count">FLUX.1 schnell · GCP GPU</span></div>
+      <p class="helper">Create original fictional characters from a written brief. StudioVoice generates multiple realistic casting portraits on your GCP GPU worker. Approve a design before using it in scene shots and speaking-character animation.</p>
+      <form id="characterDesignForm" class="character-form">
+        <label>Character name<input id="characterName" required maxlength="80" placeholder="e.g. Karthik" /></label>
+        <label>Appearance and personality brief<textarea id="characterDescription" required minlength="20" maxlength="4000" rows="5" placeholder="Describe age range, facial features, hair, build, wardrobe, personality, emotional quality and cultural details. Example: A 32-year-old coastal Andhra marine radio engineer, lean build, sun-touched skin, short wavy black hair, thoughtful dark eyes, light stubble, faded navy work shirt, restrained and observant expression."></textarea></label>
+        <label>Design candidates<select id="characterCandidateCount"><option value="2">2 candidates</option><option value="3">3 candidates</option><option value="4" selected>4 candidates</option></select></label>
+        <button class="primary" id="characterGenerateBtn" type="submit">Generate original characters <span>→</span></button>
+      </form>
+      <div id="characterDesignStatus" class="render-status" role="status" aria-live="polite"></div>
+      <div id="characterDesignResults" class="character-results" aria-live="polite"></div>
     </section>
     <section class="panel segments-panel">
       <div class="panel-head"><div><span class="kicker">PARSED SCRIPT</span><h2>Dialogue and narration</h2></div><span class="count" id="parsedCount">Not parsed</span></div>
