@@ -1,0 +1,267 @@
+"""Authenticated project, media-library and video-generation APIs."""
+from __future__ import annotations
+
+from typing import Any
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from .auth import get_current_user
+from . import user_storage
+from .media_jobs import MediaJobError, submit_video_generation
+
+router = APIRouter(prefix="/api", tags=["workspace"])
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    script: str = Field(default="", max_length=500_000)
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    script: str | None = Field(default=None, max_length=500_000)
+    assignments: dict[str, dict[str, Any]] | None = None
+
+
+class VideoRequest(BaseModel):
+    project_id: str = Field(default="default", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    prompt: str = Field(min_length=20, max_length=4000)
+    visual_style: str = Field(default="realistic", pattern=r"^(realistic|3d|2d)$")
+    asset_source: str = Field(default="upload", pattern=r"^(upload|generate)$")
+    reference_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    duration_seconds: int = Field(default=5, ge=5, le=10)
+    orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+
+
+def _upload_size(file: UploadFile) -> int:
+    file.file.seek(0, 2)
+    size = file.file.tell()
+    file.file.seek(0)
+    return size
+
+
+def _stream_response(stream, content_type: str, size: int, filename: str | None = None):
+    import urllib.parse
+    headers = {
+        "Cache-Control": "private, no-store",
+        "Content-Length": str(size),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if filename:
+        safe = filename.replace('"', "").replace("\r", "").replace("\n", "")
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{urllib.parse.quote(safe)}"
+    return StreamingResponse(stream, media_type=content_type, headers=headers)
+
+
+@router.post("/projects", status_code=201)
+def create_project(request: ProjectCreate, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.create_project(user["uid"], request.name, request.script)
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects")
+def list_projects(user: dict = Depends(get_current_user)):
+    try:
+        return {"projects": user_storage.list_projects(user["uid"])}
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.get_project(user["uid"], project_id)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.put("/projects/{project_id}")
+def update_project(project_id: str, request: ProjectUpdate, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.update_project(
+            user["uid"], project_id, request.model_dump(exclude_unset=True)
+        )
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.delete("/projects/{project_id}")
+def delete_project(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.delete_project(user["uid"], project_id)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/media", status_code=201)
+async def upload_media(
+    project_id: str,
+    file: UploadFile = File(...),
+    media_type: str = Form(...),
+    title: str = Form(default=""),
+    script_text: str = Form(default=""),
+    user: dict = Depends(get_current_user),
+):
+    try:
+        record = await __import__("starlette.concurrency", fromlist=["run_in_threadpool"]).run_in_threadpool(
+            user_storage.upload_media,
+            user["uid"], project_id, file.file, file.filename or "upload",
+            file.content_type or "", _upload_size(file), media_type, title, script_text,
+        )
+        return record
+    except user_storage.UserStorageError as exc:
+        status = 413 if "limit" in str(exc).lower() or "size" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+
+@router.get("/projects/{project_id}/media")
+def list_project_media(
+    project_id: str,
+    media_type: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        return {"items": user_storage.list_media(user["uid"], project_id, media_type)}
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/media/{asset_id}")
+def get_project_media(project_id: str, asset_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.get_media(user["uid"], project_id, asset_id)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/media/{asset_id}/content")
+def stream_project_media(
+    project_id: str,
+    asset_id: str,
+    download: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        stream, record = user_storage.stream_media(user["uid"], project_id, asset_id)
+        return _stream_response(
+            stream, record["content_type"], record["size_bytes"],
+            record["filename"] if download else None,
+        )
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 403
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/media/{asset_id}/script")
+def get_media_script(project_id: str, asset_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return {"text": user_storage.get_script_text(user["uid"], project_id, asset_id)}
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 422
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.delete("/projects/{project_id}/media/{asset_id}")
+def delete_project_media(project_id: str, asset_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return user_storage.delete_media(user["uid"], project_id, asset_id)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/characters/reference", status_code=201)
+async def upload_character_reference(
+    project_id: str,
+    file: UploadFile = File(...),
+    character_name: str = Form(...),
+    description: str = Form(default=""),
+    visual_style: str = Form(default="realistic"),
+    user: dict = Depends(get_current_user),
+):
+    if visual_style not in {"realistic", "3d", "2d"}:
+        raise HTTPException(status_code=422, detail="Choose realistic, 3D or 2D character appearance.")
+    try:
+        run = __import__("starlette.concurrency", fromlist=["run_in_threadpool"]).run_in_threadpool
+        character = await run(
+            user_storage.save_character_reference,
+            user["uid"], project_id, file.file, file.filename or "character-reference",
+            file.content_type or "", _upload_size(file), character_name, description, visual_style,
+        )
+        return character
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        await file.close()
+
+
+@router.get("/projects/{project_id}/characters")
+def list_project_characters(project_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return {"characters": user_storage.list_characters(user["uid"], project_id)}
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/characters/{character_id}/image")
+def stream_character_image(project_id: str, character_id: str, user: dict = Depends(get_current_user)):
+    try:
+        character = user_storage.get_character(user["uid"], project_id, character_id)
+        stream, details = user_storage.stream_gcs_uri(user["uid"], character["canonical_image_uri"])
+        return _stream_response(stream, details["content_type"], details["size"])
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 403
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/video/generate", status_code=202)
+def create_video_job(request: VideoRequest, user: dict = Depends(get_current_user)):
+    try:
+        user_storage.ensure_project(user["uid"], request.project_id)
+        reference_uri = None
+        if request.asset_source == "upload":
+            if request.reference_asset_id:
+                media = user_storage.get_media(user["uid"], request.project_id, request.reference_asset_id)
+                if media["media_type"] != "image":
+                    raise HTTPException(status_code=422, detail="Choose an uploaded character reference image.")
+                reference_uri = media["gs_uri"]
+            elif request.character_id:
+                character = user_storage.get_character(user["uid"], request.project_id, request.character_id)
+                reference_uri = character["canonical_image_uri"]
+            else:
+                raise HTTPException(status_code=422, detail="Select an uploaded image or a saved character reference.")
+        elif request.character_id:
+            character = user_storage.get_character(user["uid"], request.project_id, request.character_id)
+            if character.get("visual_style") != request.visual_style:
+                raise HTTPException(status_code=422, detail="Character style does not match the selected video style.")
+            reference_uri = character["canonical_image_uri"]
+
+        job = submit_video_generation(
+            owner_uid=user["uid"],
+            project_id=request.project_id,
+            prompt=request.prompt,
+            visual_style=request.visual_style,
+            asset_source=request.asset_source,
+            reference_image_uri=reference_uri,
+            character_id=request.character_id,
+            duration_seconds=request.duration_seconds,
+            orientation=request.orientation,
+        )
+        return {
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "job_type": job["job_type"],
+            "status_url": f"/api/media-jobs/{job['job_id']}",
+        }
+    except (MediaJobError, user_storage.UserStorageError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
