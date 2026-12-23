@@ -73,7 +73,15 @@ The ETA starts with a configurable per-shot estimate and improves using complete
 - Reuses saved character reference images for matching dialogue speakers.
 - Saves shot checkpoints to temporary GCS storage and uses the shared final assembler.
 
-**Important limitation:** the current Conventional Cinema worker is an asset-based 2D/2.5D animatic renderer. It can assemble a screenplay into a review MP4, but it is not yet a rigged photorealistic 3D actor/scene production system. Realistic 3D performances require supplied rigged character models, environments and authored animation clips or a separately authored Blender asset pipeline. It cannot invent new realistic actors/locations from text without generative AI or prepared assets.
+Conventional Cinema now has a Blender 3D path alongside its existing 2D/2.5D renderer:
+
+- Procedural humanoid actors are generated from saved character profiles and attached to hierarchical armatures.
+- Project-owned rigged GLB, glTF and FBX characters can be uploaded privately and assigned per character. The importer normalizes model size/placement and uses embedded actions where available; it falls back to bone-name-based humanoid action templates when it cannot select a suitable clip.
+- Built-in procedural animation templates include idle, talk, walk/run, sit, point, turn, wave, nod, shrug, crouch/kneel, laugh/cry, fear/anger and fight actions.
+- Scene generation creates stylized interiors/exteriors, props, vehicles and weather treatments, with animated camera movement, depth of field and cinematic key/fill/rim lighting.
+- Each rendered shot is saved to the existing job checkpoint pipeline; FFmpeg then assembles the screenplay shots and optional dual-track spatial-audio programme into the final MP4.
+
+**Quality boundaries:** this is a controllable stylized procedural 3D production engine, not a photorealistic AAA digital-human system. It does not provide universal retargeting for every custom skeleton, production motion capture, physically simulated hair/cloth/crowds or detailed facial acting. Dialogue mouth shapes are estimated from screenplay graphemes, not aligned to actual waveform phonemes; validated English/Telugu audio-driven lip-sync remains a separate milestone. Use self-contained GLB models where possible; external files referenced by glTF or FBX may need to be packaged with the model. A real Blender render and custom-model import test on the target GCP worker are required before treating the deployment as production-accepted.
 
 ## AI Cinema
 
@@ -88,7 +96,7 @@ Wan's documented single-GPU TI2V-5B path needs roughly 24 GB VRAM; an NVIDIA L4 
 ## Important feature boundaries
 
 - The movie pipeline creates storyboard shots and assembles them into one MP4. It is a scene/shot production and review system, not a guaranteed cinema-release renderer.
-- Conventional Cinema currently makes image-based 2D/2.5D animatic shots, not rigged photorealistic 3D performances.
+- Conventional Cinema includes a Blender procedural/imported-rig 3D path and a retained image-based 2D/2.5D path; its 3D output is stylized, not photorealistic AAA animation.
 - AI Cinema depends on the private Wan GPU worker and sufficient GPU VRAM/model storage.
 - Dialogue text is captioned from the screenplay. For spoken movie dialogue, render/upload a soundtrack WAV in Audio Studio and select it in production. Per-line audio alignment/lip-sync inside each shot is not yet implemented.
 - EchoMimic talking-character facial/body animation and validated Telugu phoneme-level lip-sync remain future milestones. Telugu narration is supported; Telugu talking-character lip-sync is not yet claimed supported.
@@ -126,7 +134,7 @@ Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore. Configure Firebase s
 - workers/speech/Dockerfile: private Mithi v1 Edge CPU speech worker.
 - workers/gpu/Dockerfile: FLUX.1 schnell character-design GPU worker.
 - workers/gpu/video.Dockerfile: Wan 2.2 AI Cinema GPU worker.
-- workers/conventional/Dockerfile: CPU-only Conventional Cinema worker.
+- workers/conventional/Dockerfile: CPU Conventional Cinema worker with headless Blender, FFmpeg, Cycles CPU rendering and model-import support.
 
 Do not expose worker ports or the Cloud Storage bucket publicly. Cloud Run must allow users to load the sign-in UI; protected data endpoints verify Firebase ID tokens. Keep STUDIOVOICE_AUTH_DISABLED unset/false in production.
 
