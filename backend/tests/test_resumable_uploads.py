@@ -177,3 +177,43 @@ def test_create_resumable_upload_session_accepts_private_glb_models(monkeypatch)
     assert pending["filename"] == "original-character.glb"
     assert pending["object_name"].endswith(".glb")
     assert pending["size_bytes"] == 25 * 1024 * 1024
+
+
+
+@pytest.mark.parametrize(
+    "filename,content_type",
+    [
+        ("character.glb", "model/gltf-binary"),
+        ("character.gltf", "model/gltf+json"),
+        ("character.fbx", "application/x-fbx"),
+    ],
+)
+def test_create_resumable_upload_session_accepts_rigged_model_formats(
+    monkeypatch, filename, content_type
+):
+    bucket = FakeBucket()
+    monkeypatch.setattr(user_storage, "_bucket", lambda: bucket)
+    monkeypatch.setattr(
+        user_storage, "ensure_project",
+        lambda uid, pid: {"project_id": pid, "name": "My Studio"},
+    )
+
+    result = user_storage.create_resumable_upload_session(
+        uid="firebase-user-01",
+        project_id="project01",
+        filename=filename,
+        content_type=content_type,
+        size=1024 * 1024,
+        media_type="model",
+        title=filename,
+    )
+
+    pending_path = (
+        "studiovoice/users/firebase-user-01/projects/project01/media/upload_sessions/"
+        + result["asset_id"] + ".json"
+    )
+    pending = json.loads(bucket.blobs[pending_path].download_as_text())
+    assert pending["media_type"] == "model"
+    assert pending["filename"] == filename
+    assert pending["content_type"] == content_type
+    assert pending["object_name"].endswith("." + filename.rsplit(".", 1)[-1])
