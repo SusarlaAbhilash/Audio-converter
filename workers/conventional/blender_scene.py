@@ -676,12 +676,12 @@ def import_rigged_model(path, name, position, animation="idle", duration_frames=
     return {"root": root, "armatures": armatures, "actions": actions}
 
 
-def make_actor(config, index, position, animation, frames):
+def make_actor(config, index, position, animation, frames, shot):
     name = config.get("name") or "Character " + str(index + 1)
     description = config.get("description") or ""
     model_path = config.get("model_path") or ""
     if model_path:
-        imported = import_rigged_model(model_path, name, position, animation, duration_frames)
+        imported = import_rigged_model(model_path, name, position, animation, frames)
         if imported:
             return imported
     rig = create_procedural_character(
@@ -807,7 +807,7 @@ def main():
         positions = [(-2.0, 0.4, 0.0), (1.8, 0.9, 0.0), (0.0, 2.2, 0.0), (3.5, 2.8, 0.0)]
     for index, character in enumerate(cast):
         actor_animation = animation if index == 0 else "idle"
-        make_actor(character, index, positions[index], actor_animation, frames)
+        make_actor(character, index, positions[index], actor_animation, frames, shot)
 
     if shot.get("shot_type") == "dialogue_closeup":
         # Move the primary actor to the visual centre for a conventional dialogue setup.
