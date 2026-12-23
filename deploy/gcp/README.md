@@ -204,7 +204,133 @@ Large audio/video uploads use a GCS resumable session: FastAPI authenticates the
 
 Deleting a library item removes its media object, all object generations, attached screenplay sidecar and manifest. The bootstrap config disables object versioning and soft-delete retention to make app deletion permanent for new objects. If the bucket already contained soft-deleted objects before this setting was changed, their existing retention may still run to expiry.
 
-## Current video scope
+## Long-form movie production: Firestore, CPU Conventional Cinema and AI Cinema
 
-The Wan worker renders individual prompt-led or image-referenced clips. The full screenplay-to-storyboard planner, multi-shot timeline editor, transitions, EchoMimic talking-character animation, Telugu lip-sync and complete feature-length MP4 assembly are not yet implemented. Treat this version as scene/shot generation and review, not as a finished automated feature-film renderer.
+Long-form production is a durable server-side workflow. The browser only submits the screenplay and displays Firestore job state. Logging out, closing the browser or switching devices does not cancel a job. The workers continue on GCP while their VM/container remains running; a later login with the same Firebase account retrieves the same project and production history.
 
+### Database and file storage
+
+Enable the Firestore-backed data layer on the API and on every production worker:
+
+```bash
+STUDIOVOICE_DATABASE_BACKEND=firestore
+```
+
+Firestore is the database of record for:
+- user-owned projects, names, screenplay text and character voice assignments;
+- character metadata, style, reference asset IDs and canonical character URI;
+- audio/video/image media manifests, file sizes, storage counters and attached screenplay/dialogue text;
+- production job state, scene/shot storyboard, progress events, retry state, timestamps and ETA;
+- the final movie's media asset ID and project ownership.
+
+Long screenplay and attached script text are split into ordered Firestore chunks to stay below the per-document size limit. Actual WAV, MP4 and image bytes are not stored inside Firestore documents. They remain in the private Cloud Storage bucket, with references recorded in Firestore.
+
+After deploying the new API, migrate existing GCS JSON project manifests for each Firebase account before relying on Firestore as the only metadata backend:
+
+```bash
+export STUDIOVOICE_DATABASE_BACKEND=firestore
+export GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID"
+export STUDIOVOICE_GCS_BUCKET="your-private-bucket"
+python tools/migrate_gcs_to_firestore.py --uid "FIREBASE_AUTH_UID"
+```
+
+Run this once for every existing Firebase user who has previous cloud projects. Existing binary files stay at their current Cloud Storage object names; the migration imports their metadata and any attached screenplay text. It does not migrate files that existed only on a local computer.
+
+### Queue and independent background workers
+
+The bootstrap creates three worker subscriptions on the shared media topic:
+- `studiovoice-media-worker` for the character-design worker;
+- `studiovoice-video-worker` for AI Cinema / Wan 2.2;
+- `studiovoice-conventional-worker` for Conventional Cinema.
+
+Build the CPU Conventional Cinema worker:
+
+```bash
+gcloud builds submit --tag "$REGISTRY/conventional:latest" --file workers/conventional/Dockerfile .
+```
+
+Attach the `studiovoice-conventional` service account to a private CPU VM. The worker needs no NVIDIA GPU:
+
+```bash
+mkdir -p /mnt/disks/studiovoice-work/tmp
+docker run -d --name studiovoice-conventional --restart unless-stopped \
+  -v /mnt/disks/studiovoice-work:/work \
+  -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
+  -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_DATABASE_BACKEND=firestore \
+  -e STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION="$STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION" \
+  -e TMPDIR=/work/tmp \
+  "$REGISTRY/conventional:latest"
+```
+
+The conventional renderer creates deterministic image-based 2D/2.5D animatic shots from uploaded character/scene artwork and FFmpeg camera movement. It does not call FLUX, Wan or another generative image/video model. It is not yet a rigged photorealistic 3D performance renderer: actual walking, facial performance and full 3D movement need rigged 3D models and authored animation clips. The UI requires uploaded character/background images for good continuity.
+
+Build the Wan video worker if you have enabled AI Cinema:
+
+```bash
+gcloud builds submit --tag "$REGISTRY/video-gpu:latest" --file workers/gpu/video.Dockerfile .
+```
+
+### Disk space versus GPU VRAM
+
+These are different resources:
+- **24 GB boot disk:** storage for the VM operating system and basic services. It is not enough for the Wan model checkpoint and long-form video assembly scratch.
+- **Wan model disk:** attach a separate persistent disk; use at least 100–150 GB for the published checkpoint, Hugging Face cache, model metadata and working room. Mount it at `/models`.
+- **Assembly scratch disk:** provide a separate writable work mount (for example `/work`) for FFmpeg batches and final assembly. Long scripts can generate many clips; monitor this disk and keep free space.
+- **GPU VRAM:** the selected Wan 2.2 TI2V-5B reference path requires approximately 24 GB GPU memory. An NVIDIA L4 is one possible minimum configuration; it is not the only possible GPU. A 24 GB disk does not give the VM 24 GB VRAM.
+
+The Wan checkpoint snapshot is about 34 GB in the referenced published file listing, so do not place it on the 24 GB boot disk. The model and Hugging Face cache must be on the attached persistent model disk. The AI worker also requires an NVIDIA GPU with sufficient VRAM; if your GCP server has no such GPU, leave AI Cinema disabled and use Conventional Cinema.
+
+Attach the `studiovoice-gpu` service account, configure NVIDIA drivers and Container Toolkit, mount the model disk at `/models`, and mount an assembly/scratch disk at `/work`. Then run:
+
+```bash
+mkdir -p /mnt/disks/studiovoice-models /mnt/disks/studiovoice-work/tmp
+docker run -d --name studiovoice-video-worker --restart unless-stopped \
+  --gpus all --ipc=host \
+  -v /mnt/disks/studiovoice-models:/models \
+  -v /mnt/disks/studiovoice-work:/work \
+  -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
+  -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_DATABASE_BACKEND=firestore \
+  -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
+  -e WAN_MODEL_DIR=/models/Wan2.2-TI2V-5B \
+  -e HF_HOME=/models/huggingface \
+  -e TMPDIR=/work/tmp \
+  -e HF_TOKEN="$HF_TOKEN" \
+  "$REGISTRY/video-gpu:latest"
+```
+
+Also set `STUDIOVOICE_DATABASE_BACKEND=firestore` on the Cloud Run API. The API service account and both production worker service accounts need the Firestore and storage/Pub/Sub IAM permissions created by `bootstrap.sh`. The conventional worker has no public HTTP port; neither worker should be exposed to the internet.
+
+### What happens when a large screenplay is submitted
+
+1. The API saves the screenplay to the project and creates a Firestore production job.
+2. The storyboard planner splits the screenplay into scene records and individual shot records, retaining dialogue speaker names and text.
+3. The first shot is published to Pub/Sub. The selected engine's worker renders one shot at a time and saves each completed MP4 checkpoint to the temporary Cloud Storage production prefix.
+4. After each shot, Firestore records the shot status, completed counts, progress percentage, elapsed time, average observed render time and remaining-time estimate. Worker heartbeats update elapsed/remaining time while a shot is being rendered.
+5. When every shot is complete, a final assembly task concatenates the clips, adds dialogue subtitles and optionally muxes the selected Audio Library WAV, then saves one finished MP4 to the user's Video Library.
+6. Only after the final output and completed job state are committed does the worker remove the intermediate shot clips.
+
+Jobs are not tied to a browser session. Logging out does not stop them. If the VM/worker is stopped, processing pauses until that worker is started again; Pub/Sub retains queued messages for the configured seven-day retention period. Keep the worker VM running for continuous background processing. The current code has shot checkpoints and retry handling; it still needs real-GCP failure/restart acceptance tests before claiming production-grade recovery.
+
+Progress/ETA is an estimate, not a guaranteed completion time. Initial ETA uses configured per-shot estimates, then is recalculated from completed shot timings and updated by a worker heartbeat. A very long screenplay can expand into many clips; the default storyboard guard is 1,200 shots (`STUDIOVOICE_MAX_SHOTS`) and can be raised after storage, time and cost review.
+
+### Storage limits and cleanup
+
+Firestore stores metadata and text; Cloud Storage stores persistent media binaries. The default account quota is 18 GiB across projects and the default per-project quota is 12 GiB. These can be changed with `STUDIOVOICE_USER_QUOTA_BYTES` and `STUDIOVOICE_PROJECT_QUOTA_BYTES`. The default maximum final movie size is 8 GiB (`STUDIOVOICE_MAX_OUTPUT_BYTES`). Deleted library items have their GCS objects and Firestore metadata removed; their size is subtracted from the usage counters.
+
+Temporary shot clips are not shown in the user library and are stored beneath `studiovoice-tmp/productions/`. Successful assembly deletes them. The lifecycle file `deploy/gcp/temp-lifecycle.json` deletes orphaned temporary clips older than seven days. Applying a lifecycle file replaces the bucket's existing lifecycle rules, so inspect/export existing rules before running:
+
+```bash
+gcloud storage buckets update "gs://$STUDIOVOICE_GCS_BUCKET" --lifecycle-file=deploy/gcp/temp-lifecycle.json
+```
+
+Keep permanent user media under the account quotas, and do not enable object versioning/soft-delete retention if immediate physical reclamation after user deletion is required. New GCS buckets are configured by the bootstrap script for no object versioning and no soft-delete retention; existing bucket policy/retention settings should be checked before applying it.
+
+### Current implementation boundaries
+
+- Conventional Cinema is a no-generative-AI image-based 2D/2.5D animatic renderer. It is not a ready-made full 3D rig/actor performance system.
+- AI Cinema uses Wan 2.2 for individual storyboard shots; FLUX character generation can be used for project character design. AI Cinema requires the GPU worker and separate model disk.
+- Both paths share scene/shot storyboards, durable job progress, ETA, final MP4 assembly and cloud libraries.
+- Dialogue text is placed into subtitles. To include spoken dialogue in the final movie, first render or upload a soundtrack WAV in Audio Studio and select it in the production panel. The current pipeline does not yet synthesize and time-align every screenplay line into per-shot audio automatically.
+- This implementation has passed source-level CI tests with GCP mocked. Actual GCP IAM, queue delivery, Wan inference, FFmpeg production assembly, device-to-device access and restart recovery must be acceptance-tested in your project before relying on it for a full feature film.
