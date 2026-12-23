@@ -105,8 +105,15 @@ def submit_production(
     character_reference_uri = None
     if character_id:
         character = user_storage.get_character(owner_uid, project_id, character_id)
-        if engine == "conventional" and character.get("asset_source") != "upload":
-            raise ProductionError("Conventional Cinema uses uploaded character artwork, not AI-generated designs.")
+        if (
+            engine == "conventional"
+            and visual_style != "3d"
+            and character.get("asset_source") != "upload"
+        ):
+            raise ProductionError(
+                "Conventional 2D/2.5D Cinema uses uploaded character artwork. "
+                "Conventional 3D Cinema can use approved character descriptions to build a procedural 3D actor."
+            )
         if character.get("visual_style") != visual_style:
             raise ProductionError("The selected character uses a different visual style.")
         character_reference_uri = character.get("canonical_image_uri")
@@ -117,15 +124,28 @@ def submit_production(
             raise ProductionError("Choose an image-library item for the scene background.")
         background_uri = background.get("gs_uri")
     character_refs = {}
+    character_profiles = {}
     for saved_character in user_storage.list_characters(owner_uid, project_id):
         if saved_character.get("visual_style") != visual_style:
             continue
-        if engine == "conventional" and saved_character.get("asset_source") != "upload":
+        if (
+            engine == "conventional"
+            and visual_style != "3d"
+            and saved_character.get("asset_source") != "upload"
+        ):
             continue
-        character_name = str(saved_character.get("name", "")).strip().upper()
+        character_name = str(saved_character.get("name", "")).strip()
+        character_key = character_name.upper()
         image_uri = saved_character.get("canonical_image_uri")
-        if character_name and image_uri:
-            character_refs[character_name] = image_uri
+        if character_name:
+            character_profiles[character_key] = {
+                "name": character_name,
+                "character_id": saved_character.get("character_id") or saved_character.get("id") or character_key,
+                "description": str(saved_character.get("description") or "")[:4000],
+                "visual_style": visual_style,
+            }
+            if image_uri and saved_character.get("asset_source") == "upload":
+                character_refs[character_key] = image_uri
 
     storyboard = build_storyboard(
         script,
@@ -177,6 +197,7 @@ def submit_production(
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,
         "character_refs": character_refs,
+        "character_profiles": character_profiles,
         "background_asset_id": background_asset_id,
         "background_uri": background_uri,
         "storyboard_summary": {
