@@ -184,7 +184,7 @@ async def preview_voice(request: VoicePreviewRequest, user: dict = Depends(get_c
 
 
 @app.post("/api/render")
-async def render(request: RenderRequest):
+async def render(request: RenderRequest, user: dict = Depends(get_current_user)):
     parsed = parse_screenplay(request.script)
     active_segments = [segment for segment in parsed["segments"]
                        if segment["kind"] in {"dialogue", "narration"}
@@ -212,9 +212,23 @@ async def render(request: RenderRequest):
                                         request.pause_ms, request.include_narration)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503 if isinstance(exc, RuntimeError) else 422, detail=str(exc)) from exc
-    job_id = uuid.uuid4().hex
-    out_path = GENERATED / f"{job_id}.wav"
-    out_path.write_bytes(audio)
+    try:
+        record = await run_in_threadpool(
+            user_storage.upload_media,
+            user["uid"], request.project_id, io.BytesIO(audio),
+            f"studiovoice-{request.language}-{uuid.uuid4().hex[:8]}.wav",
+            "audio/wav", len(audio), "audio",
+            f"Screenplay narration ({request.language.upper()})",
+            request.script,
+            {"kind": "screenplay_narration", "language": request.language, "segments": len(active_segments)},
+        )
+        await run_in_threadpool(
+            user_storage.update_project,
+            user["uid"], request.project_id,
+            {"script": request.script, "assignments": request.assignments},
+        )
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     cross_lingual = [
         {"speaker": speaker, "voice": voice_id}
         for speaker in active_speakers
@@ -222,9 +236,12 @@ async def render(request: RenderRequest):
         for voice_id in [str(config.get("voices", {}).get(request.language) or config.get("voice_id"))]
         if request.language not in get_voice(voice_id)["trained_languages"]
     ]
-    return {"job_id": job_id, "language": request.language, "file": f"/api/audio/{job_id}",
-            "download": f"/api/audio/{job_id}?download=true", "cross_lingual_voices": cross_lingual,
-            "segments": len(active_segments), "bytes": len(audio), "format": "wav", "sample_rate": 24000}
+    return {"job_id": record["asset_id"], "asset_id": record["asset_id"],
+            "project_id": record["project_id"], "language": request.language,
+            "file": f"/api/projects/{record['project_id']}/media/{record['asset_id']}/content",
+            "download": f"/api/projects/{record['project_id']}/media/{record['asset_id']}/content?download=true",
+            "cross_lingual_voices": cross_lingual, "segments": len(active_segments),
+            "bytes": len(audio), "format": "wav", "sample_rate": 24000}
 
 
 @app.get("/api/audio/{job_id}")
