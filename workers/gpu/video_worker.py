@@ -286,6 +286,9 @@ class WanVideoWorker:
             raise ValueError("AI movie production job was not found.")
         if job.get("status") in {"completed", "failed", "cancelled"}:
             return
+        if job.get("cancel_requested"):
+            advance_production(job_id)
+            return
         scene = next((item for item in project_database.list_scenes(job_id) if item["scene_id"] == scene_id), None)
         shots = project_database.list_shots(job_id, scene_id)
         shot = next((item for item in shots if item["shot_id"] == shot_id), None)
