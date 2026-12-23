@@ -666,12 +666,17 @@ async function loadProductionOptions() {
     noCharacter.value = "";
     noCharacter.textContent = "Use only matched speaker references / no primary character";
     characterSelect.append(noCharacter);
-    (savedCharacters || []).forEach((character) => {
-      const option = document.createElement("option");
-      option.value = character.character_id;
-      option.textContent = character.name + " · " + character.visual_style + " · " + character.asset_source;
-      characterSelect.append(option);
-    });
+    const productionEngine = $("productionEngine").value;
+    const productionStyle = styleChoice();
+    (savedCharacters || [])
+      .filter((character) => character.visual_style === productionStyle)
+      .filter((character) => productionEngine !== "conventional" || character.asset_source === "upload")
+      .forEach((character) => {
+        const option = document.createElement("option");
+        option.value = character.character_id;
+        option.textContent = character.name + " · " + character.visual_style + " · " + character.asset_source;
+        characterSelect.append(option);
+      });
     if ([...characterSelect.options].some((o) => o.value === oldCharacter)) characterSelect.value = oldCharacter;
 
     const backgroundSelect = $("productionBackgroundSelect");
@@ -918,6 +923,9 @@ async function cancelProduction(jobId, button) {
 
 $("startProductionBtn").addEventListener("click", startProduction);
 $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
+document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
+  radio.addEventListener("change", loadProductionOptions);
+});
 $("productionEngine").addEventListener("change", () => {
   const isAI = $("productionEngine").value === "ai";
   loadProductionOptions();
