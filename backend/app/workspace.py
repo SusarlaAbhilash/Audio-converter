@@ -339,9 +339,13 @@ def list_movie_productions(project_id: str, user: dict = Depends(get_current_use
 
 
 @router.get("/productions/{job_id}")
-def movie_production_status(job_id: str, user: dict = Depends(get_current_user)):
+def movie_production_status(
+    job_id: str,
+    details: bool = False,
+    user: dict = Depends(get_current_user),
+):
     try:
-        return get_production(job_id, user["uid"])
+        return get_production(job_id, user["uid"], include_shots=details)
     except ProductionError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
