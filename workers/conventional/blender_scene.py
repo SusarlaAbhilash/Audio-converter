@@ -150,7 +150,27 @@ def character_palette(profile, name):
     skin_options = [(0.52, 0.29, 0.19), (0.68, 0.43, 0.30), (0.35, 0.19, 0.12), (0.78, 0.57, 0.42)]
     hair_options = [(0.035, 0.025, 0.02), (0.12, 0.055, 0.025), (0.24, 0.16, 0.08), (0.32, 0.22, 0.12)]
     wardrobe = [(0.10, 0.18, 0.29), (0.36, 0.12, 0.10), (0.12, 0.28, 0.22), (0.36, 0.30, 0.18), (0.22, 0.18, 0.32)]
-    return seed, rng.choice(skin_options), rng.choice(hair_options), rng.choice(wardrobe)
+    skin, hair, clothes = rng.choice(skin_options), rng.choice(hair_options), rng.choice(wardrobe)
+    description = str(profile.get("description") or "").lower()
+    color_map = {
+        "red": (0.48, 0.055, 0.04), "blue": (0.055, 0.14, 0.42),
+        "green": (0.055, 0.28, 0.12), "black": (0.025, 0.025, 0.03),
+        "white": (0.78, 0.76, 0.70), "yellow": (0.62, 0.40, 0.035),
+        "purple": (0.27, 0.075, 0.34), "brown": (0.20, 0.085, 0.035),
+    }
+    for color_name, rgb in color_map.items():
+        if color_name + " hair" in description:
+            hair = rgb
+        if any(token in description for token in (color_name + " shirt", color_name + " jacket", color_name + " dress", "wearing " + color_name)):
+            clothes = rgb
+    skin_words = {
+        "fair skin": (0.78, 0.57, 0.43), "light skin": (0.72, 0.49, 0.34),
+        "medium brown skin": (0.52, 0.29, 0.19), "dark skin": (0.32, 0.17, 0.11),
+    }
+    for phrase, rgb in skin_words.items():
+        if phrase in description:
+            skin = rgb
+    return seed, skin, hair, clothes
 
 
 def build_character(name, profile, x_offset, seed_salt=0):
@@ -177,6 +197,24 @@ def build_character(name, profile, x_offset, seed_salt=0):
     ellipsoid(name + "_Head", pos(0, -0.005, 3.02), (0.29, 0.26, 0.39), skin, rig, "head")
     ellipsoid(name + "_HairCap", pos(0, 0.005, 3.28), (0.305, 0.275, 0.19), hair, rig, "head")
     ellipsoid(name + "_HairFringe", pos(0, -0.235, 3.20), (0.23, 0.075, 0.10), hair, rig, "head")
+    description = str(profile.get("description") or "").lower()
+    if "long hair" in description:
+        for side_sign in (-1, 1):
+            ellipsoid(name + "_LongHair", pos(side_sign * 0.23, 0.075, 2.82), (0.12, 0.16, 0.48), hair, rig, "head")
+    if "beard" in description:
+        ellipsoid(name + "_Beard", pos(0, -0.225, 2.78), (0.205, 0.075, 0.16), hair, rig, "head")
+    if "glasses" in description or "spectacles" in description:
+        for side_sign in (-1, 1):
+            bpy.ops.mesh.primitive_torus_add(
+                major_radius=0.061, minor_radius=0.009,
+                location=pos(side_sign * 0.105, -0.273, 3.075),
+                rotation=(math.radians(90), 0, 0),
+            )
+            frame = bpy.context.object
+            frame.name = name + "_GlassesFrame"
+            frame.data.materials.append(hair)
+            assign_rig(frame, rig, "head")
+        capsule(name + "_GlassesBridge", pos(-0.045, -0.273, 3.075), pos(0.045, -0.273, 3.075), 0.008, hair, rig, "head")
     for sign in (-1, 1):
         ellipsoid(name + "_Ear", pos(sign * 0.29, -0.005, 3.01), (0.055, 0.075, 0.095), skin, rig, "head")
         ellipsoid(name + "_EyeWhite", pos(sign * 0.105, -0.244, 3.075), (0.054, 0.027, 0.043), eye_white, rig, "head")
