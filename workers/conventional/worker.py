@@ -125,7 +125,10 @@ class ConventionalCinemaWorker:
                 or job.get("character_reference_uri")
             )
             background_uri = job.get("background_uri")
-            if reference_uri:
+            visual_style = job.get("visual_style", "realistic")
+            # 3D mode builds a consistent procedural rig from the screenplay
+            # character profile. The optional still reference remains a 2D/2.5D input.
+            if reference_uri and visual_style != "3d":
                 reference_path = download_gcs_uri(reference_uri, Path(temp) / "character-reference")
             if background_uri:
                 background_path = download_gcs_uri(background_uri, Path(temp) / "scene-background")
@@ -133,12 +136,14 @@ class ConventionalCinemaWorker:
             render_conventional_shot(
                 scene=scene,
                 shot=shot,
-                visual_style=job.get("visual_style", "realistic"),
+                visual_style=visual_style,
                 orientation=job.get("orientation", "landscape"),
                 duration_seconds=int(job.get("shot_duration_seconds", 8)),
                 destination=output,
                 reference_image=str(reference_path) if reference_path else None,
                 background_image=str(background_path) if background_path else None,
+                character_profiles=job.get("character_profiles") or {},
+                actor_names=scene.get("speakers") or [],
             )
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
 
