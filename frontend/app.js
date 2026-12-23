@@ -720,8 +720,8 @@ function spatialCuePreset(value) {
   const presets = {
     front_center: { from_azimuth: 0, to_azimuth: 0, mode: "point" },
     rear_center: { from_azimuth: 180, to_azimuth: 180, mode: "point" },
-    rear_left: { from_azimuth: -135, to_azimuth: -135, mode: "point" },
-    rear_right: { from_azimuth: 135, to_azimuth: 135, mode: "point" },
+    rear_left: { from_azimuth: -110, to_azimuth: -110, mode: "point" },
+    rear_right: { from_azimuth: 110, to_azimuth: 110, mode: "point" },
     bus_left_right: { from_azimuth: -90, to_azimuth: 90, mode: "point" },
     bus_right_left: { from_azimuth: 90, to_azimuth: -90, mode: "point" },
     rain_surround: { from_azimuth: 0, to_azimuth: 0, mode: "ambience" },
