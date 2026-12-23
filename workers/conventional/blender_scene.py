@@ -349,7 +349,7 @@ def rig_part(obj, arm, bone_name):
     return obj
 
 
-def create_procedural_character(name, description, position, animation, duration_frames, dialogue_text=""):
+def create_procedural_character(name, description, position, animation, duration_frames, dialogue_text="", shot_text=""):
     clothing_rgb, hair_rgb, skin_rgb = palette(name, description)
     clothing = material(name + " wardrobe", clothing_rgb, 0.64)
     hair = material(name + " hair", hair_rgb, 0.9)
@@ -388,7 +388,7 @@ def create_procedural_character(name, description, position, animation, duration
     animate_procedural_rig(
         arm, mouth, animation, duration_frames,
         dialogue_text=dialogue_text if animation in {"talk", "laugh", "cry"} else "",
-        shot_text=shot.get("visual_direction", "") + " " + shot.get("delivery", ""),
+        shot_text=shot_text,
     )
     return arm
 
@@ -741,6 +741,7 @@ def make_actor(config, index, position, animation, frames, shot):
     rig = create_procedural_character(
         name, description, position, animation, frames,
         dialogue_text=shot.get("dialogue_text") or "",
+        shot_text=shot.get("visual_direction", "") + " " + shot.get("delivery", ""),
     )
     return {"root": rig, "armatures": [rig], "actions": []}
 
