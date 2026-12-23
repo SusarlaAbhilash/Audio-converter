@@ -32,7 +32,7 @@ class UploadSessionRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=180)
     content_type: str = Field(min_length=1, max_length=120)
     size_bytes: int = Field(gt=0, le=8 * 1024 * 1024 * 1024)
-    media_type: str = Field(pattern=r"^(audio|video|image|document)$")
+    media_type: str = Field(pattern=r"^(audio|video|image|document|model)$")
     title: str = Field(default="", max_length=180)
     script_text: str = Field(default="", max_length=500_000)
 
@@ -76,6 +76,7 @@ class ProductionRequest(BaseModel):
     main_audio_azimuth: float = Field(default=0, ge=-180, le=180)
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     background_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    character_model_assets: dict[str, str] = Field(default_factory=dict, max_length=12)
 
 
 def _upload_size(file: UploadFile) -> int:
@@ -331,6 +332,7 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             main_audio_azimuth=request.main_audio_azimuth,
             character_id=request.character_id,
             background_asset_id=request.background_asset_id,
+            character_model_assets=request.character_model_assets,
         )
         return {
             "job_id": job["job_id"],
