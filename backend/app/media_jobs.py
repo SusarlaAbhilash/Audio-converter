@@ -39,7 +39,7 @@ def _publisher():
         raise MediaJobError(f"Pub/Sub client is unavailable: {exc}") from exc
 
 
-def _configuration() -> tuple[str, str]:
+def _configuration() -> tuple[str, str, str]:
     project_id = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID")
     bucket_name = os.environ.get("STUDIOVOICE_GCS_BUCKET")
     topic_name = os.environ.get("STUDIOVOICE_MEDIA_TOPIC", TOPIC_NAME)
@@ -51,7 +51,7 @@ def _configuration() -> tuple[str, str]:
         raise MediaJobError("STUDIOVOICE_GCS_BUCKET must be a valid Cloud Storage bucket name.")
     if not re.fullmatch(r"[A-Za-z0-9._~-]{3,255}", topic_name):
         raise MediaJobError("STUDIOVOICE_MEDIA_TOPIC is not a valid Pub/Sub topic ID.")
-    return project_id, topic_name
+    return project_id, topic_name, bucket_name
 
 
 def _now() -> str:
@@ -70,7 +70,7 @@ def submit_character_design(
     project_id: str = "default",
 ) -> dict[str, Any]:
     """Create durable job metadata, then publish a character-design request."""
-    cloud_project, topic_name = _configuration()
+    cloud_project, topic_name, bucket_name = _configuration()
     job_id = uuid.uuid4().hex
     now = _now()
     document: dict[str, Any] = {
@@ -89,7 +89,7 @@ def submit_character_design(
     }
     try:
         storage_client = _storage_client()
-        bucket = storage_client.bucket(BUCKET_NAME)
+        bucket = storage_client.bucket(bucket_name)
         blob = _job_blob(bucket, job_id)
         blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json",
                                 if_generation_match=0)
@@ -120,9 +120,9 @@ def submit_character_design(
 def get_media_job(job_id: str) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise MediaJobError("Invalid media job ID.")
-    _configuration()
+    _, _, bucket_name = _configuration()
     try:
-        blob = _job_blob(_storage_client().bucket(BUCKET_NAME), job_id)
+        blob = _job_blob(_storage_client().bucket(bucket_name), job_id)
         if not blob.exists():
             raise MediaJobError("Media job was not found.")
         return json.loads(blob.download_as_text())
@@ -139,8 +139,9 @@ def update_media_job(job_id: str, updates: dict[str, Any]) -> dict[str, Any]:
     allowed = {"status", "progress", "assets", "error", "started_at", "completed_at", "model"}
     if set(updates) - allowed:
         raise MediaJobError("Media job update contains unsupported fields.")
+    _, _, bucket_name = _configuration()
     try:
-        blob = _job_blob(_storage_client().bucket(BUCKET_NAME), job_id)
+        blob = _job_blob(_storage_client().bucket(bucket_name), job_id)
         if not blob.exists():
             raise MediaJobError("Media job was not found.")
         document = json.loads(blob.download_as_text())
@@ -158,10 +159,11 @@ def download_media_asset(asset_name: str) -> tuple[bytes, str]:
     """Download an asset referenced by a completed job from the private bucket."""
     if not asset_name.startswith("gs://"):
         raise MediaJobError("Invalid media asset reference.")
+    _, _, configured_bucket = _configuration()
     try:
         _, remainder = asset_name.split("gs://", 1)
         bucket_name, object_name = remainder.split("/", 1)
-        if bucket_name != BUCKET_NAME or not object_name.startswith("studiovoice/"):
+        if bucket_name != configured_bucket or not object_name.startswith("studiovoice/"):
             raise MediaJobError("Media asset is outside the configured StudioVoice bucket/prefix.")
         blob = _storage_client().bucket(bucket_name).blob(object_name)
         if not blob.exists():
