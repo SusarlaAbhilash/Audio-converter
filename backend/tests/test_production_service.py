@@ -179,7 +179,7 @@ def test_duplicate_shot_completion_does_not_increment_again(monkeypatch):
     monkeypatch.setattr(project_database, "get_job", lambda job_id: {
         "job_id": job_id, "status": "processing"
     })
-    monkeypatch.setattr(project_database, "complete_shot_checkpoint", lambda *args: {
+    monkeypatch.setattr(project_database, "complete_shot_checkpoint", lambda *args, **kwargs: {
         "newly_completed": False, "job": {"shots_completed": 1}
     })
     monkeypatch.setattr(production_service, "advance_production", lambda job_id: captured.setdefault("advanced", job_id) or {"status": "processing"})
