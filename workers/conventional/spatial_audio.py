@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import math
 import subprocess
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -215,9 +214,21 @@ def _raw_to_wav(raw_path: Path, output_path: Path, channels: int, peak: float) -
                "-af", f"volume={gain:.10f},alimiter=limit=0.94:level=0",
                "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le", str(output_path)]
     _run(command)
-    with wave.open(str(output_path), "rb") as wav:
-        if wav.getframerate() != SAMPLE_RATE or wav.getnchannels() != channels or wav.getsampwidth() != 2:
-            raise SpatialAudioError(f"Rendered {channels}-channel WAV has an unexpected PCM format.")
+    probe = json.loads(_run([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name,channels,sample_rate",
+        "-of", "json", str(output_path),
+    ]))
+    streams = probe.get("streams", [])
+    if not streams:
+        raise SpatialAudioError(f"Rendered {channels}-channel WAV has no audio stream.")
+    stream = streams[0]
+    if (
+        stream.get("codec_name") != "pcm_s16le"
+        or int(stream.get("channels", 0)) != channels
+        or int(stream.get("sample_rate", 0)) != SAMPLE_RATE
+    ):
+        raise SpatialAudioError(f"Rendered {channels}-channel WAV has an unexpected PCM format.")
 
 
 def render_spatial_audio_mix(
