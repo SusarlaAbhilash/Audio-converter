@@ -6,12 +6,14 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 
 | Service | Runtime | Responsibility |
 |---|---|---|
-| API + web UI | Cloud Run CPU service | Screenplay parsing, voice casting, project API, job submission and status |
+| API + web UI | Cloud Run CPU service | Firebase login, screenplay parsing, project API, job submission and progress |
+| Database | Firestore Native | Project, screenplay, character, media, scene/shot, job, lease, quota and ETA metadata |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
-| Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original realistic character portraits |
-| Video worker | Private GPU Compute Engine VM | Wan 2.2 text-to-video and image-to-video MP4 generation |
-| Storage | Private Cloud Storage | Jobs, character bibles, image assets, scene clips, audio stems and final MP4s |
-| Queue | Pub/Sub | Durable background media work |
+| Conventional Cinema worker | Private CPU VM/container | Deterministic image-based 2D/2.5D shots and FFmpeg assembly; no generative AI |
+| Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original character artwork |
+| AI Cinema worker | Private GPU Compute Engine VM | Wan 2.2 text/image-to-video shots and shared MP4 assembly |
+| Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
+| Queue | Pub/Sub | Durable asynchronous character, shot and assembly tasks |
 
 The Character Lab and first Wan 2.2 video-generation worker are implemented in source. The timeline editor, multi-shot screenplay assembly, EchoMimic talking-character animation and Telugu lip-sync remain later milestones.
 
@@ -32,7 +34,7 @@ gcloud config set project "$GCP_PROJECT_ID"
 bash deploy/gcp/bootstrap.sh
 ```
 
-The bootstrap script enables required APIs, creates a private bucket with uniform access and public-access prevention, creates a Pub/Sub topic plus separate character/video subscriptions, and creates API, speech and GPU service accounts. It grants the storage/Pub/Sub roles required by those services, Artifact Registry read access to worker VMs, and the API service account permission to sign short-lived media URLs.
+The bootstrap script enables required APIs, creates a private bucket with uniform access and public-access prevention, creates the Firestore Native database if one does not exist, creates a Pub/Sub topic plus separate character/video/conventional subscriptions, and creates API, speech, GPU and conventional-worker service accounts. It grants Firestore, storage and Pub/Sub access to the identities that need them, Artifact Registry read access to worker VMs, and the API service account permission to sign short-lived media URLs.
 
 ## 2. Build the application and worker images
 
