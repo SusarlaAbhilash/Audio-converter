@@ -1,0 +1,11 @@
+# PyTorch + CUDA are supplied by the CUDA-enabled container base image.
+diffusers>=0.32.2,<1.0
+transformers>=4.44,<5
+accelerate>=0.34,<2
+safetensors>=0.4.5
+sentencepiece>=0.2
+protobuf>=4.25
+Pillow>=10.4
+numpy>=1.26,<3
+google-cloud-storage>=2.18,<4
+google-cloud-pubsub>=2.25,<3
