@@ -16,6 +16,7 @@ from .media_jobs import MediaJobError
 from .storyboard import StoryboardError, build_storyboard
 from .speech.language import infer_speech_language
 from .voices import get_voice
+from .subtitles import DEFAULT_SUBTITLE_LANGUAGES, normalize_subtitle_languages
 
 
 class ProductionError(RuntimeError):
@@ -62,6 +63,7 @@ def submit_production(
     visual_style: str,
     shot_duration: int = 8,
     orientation: str = "landscape",
+    subtitle_languages: list[str] | None = None,
     audio_asset_id: str | None = None,
     audio_cues: list[dict[str, Any]] | None = None,
     main_audio_azimuth: float = 0.0,
@@ -79,6 +81,12 @@ def submit_production(
         raise ProductionError("Choose a 5, 8 or 10 second shot duration.")
     if orientation not in {"landscape", "portrait"}:
         raise ProductionError("Choose landscape or portrait output.")
+    try:
+        selected_subtitle_languages = normalize_subtitle_languages(
+            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES
+        )
+    except ValueError as exc:
+        raise ProductionError(str(exc)) from exc
     if not script.strip():
         raise ProductionError("Provide a screenplay before starting a movie production.")
     if len(script) > 500_000:
@@ -216,6 +224,8 @@ def submit_production(
         "remaining_seconds": int(estimated_total),
         "shot_duration_seconds": shot_duration,
         "orientation": orientation,
+        "subtitle_languages": selected_subtitle_languages,
+        "subtitle_translation_model": "sarvam-translate:v1",
         "audio_asset_id": audio_asset_id,
         "audio_uri": audio_uri,
         "audio_cues": prepared_audio_cues,
