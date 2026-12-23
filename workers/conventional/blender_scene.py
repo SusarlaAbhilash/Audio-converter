@@ -198,8 +198,13 @@ def add_environment(heading, seed, shot_text="", duration_frames=120):
     }
 
 
-def add_vehicle_prop(shot_text, duration_frames, rng):
+def add_vehicle_prop(shot_text, duration_frames, rng, heading=""):
     text = (shot_text or "").lower()
+    heading_text = (heading or "").lower()
+    exterior = heading_text.startswith("ext") or any(word in heading_text for word in ("street", "road", "highway", "parking", "driveway", "city"))
+    motion_cue = any(word in text for word in ("drives", "driving", "passes", "passing", "approaches", "pulls up", "left to right", "right to left", "moves across"))
+    if not exterior or not motion_cue:
+        return None
     vehicle_type = "bus" if "bus" in text else "car" if any(word in text for word in ("car", "taxi", "van", "vehicle")) else None
     if not vehicle_type:
         return None
@@ -750,7 +755,7 @@ def main():
 
     shot_text = " ".join([shot.get("visual_direction", ""), shot.get("prompt", ""), shot.get("dialogue_text", "")])
     add_environment(heading, seed, shot_text, frames)
-    add_vehicle_prop(shot_text, frames, random.Random(seed))
+    add_vehicle_prop(shot_text, frames, random.Random(seed), heading)
     add_weather_effects(shot_text, frames, seed)
     add_image_backdrop(config.get("background_image"))
     animation = classify_action(shot)
