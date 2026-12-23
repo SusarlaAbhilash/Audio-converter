@@ -465,6 +465,31 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
             pb["upper_arm.R"].rotation_euler.z = 0.88
             pb["forearm.R"].rotation_euler.x = -0.12 + 0.04 * wave
             pb["head"].rotation_euler.z = -0.10
+        elif animation == "laugh":
+            pb["spine"].rotation_euler.x = -0.06 - 0.05 * abs(wave)
+            pb["head"].rotation_euler.x = -0.12 * abs(wave)
+            pb["upper_arm.L"].rotation_euler.x = 0.25 * abs(wave)
+            pb["upper_arm.R"].rotation_euler.x = 0.25 * abs(wave)
+            arm.location.z = 0.045 * abs(wave)
+            arm.keyframe_insert(data_path="location", frame=frame)
+        elif animation == "cry":
+            pb["spine"].rotation_euler.x = 0.12 + 0.025 * wave
+            pb["head"].rotation_euler.x = 0.22 + 0.035 * wave
+            pb["upper_arm.L"].rotation_euler.z = 0.32
+            pb["forearm.L"].rotation_euler.x = -0.45
+        elif animation == "angry":
+            pb["spine"].rotation_euler.x = -0.035
+            pb["head"].rotation_euler.x = -0.045
+            pb["upper_arm.L"].rotation_euler.z = -0.30
+            pb["upper_arm.R"].rotation_euler.z = 0.32
+            pb["forearm.L"].rotation_euler.x = -0.25
+            pb["forearm.R"].rotation_euler.x = -0.25
+        elif animation == "fight":
+            pb["upper_arm.L"].rotation_euler.x = 0.5 * wave
+            pb["upper_arm.R"].rotation_euler.x = -0.5 * wave
+            pb["forearm.L"].rotation_euler.x = -0.35
+            pb["forearm.R"].rotation_euler.x = -0.35
+            pb["spine"].rotation_euler.x = 0.05 * wave
         elif animation == "turn":
             pb["spine"].rotation_euler.z = 0.22 * math.sin(phase / 2)
             pb["head"].rotation_euler.z = 0.28 * math.sin(phase / 2)
@@ -514,6 +539,10 @@ def classify_action(shot):
         return "laugh"
     if any(word in text for word in ("cry", "crying", "sobs", "weeping", "tears")):
         return "cry"
+    if any(word in text for word in ("furious", "angry", "shouts", "shouting", "yells")):
+        return "angry"
+    if any(word in text for word in ("fight", "punches", "kicks", "strikes")):
+        return "fight"
     if shot.get("dialogue_text"):
         return "talk"
     return "idle"
