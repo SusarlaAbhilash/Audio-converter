@@ -191,7 +191,24 @@ def render_conventional_shot(
     destination: str | Path,
     reference_image: str | None = None,
     background_image: str | None = None,
+    character_profiles: dict[str, dict[str, Any]] | None = None,
+    actor_names: list[str] | None = None,
 ) -> Path:
+    # The 3D visual style is a genuine Blender scene render, not an image-card
+    # treatment. Keep the existing deterministic 2D/2.5D modes unchanged.
+    if visual_style == "3d":
+        from workers.conventional.three_d_renderer import render_blender_3d_shot
+
+        return render_blender_3d_shot(
+            scene=scene,
+            shot=shot,
+            orientation=orientation,
+            duration_seconds=duration_seconds,
+            destination=destination,
+            character_profiles=character_profiles,
+            actor_names=actor_names,
+        )
+
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     still = destination.with_suffix(".jpg")
