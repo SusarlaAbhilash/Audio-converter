@@ -9,7 +9,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | API + web UI | Cloud Run CPU service | Firebase login, screenplay parsing, project API, job submission and progress |
 | Database | Firestore Native | Project, screenplay, character, media, scene/shot, job, lease, quota and ETA metadata |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
-| Conventional Cinema worker | Private CPU VM/container | Deterministic image-based 2D/2.5D shots and FFmpeg assembly; no generative AI |
+| Conventional Cinema worker | Private CPU VM/container | Blender Cycles 3D actors/environments and imported rigs, plus retained 2D/2.5D shots; FFmpeg assembly |
 | Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original character artwork |
 | AI Cinema worker | Private GPU Compute Engine VM | Wan 2.2 text/image-to-video shots and shared MP4 assembly |
 | Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
