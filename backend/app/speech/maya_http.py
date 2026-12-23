@@ -1,4 +1,4 @@
-"""HTTP client for the local StudioVoice CPU speech bridge."""
+"""HTTP client for the StudioVoice Mithi v1 Edge speech service."""
 from __future__ import annotations
 
 import io
@@ -15,7 +15,7 @@ TTS_SAMPLE_WIDTH = 2
 
 @dataclass
 class LocalTTSHTTP:
-    """Talk to the on-device Mithi Edge bridge using a small PCM HTTP contract."""
+    """Talk to the configured Mithi Edge service using a small PCM HTTP contract."""
 
     base_url: str = os.environ.get("STUDIOVOICE_TTS_URL", "http://127.0.0.1:8080")
     timeout_seconds: float = float(os.environ.get("STUDIOVOICE_TTS_TIMEOUT", "600"))
@@ -64,8 +64,8 @@ class LocalTTSHTTP:
             ) from exc
         except httpx.RequestError as exc:
             raise RuntimeError(
-                f"Cannot reach the local StudioVoice TTS server at {self.base_url}. "
-                f"Start start-local-tts.bat first. Details: {exc}"
+                f"Cannot reach the StudioVoice TTS service at {self.base_url}. "
+                f"Check STUDIOVOICE_TTS_URL and the speech worker health. Details: {exc}"
             ) from exc
 
         return _pcm_to_wav(response.content)
