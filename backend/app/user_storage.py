@@ -339,30 +339,45 @@ def get_script_text(uid: str, project_id: str, asset_id: str) -> str:
     return _bucket().blob(record["script_object"]).download_as_text()
 
 
+def _delete_all_generations(bucket, object_name: str) -> int:
+    """Permanently remove every live/noncurrent generation for one object name."""
+    removed = 0
+    for blob in bucket.list_blobs(prefix=object_name, versions=True):
+        if blob.name == object_name:
+            blob.delete(if_generation_match=blob.generation)
+            removed += 1
+    return removed
+
+
 def delete_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
     record = get_media(uid, project_id, asset_id)
     bucket = _bucket()
-    # Delete the physical object, attached screenplay and manifest. If the
-    # bucket has Cloud Storage soft-delete retention enabled, the object is
-    # hidden immediately but remains recoverable by privileged admins until expiry.
-    for name in (record.get("object_name"), record.get("script_object"), f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}.json"):
-        if name:
-            blob = bucket.blob(name)
-            if blob.exists():
-                blob.delete()
-    return {"deleted": True, "asset_id": asset_id}
+    names = (
+        record.get("object_name"),
+        record.get("script_object"),
+        f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}.json",
+    )
+    removed = 0
+    try:
+        for name in names:
+            if name:
+                removed += _delete_all_generations(bucket, name)
+        return {"deleted": True, "asset_id": asset_id, "object_generations_deleted": removed}
+    except Exception as exc:
+        raise UserStorageError(f"Could not permanently delete media from Cloud Storage: {exc}") from exc
 
 
 def delete_project(uid: str, project_id: str) -> dict[str, Any]:
     root = _project_root(uid, project_id) + "/"
     try:
-        blobs = list(_bucket().list_blobs(prefix=root))
+        blobs = list(_bucket().list_blobs(prefix=root, versions=True))
         if not blobs:
             raise UserStorageError("Project was not found.")
-        # Every key is generated below the authenticated user's project prefix.
+        removed = 0
         for blob in blobs:
-            blob.delete()
-        return {"deleted": True, "project_id": project_id, "objects_deleted": len(blobs)}
+            blob.delete(if_generation_match=blob.generation)
+            removed += 1
+        return {"deleted": True, "project_id": project_id, "object_generations_deleted": removed}
     except UserStorageError:
         raise
     except Exception as exc:
