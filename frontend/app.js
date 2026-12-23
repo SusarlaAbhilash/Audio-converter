@@ -564,6 +564,8 @@ async function loadCounters() {
       api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type=video")
     ]);
     $("audioLibraryCount").textContent=a.items.length;$("videoLibraryCount").textContent=v.items.length;
+    currentProject = await api("/api/projects/" + encodeURIComponent(projectId()));
+    updateProjectStorageStatus(currentProject);
   }catch{}
 }
 async function loadCharacterLibraryFallback() {}
@@ -738,9 +740,10 @@ async function loadProductionHistory() {
 
 async function watchProduction(jobId) {
   if (activeProductionPolls.has(jobId)) return;
+  const watchingProjectId = projectId();
   activeProductionPolls.add(jobId);
   try {
-    while (authUser) {
+    while (authUser && projectId() === watchingProjectId) {
       const result = await api("/api/productions/" + encodeURIComponent(jobId));
       const job = result.job;
       // Job records remain server-side. Polling is only a view; it never owns the work.
