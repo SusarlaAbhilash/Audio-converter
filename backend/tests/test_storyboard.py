@@ -28,6 +28,7 @@ Rain sweeps across the empty shoreline.
     assert first_scene["heading"].startswith("INT.")
     assert any(shot["speaker"] == "KARTHIK" for shot in first_scene["shots"])
     assert any(shot["speaker"] == "NILA" for shot in first_scene["shots"])
+    assert first_scene["speakers"] == ["KARTHIK", "NILA"]
     assert all(shot["status"] == "queued" for scene in result["scenes"] for shot in scene["shots"])
 
 
