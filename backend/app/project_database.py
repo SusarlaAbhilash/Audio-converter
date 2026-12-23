@@ -174,6 +174,60 @@ def delete_media(uid: str, project_id: str, asset_id: str) -> None:
     for doc in ref.collection("scriptChunks").stream():
         doc.reference.delete()
     ref.delete()
+
+
+def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
+    """Atomically remove a media record and release its project/account quota.
+
+    Cloud Storage objects must be deleted before this transaction is called. If
+    the transaction fails, the Firestore media record remains available so the
+    caller can safely retry without losing the byte count needed for accounting.
+    """
+    db = client()
+    media_document = media_ref(uid, project_id, asset_id)
+    project_document = project_ref(uid, project_id)
+    user_document = _user(uid)
+
+    @db.transactional
+    def apply(transaction):
+        media_snapshot = media_document.get(transaction=transaction)
+        if not media_snapshot.exists:
+            return {"deleted": False, "quota_bytes_released": 0}
+
+        # Complete every read before issuing writes: Firestore transactions do
+        # not permit additional reads after the first write.
+        project_snapshot = project_document.get(transaction=transaction)
+        user_snapshot = user_document.get(transaction=transaction)
+        if not project_snapshot.exists:
+            raise DatabaseError("Project was not found while deleting media.")
+
+        media_record = media_snapshot.to_dict() or {}
+        project_record = project_snapshot.to_dict() or {}
+        user_record = user_snapshot.to_dict() if user_snapshot.exists else {}
+        size_bytes = max(0, int(media_record.get("size_bytes", 0)))
+        project_used = max(0, int(project_record.get("storage_bytes", 0)) - size_bytes)
+        user_used = max(0, int(user_record.get("storage_bytes", 0)) - size_bytes)
+        timestamp = now()
+
+        transaction.delete(media_document)
+        transaction.update(project_document, {
+            "storage_bytes": project_used,
+            "updated_at": timestamp,
+        })
+        transaction.set(user_document, {
+            "user_id": uid,
+            "storage_bytes": user_used,
+            "updated_at": timestamp,
+        }, merge=True)
+        return {"deleted": True, "quota_bytes_released": size_bytes}
+
+    result = apply(db.transaction())
+    if result["deleted"]:
+        # Script text lives in a Firestore subcollection, which is not removed
+        # automatically when its parent media document is deleted.
+        for chunk in media_document.collection("scriptChunks").stream():
+            chunk.reference.delete()
+    return result
 def save_character(uid: str, project_id: str, character: dict[str, Any]) -> None:
     ref = project_ref(uid, project_id).collection("characters").document(_id(character["character_id"], "character ID"))
     ref.set({**character, "updated_at": now()})
