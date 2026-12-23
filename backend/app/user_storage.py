@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterator
 
 from .media_jobs import MediaJobError, _storage_client, _configuration
+from . import project_database
 
 MEDIA_PREFIX = "media"
 PROJECT_FILE = "project.json"
@@ -70,11 +71,14 @@ def create_project(uid: str, name: str, script: str = "") -> dict[str, Any]:
         "updated_at": now,
     }
     try:
-        _project_blob(uid, project_id).upload_from_string(
-            json.dumps(document, ensure_ascii=False),
-            content_type="application/json",
-            if_generation_match=0,
-        )
+        if project_database.enabled():
+            project_database.create_project(document)
+        else:
+            _project_blob(uid, project_id).upload_from_string(
+                json.dumps(document, ensure_ascii=False),
+                content_type="application/json",
+                if_generation_match=0,
+            )
     except Exception as exc:
         raise UserStorageError(f"Could not create project: {exc}") from exc
     return document
@@ -82,6 +86,22 @@ def create_project(uid: str, name: str, script: str = "") -> dict[str, Any]:
 
 def ensure_project(uid: str, project_id: str = "default") -> dict[str, Any]:
     project_id = _segment(project_id, "project ID")
+    if project_database.enabled():
+        try:
+            existing = project_database.get_project(uid, project_id)
+            if existing:
+                return existing
+            now = _now()
+            document = {
+                "project_id": project_id, "user_id": _segment(uid, "user ID"),
+                "name": "My Studio" if project_id == "default" else "Untitled Project",
+                "script": "", "assignments": {}, "storage_bytes": 0,
+                "created_at": now, "updated_at": now,
+            }
+            project_database.create_project(document)
+            return document
+        except Exception as exc:
+            raise UserStorageError(f"Could not open project: {exc}") from exc
     blob = _project_blob(uid, project_id)
     try:
         if blob.exists():
@@ -107,6 +127,11 @@ def ensure_project(uid: str, project_id: str = "default") -> dict[str, Any]:
 
 
 def list_projects(uid: str) -> list[dict[str, Any]]:
+    if project_database.enabled():
+        try:
+            return project_database.list_projects(uid)
+        except Exception as exc:
+            raise UserStorageError(f"Could not list projects: {exc}") from exc
     prefix = f"{_user_root(uid)}/projects/"
     try:
         results = []
@@ -123,6 +148,16 @@ def list_projects(uid: str) -> list[dict[str, Any]]:
 
 
 def get_project(uid: str, project_id: str) -> dict[str, Any]:
+    if project_database.enabled():
+        try:
+            document = project_database.get_project(uid, project_id)
+            if not document or document.get("user_id") != _segment(uid, "user ID"):
+                raise UserStorageError("Project was not found.")
+            return document
+        except UserStorageError:
+            raise
+        except Exception as exc:
+            raise UserStorageError(f"Could not read project: {exc}") from exc
     blob = _project_blob(uid, project_id)
     try:
         if not blob.exists():
@@ -158,6 +193,8 @@ def update_project(uid: str, project_id: str, updates: dict[str, Any]) -> dict[s
         current["assignments"] = updates["assignments"]
     current["updated_at"] = _now()
     try:
+        if project_database.enabled():
+            return project_database.update_project(uid, project_id, updates)
         _project_blob(uid, project_id).upload_from_string(
             json.dumps(current, ensure_ascii=False),
             content_type="application/json",
@@ -283,6 +320,11 @@ def save_generated_media(
 def list_media(uid: str, project_id: str, media_type: str | None = None) -> list[dict[str, Any]]:
     if media_type not in {None, "audio", "video", "image", "document"}:
         raise UserStorageError("Invalid media type filter.")
+    if project_database.enabled():
+        try:
+            return project_database.list_media(uid, project_id, media_type)
+        except Exception as exc:
+            raise UserStorageError(f"Could not list media: {exc}") from exc
     prefix = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/"
     try:
         results = []
@@ -304,6 +346,16 @@ def list_media(uid: str, project_id: str, media_type: str | None = None) -> list
 
 
 def get_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
+    if project_database.enabled():
+        try:
+            record = project_database.get_media(uid, project_id, asset_id)
+            if not record or record.get("user_id") != _segment(uid, "user ID"):
+                raise UserStorageError("Media item was not found.")
+            return record
+        except UserStorageError:
+            raise
+        except Exception as exc:
+            raise UserStorageError(f"Could not read media item: {exc}") from exc
     manifest = _media_manifest(uid, project_id, asset_id)
     try:
         if not manifest.exists():
@@ -336,6 +388,8 @@ def stream_media(uid: str, project_id: str, asset_id: str) -> tuple[Iterator[byt
 
 def get_script_text(uid: str, project_id: str, asset_id: str) -> str:
     record = get_media(uid, project_id, asset_id)
+    if record.get("script_text"):
+        return record["script_text"]
     if not record.get("script_object"):
         raise UserStorageError("No screenplay text is attached to this media item.")
     return _bucket().blob(record["script_object"]).download_as_text()
@@ -364,6 +418,12 @@ def delete_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
         for name in names:
             if name:
                 removed += _delete_all_generations(bucket, name)
+        if project_database.enabled():
+            project_database.delete_media(uid, project_id, asset_id)
+            try:
+                project_database.record_asset_usage(uid, project_id, -int(record.get("size_bytes", 0)))
+            except Exception:
+                pass
         return {"deleted": True, "asset_id": asset_id, "object_generations_deleted": removed}
     except Exception as exc:
         raise UserStorageError(f"Could not permanently delete media from Cloud Storage: {exc}") from exc
@@ -438,6 +498,11 @@ def save_generated_character(uid: str, project_id: str, canonical: dict[str, Any
 
 
 def list_characters(uid: str, project_id: str) -> list[dict[str, Any]]:
+    if project_database.enabled():
+        try:
+            return project_database.list_characters(uid, project_id)
+        except Exception as exc:
+            raise UserStorageError(f"Could not list characters: {exc}") from exc
     prefix = f"{_project_root(uid, project_id)}/characters/"
     results = []
     for blob in _bucket().list_blobs(prefix=prefix):
