@@ -102,3 +102,7 @@ def _validate_wav(data: bytes) -> tuple[int, int, int]:
             return wav.getframerate(), wav.getsampwidth(), wav.getnchannels()
     except wave.Error as exc:
         raise ValueError("TTS server did not return a valid WAV file") from exc
+
+
+# Backward-compatible name for existing renderer integrations.
+MayaHTTP = LocalTTSHTTP
