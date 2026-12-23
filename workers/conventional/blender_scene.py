@@ -644,6 +644,22 @@ def animate_imported_rig(armature, animation, duration_frames):
                     rotation.z = 0.72
                 elif any(tag in key for tag in ("forearm", "lowerarm")) and right:
                     rotation.x = -0.12
+            elif animation == "wave":
+                if any(tag in key for tag in ("upperarm", "upper_arm")) and right:
+                    rotation.z = 0.90
+                elif any(tag in key for tag in ("forearm", "lowerarm")) and right:
+                    rotation.x = -0.18 + 0.35 * wave
+            elif animation == "nod":
+                if "head" in key:
+                    rotation.x = 0.16 * wave
+            elif animation == "shrug":
+                if any(tag in key for tag in ("upperarm", "upper_arm")):
+                    rotation.z = 0.28 * side
+            elif animation in {"crouch", "kneel"}:
+                if any(tag in key for tag in ("thigh", "upperleg", "upper_leg")):
+                    rotation.x = -0.82 if animation == "crouch" else -1.10
+                elif any(tag in key for tag in ("shin", "calf", "lowerleg", "lower_leg")):
+                    rotation.x = 1.15
             elif animation == "turn":
                 if "head" in key or "spine" in key:
                     rotation.z = 0.18 * math.sin(phase / 2)
@@ -664,7 +680,29 @@ def animate_imported_rig(armature, animation, duration_frames):
     return True
 
 
-def import_rigged_model(path, name, position, animation="idle", duration_frames=120):
+def animate_imported_root(root, animation, duration_frames, shot_text=""):
+    if animation not in {"walk", "run"}:
+        return
+    direction = (shot_text or "").casefold()
+    if "left to right" in direction or "to the right" in direction:
+        dx, dy = 2.0, 0.0
+    elif "right to left" in direction or "to the left" in direction:
+        dx, dy = -2.0, 0.0
+    elif "toward camera" in direction or "towards camera" in direction:
+        dx, dy = 0.0, -1.5
+    elif "away from camera" in direction:
+        dx, dy = 0.0, 1.5
+    else:
+        dx, dy = 0.0, 0.8
+    origin = root.location.copy()
+    for frame in (1, max(2, duration_frames // 2), duration_frames):
+        progress = (frame - 1) / max(1, duration_frames - 1)
+        root.location.x = origin.x + dx * progress
+        root.location.y = origin.y + dy * progress
+        root.keyframe_insert(data_path="location", frame=frame)
+
+
+def import_rigged_model(path, name, position, animation="idle", duration_frames=120, shot_text=""):
     path = Path(path)
     before_objects = set(bpy.data.objects)
     before_actions = set(bpy.data.actions)
@@ -716,6 +754,7 @@ def import_rigged_model(path, name, position, animation="idle", duration_frames=
         position[1] - center_y * factor,
         position[2] - min_z * factor,
     )
+    animate_imported_root(root, animation, duration_frames, shot_text)
     actions = list(set(bpy.data.actions) - before_actions)
     for arm in armatures:
         if arm.animation_data is None:
@@ -735,7 +774,10 @@ def make_actor(config, index, position, animation, frames, shot):
     description = config.get("description") or ""
     model_path = config.get("model_path") or ""
     if model_path:
-        imported = import_rigged_model(model_path, name, position, animation, frames)
+        imported = import_rigged_model(
+            model_path, name, position, animation, frames,
+            shot_text=shot.get("visual_direction", "") + " " + shot.get("delivery", ""),
+        )
         if imported:
             return imported
     rig = create_procedural_character(
