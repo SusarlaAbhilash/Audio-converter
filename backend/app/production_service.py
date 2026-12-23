@@ -365,16 +365,52 @@ def complete_shot(
     return advance_production(job_id)
 
 
-def fail_production(job_id: str, message: str, retryable: bool = True) -> None:
+def fail_production(
+    job_id: str,
+    message: str,
+    retryable: bool = True,
+    scene_id: str | None = None,
+    shot_id: str | None = None,
+) -> None:
     job = project_database.get_job(job_id)
     if not job:
         return
-    if retryable and int(job.get("attempt", 0)) < int(os.environ.get("STUDIOVOICE_MAX_SHOT_RETRIES", "3")):
+    max_retries = int(os.environ.get("STUDIOVOICE_MAX_SHOT_RETRIES", "3"))
+    if retryable and scene_id and shot_id:
+        shot = next(
+            (item for item in project_database.list_shots(job_id, scene_id) if item.get("shot_id") == shot_id),
+            None,
+        )
+        if shot and int(shot.get("attempt_count", 0)) < max_retries:
+            project_database.update_shot(job_id, scene_id, shot_id, {
+                "status": "queued",
+                "lease_owner": None,
+                "lease_expires_at": None,
+                "last_error": message[-2000:],
+                "stage_detail": "Shot failed; retrying this shot while preserving completed checkpoints.",
+            })
+            project_database.update_job(job_id, {
+                "status": "queued",
+                "current_stage": "retrying",
+                "stage_detail": f"Retrying scene {shot.get('scene_index')} shot {shot.get('shot_index')}.",
+                "last_error": message[-2000:],
+            })
+            advance_production(job_id)
+            return
+        project_database.update_job(job_id, {
+            "status": "failed",
+            "current_stage": "failed",
+            "error": message[-4000:],
+            "stage_detail": f"Shot retry limit ({max_retries}) reached. Completed scene checkpoints are preserved.",
+        })
+        return
+    attempt = int(job.get("attempt", 0))
+    if retryable and attempt < max_retries:
         project_database.update_job(job_id, {
             "status": "queued",
             "current_stage": "retrying",
-            "attempt": int(job.get("attempt", 0)) + 1,
-            "stage_detail": "A worker error occurred. The pending shot will be retried.",
+            "attempt": attempt + 1,
+            "stage_detail": "A production task failed. The saved scene checkpoints will be reused.",
             "last_error": message[-2000:],
         })
         advance_production(job_id)
@@ -383,9 +419,8 @@ def fail_production(job_id: str, message: str, retryable: bool = True) -> None:
             "status": "failed",
             "current_stage": "failed",
             "error": message[-4000:],
-            "stage_detail": "Production failed. Completed scene checkpoints are preserved.",
+            "stage_detail": "Production task retry limit reached. Completed scene checkpoints are preserved.",
         })
-
 
 def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, Any]:
     job = project_database.get_job(job_id)
