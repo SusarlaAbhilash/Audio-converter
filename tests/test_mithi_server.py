@@ -1,25 +1,31 @@
-import io
 import wave
 from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 import pytest
 
 from tools.mithi_server import MAX_TEXT_CHARS, MithiRuntime, wav_file_to_pcm16
 
 
+def write_wav(path: Path, samples: np.ndarray, sample_rate: int = 24000):
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(samples.astype("<i2").tobytes())
+
+
 def test_wav_file_to_pcm16_returns_expected_raw_audio(tmp_path: Path):
     path = tmp_path / "sample.wav"
     samples = np.array([0, 1000, -1000, 32767, -32768], dtype=np.int16)
-    sf.write(path, samples, 24000, subtype="PCM_16")
+    write_wav(path, samples)
     pcm = wav_file_to_pcm16(path)
     assert pcm == samples.astype("<i2").tobytes()
 
 
 def test_wav_file_to_pcm16_rejects_non_24khz_audio(tmp_path: Path):
     path = tmp_path / "wrong-rate.wav"
-    sf.write(path, np.zeros(100, dtype=np.int16), 16000, subtype="PCM_16")
+    write_wav(path, np.zeros(100, dtype=np.int16), 16000)
     with pytest.raises(RuntimeError, match="expected 24000 Hz"):
         wav_file_to_pcm16(path)
 

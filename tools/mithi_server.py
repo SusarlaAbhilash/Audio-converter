@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import io
 import json
 import os
 import sys
@@ -38,19 +37,32 @@ VOICES = {
 
 def wav_file_to_pcm16(wav_path: Path) -> bytes:
     """Read a model-produced WAV and return mono s16le PCM at 24 kHz."""
-    try:
-        import numpy as np
-        import soundfile as sf
+    import numpy as np
+    import wave
 
-        samples, sample_rate = sf.read(str(wav_path), dtype="int16", always_2d=True)
-    except Exception as exc:
+    try:
+        with wave.open(str(wav_path), "rb") as wav:
+            channels = wav.getnchannels()
+            sample_width = wav.getsampwidth()
+            sample_rate = wav.getframerate()
+            frames = wav.readframes(wav.getnframes())
+    except (OSError, wave.Error) as exc:
         raise RuntimeError(f"Mithi produced an unreadable WAV file: {exc}") from exc
 
-    if int(sample_rate) != SAMPLE_RATE:
+    if sample_rate != SAMPLE_RATE:
         raise RuntimeError(f"Mithi returned {sample_rate} Hz audio; expected {SAMPLE_RATE} Hz.")
-    if samples.size == 0:
+    if channels < 1 or not frames:
         raise RuntimeError("Mithi returned an empty audio file.")
-    if samples.shape[1] == 1:
+    if sample_width == 2:
+        samples = np.frombuffer(frames, dtype="<i2")
+    elif sample_width == 4:
+        samples = (np.frombuffer(frames, dtype="<i4") >> 16).astype(np.int16)
+    else:
+        raise RuntimeError(f"Mithi returned unsupported {sample_width * 8}-bit WAV samples.")
+    if samples.size % channels:
+        raise RuntimeError("Mithi returned a WAV with inconsistent channel data.")
+    samples = samples.reshape(-1, channels)
+    if channels == 1:
         mono = samples[:, 0]
     else:
         mono = np.rint(samples.astype(np.float32).mean(axis=1)).clip(-32768, 32767).astype(np.int16)

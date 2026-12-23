@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run real bilingual, multi-character acceptance renders through the StudioVoice API.
 
-Start the local CPU model model server and StudioVoice API first, then run from the repository root:
+Start the local CPU model server and StudioVoice API first, then run from the repository root:
   python tools/smoke_test_local_tts.py
   python tools/smoke_test_local_tts.py --app-url http://127.0.0.1:8000
 
-This intentionally performs real GPU inference; it is not part of ordinary CI.
+This intentionally performs real CPU inference; it is not part of ordinary CI.
 """
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def main() -> int:
             if not status.get("tts_available"):
                 print("FAIL model readiness | StudioVoice API is running but local CPU model TTS is not ready.")
                 print(status.get("tts", {}))
-                print("Start ./start-model.sh and wait until the model health endpoint returns HTTP 200.")
+                print("Start start-local-tts.bat and wait until the local model server is ready.")
                 return 2
 
             for language, screenplay, output_path in scenes:
