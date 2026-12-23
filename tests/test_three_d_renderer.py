@@ -72,3 +72,32 @@ def test_blender_3d_renderer_surfaces_missing_blender_binary(tmp_path, monkeypat
             scene={}, shot={}, orientation="landscape", duration_seconds=5,
             destination=tmp_path / "missing.mp4",
         )
+
+
+def test_conventional_renderer_dispatches_3d_style_to_blender(tmp_path, monkeypatch):
+    from workers.conventional import renderer
+
+    captured = {}
+
+    def fake_blender(**kwargs):
+        captured.update(kwargs)
+        return Path(kwargs["destination"])
+
+    monkeypatch.setattr(three_d_renderer, "render_blender_3d_shot", fake_blender)
+    destination = tmp_path / "dispatch.mp4"
+    result = renderer.render_conventional_shot(
+        scene={"heading": "EXT. BEACH - SUNSET", "speakers": ["NILA"]},
+        shot={"shot_type": "dialogue_closeup", "speaker": "NILA", "dialogue_text": "Look at the horizon."},
+        visual_style="3d",
+        orientation="landscape",
+        duration_seconds=5,
+        destination=destination,
+        character_profiles={"NILA": {"character_id": "nila-1"}},
+        actor_names=["NILA"],
+        background_image="/tmp/scene.png",
+    )
+
+    assert result == destination
+    assert captured["character_profiles"]["NILA"]["character_id"] == "nila-1"
+    assert captured["actor_names"] == ["NILA"]
+    assert captured["background_image"] == "/tmp/scene.png"
