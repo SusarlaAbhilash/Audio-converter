@@ -79,7 +79,6 @@ class AudioRenderWorker:
         job = project_database.get_job(job_id)
         if not job or job.get("job_type") != "audio_render":
             raise ValueError("Audio Studio render job was not found.")
-        job["script"] = project_database.get_job_script(job_id)
         claim = project_database.claim_audio_render_job(job_id, self.worker_id)
         if claim in {"busy", "completed", "failed", "cancelled"}:
             if claim == "cancelled" and job.get("cancel_requested"):
@@ -87,6 +86,8 @@ class AudioRenderWorker:
             return
         if claim != "claimed":
             return
+        # Load the immutable screenplay only after this worker owns the lease.
+        job["script"] = project_database.get_job_script(job_id)
 
         self._heartbeat_stop.clear()
         heartbeat = threading.Thread(target=self._heartbeat, args=(job_id,), daemon=True)
