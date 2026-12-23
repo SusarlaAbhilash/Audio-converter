@@ -193,7 +193,7 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
         "model", "seed", "render", "current_stage", "stage_detail",
         "estimated_total_seconds", "elapsed_seconds", "remaining_seconds",
         "scenes_total", "scenes_completed", "shots_total", "shots_completed",
-        "heartbeat_at", "attempt", "cancel_requested", "output_asset_id",
+        "heartbeat_at", "eta_updated_at", "attempt", "cancel_requested", "output_asset_id",
         "engine", "storyboard", "last_error", "queue_published_at",
     }
     unknown = set(values) - allowed
