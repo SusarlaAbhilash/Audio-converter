@@ -1,0 +1,431 @@
+"""User-scoped projects and persistent media backed by private Cloud Storage."""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, BinaryIO, Iterator
+
+from .media_jobs import MediaJobError, _storage_client, _configuration
+
+MEDIA_PREFIX = "media"
+PROJECT_FILE = "project.json"
+MAX_AUDIO_BYTES = 500 * 1024 * 1024
+MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
+MAX_IMAGE_BYTES = 30 * 1024 * 1024
+
+
+class UserStorageError(RuntimeError):
+    """Raised for user-owned object, project and media errors."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _segment(value: str, label: str = "ID") -> str:
+    value = str(value or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
+        raise UserStorageError(f"Invalid {label}.")
+    return value
+
+
+def _bucket():
+    _, _, bucket_name = _configuration()
+    return _storage_client().bucket(bucket_name)
+
+
+def _user_root(uid: str) -> str:
+    uid = _segment(uid, "user ID")
+    return f"studiovoice/users/{uid}"
+
+
+def _project_root(uid: str, project_id: str) -> str:
+    return f"{_user_root(uid)}/projects/{_segment(project_id, 'project ID')}"
+
+
+def _project_blob(uid: str, project_id: str):
+    return _bucket().blob(f"{_project_root(uid, project_id)}/{PROJECT_FILE}")
+
+
+def create_project(uid: str, name: str, script: str = "") -> dict[str, Any]:
+    name = (name or "").strip()
+    if not name or len(name) > 120:
+        raise UserStorageError("Project name must contain 1–120 characters.")
+    if len(script) > 500_000:
+        raise UserStorageError("Project screenplay exceeds 500,000 characters.")
+    project_id = uuid.uuid4().hex
+    now = _now()
+    document = {
+        "project_id": project_id,
+        "user_id": _segment(uid, "user ID"),
+        "name": name,
+        "script": script,
+        "assignments": {},
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        _project_blob(uid, project_id).upload_from_string(
+            json.dumps(document, ensure_ascii=False),
+            content_type="application/json",
+            if_generation_match=0,
+        )
+    except Exception as exc:
+        raise UserStorageError(f"Could not create project: {exc}") from exc
+    return document
+
+
+def ensure_project(uid: str, project_id: str = "default") -> dict[str, Any]:
+    project_id = _segment(project_id, "project ID")
+    blob = _project_blob(uid, project_id)
+    try:
+        if blob.exists():
+            return json.loads(blob.download_as_text())
+        now = _now()
+        document = {
+            "project_id": project_id,
+            "user_id": _segment(uid, "user ID"),
+            "name": "My Studio" if project_id == "default" else "Untitled Project",
+            "script": "",
+            "assignments": {},
+            "created_at": now,
+            "updated_at": now,
+        }
+        blob.upload_from_string(
+            json.dumps(document, ensure_ascii=False),
+            content_type="application/json",
+            if_generation_match=0,
+        )
+        return document
+    except Exception as exc:
+        raise UserStorageError(f"Could not open project: {exc}") from exc
+
+
+def list_projects(uid: str) -> list[dict[str, Any]]:
+    prefix = f"{_user_root(uid)}/projects/"
+    try:
+        results = []
+        for blob in _bucket().list_blobs(prefix=prefix):
+            if blob.name.endswith(f"/{PROJECT_FILE}"):
+                try:
+                    results.append(json.loads(blob.download_as_text()))
+                except (ValueError, UnicodeDecodeError):
+                    continue
+        results.sort(key=lambda item: item.get("updated_at", ""), reverse=True)
+        return results
+    except Exception as exc:
+        raise UserStorageError(f"Could not list projects: {exc}") from exc
+
+
+def get_project(uid: str, project_id: str) -> dict[str, Any]:
+    blob = _project_blob(uid, project_id)
+    try:
+        if not blob.exists():
+            raise UserStorageError("Project was not found.")
+        document = json.loads(blob.download_as_text())
+        if document.get("user_id") != _segment(uid, "user ID"):
+            raise UserStorageError("Project was not found.")
+        return document
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not read project: {exc}") from exc
+
+
+def update_project(uid: str, project_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"name", "script", "assignments"}
+    if set(updates) - allowed:
+        raise UserStorageError("Unsupported project update.")
+    current = get_project(uid, project_id)
+    if "name" in updates:
+        name = str(updates["name"]).strip()
+        if not name or len(name) > 120:
+            raise UserStorageError("Project name must contain 1–120 characters.")
+        current["name"] = name
+    if "script" in updates:
+        script = str(updates["script"])
+        if len(script) > 500_000:
+            raise UserStorageError("Project screenplay exceeds 500,000 characters.")
+        current["script"] = script
+    if "assignments" in updates:
+        if not isinstance(updates["assignments"], dict):
+            raise UserStorageError("Character assignments must be an object.")
+        current["assignments"] = updates["assignments"]
+    current["updated_at"] = _now()
+    try:
+        _project_blob(uid, project_id).upload_from_string(
+            json.dumps(current, ensure_ascii=False),
+            content_type="application/json",
+        )
+        return current
+    except Exception as exc:
+        raise UserStorageError(f"Could not save project: {exc}") from exc
+
+
+def _media_manifest(uid: str, project_id: str, asset_id: str):
+    root = _project_root(uid, project_id)
+    return _bucket().blob(f"{root}/{MEDIA_PREFIX}/{_segment(asset_id, 'media ID')}.json")
+
+
+def upload_media(
+    uid: str,
+    project_id: str,
+    file_obj: BinaryIO,
+    filename: str,
+    content_type: str,
+    size: int,
+    media_type: str,
+    title: str = "",
+    script_text: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    project = ensure_project(uid, project_id)
+    project_id = project["project_id"]
+    if media_type not in {"audio", "video", "image", "document"}:
+        raise UserStorageError("Media type must be audio, video, image or document.")
+    limits = {
+        "audio": MAX_AUDIO_BYTES,
+        "video": MAX_VIDEO_BYTES,
+        "image": MAX_IMAGE_BYTES,
+        "document": 20 * 1024 * 1024,
+    }
+    if size <= 0 or size > limits[media_type]:
+        raise UserStorageError(f"File size is invalid or exceeds the {limits[media_type] // (1024 * 1024)} MB limit.")
+    allowed = {
+        "audio": {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/ogg", "audio/webm", "audio/flac"},
+        "video": {"video/mp4", "video/webm", "video/quicktime", "video/x-matroska", "video/mpeg"},
+        "image": {"image/jpeg", "image/png", "image/webp"},
+        "document": {"text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+    }
+    content_type = (content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream").split(";")[0].lower()
+    if content_type not in allowed[media_type]:
+        raise UserStorageError(f"Unsupported {media_type} file format: {content_type}.")
+    if media_type == "document" and script_text:
+        raise UserStorageError("Provide either a document file or screenplay text, not both.")
+    if len(script_text) > 500_000:
+        raise UserStorageError("Attached screenplay text exceeds 500,000 characters.")
+
+    safe_name = Path(filename or "upload").name.replace("\\", "_").replace("/", "_")[:180]
+    suffix = Path(safe_name).suffix.lower()
+    if not suffix:
+        suffix = mimetypes.guess_extension(content_type) or ".bin"
+    asset_id = uuid.uuid4().hex
+    now = _now()
+    prefix = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}"
+    object_name = f"{prefix}{suffix}"
+    script_object = f"{prefix}.script.txt" if script_text else None
+    bucket = _bucket()
+    media_blob = bucket.blob(object_name)
+    try:
+        file_obj.seek(0)
+        media_blob.upload_from_file(file_obj, rewind=True, size=size, content_type=content_type, timeout=1800)
+        if script_object:
+            bucket.blob(script_object).upload_from_string(script_text, content_type="text/plain; charset=utf-8")
+        record = {
+            "asset_id": asset_id,
+            "project_id": project_id,
+            "user_id": _segment(uid, "user ID"),
+            "media_type": media_type,
+            "filename": safe_name,
+            "title": (title or safe_name).strip()[:180],
+            "content_type": content_type,
+            "size_bytes": size,
+            "object_name": object_name,
+            "gs_uri": f"gs://{bucket.name}/{object_name}",
+            "script_object": script_object,
+            "has_script": bool(script_object),
+            "created_at": now,
+            "updated_at": now,
+            "metadata": metadata or {},
+        }
+        _media_manifest(uid, project_id, asset_id).upload_from_string(
+            json.dumps(record, ensure_ascii=False),
+            content_type="application/json",
+            if_generation_match=0,
+        )
+        update_project(uid, project_id, {"name": project.get("name", "My Studio")})
+        return record
+    except Exception as exc:
+        try:
+            media_blob.delete()
+        except Exception:
+            pass
+        raise UserStorageError(f"Could not save media to the project library: {exc}") from exc
+
+
+def save_generated_media(
+    uid: str,
+    project_id: str,
+    local_path: str | Path,
+    filename: str,
+    content_type: str,
+    media_type: str,
+    title: str,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    path = Path(local_path)
+    if not path.is_file():
+        raise UserStorageError("Generated media file does not exist.")
+    with path.open("rb") as stream:
+        return upload_media(
+            uid, project_id, stream, filename, content_type, path.stat().st_size,
+            media_type, title=title, metadata=metadata,
+        )
+
+
+def list_media(uid: str, project_id: str, media_type: str | None = None) -> list[dict[str, Any]]:
+    if media_type not in {None, "audio", "video", "image", "document"}:
+        raise UserStorageError("Invalid media type filter.")
+    prefix = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/"
+    try:
+        results = []
+        for blob in _bucket().list_blobs(prefix=prefix):
+            if not blob.name.endswith(".json"):
+                continue
+            try:
+                record = json.loads(blob.download_as_text())
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if record.get("user_id") != _segment(uid, "user ID"):
+                continue
+            if media_type is None or record.get("media_type") == media_type:
+                results.append(record)
+        results.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+        return results
+    except Exception as exc:
+        raise UserStorageError(f"Could not list media: {exc}") from exc
+
+
+def get_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
+    manifest = _media_manifest(uid, project_id, asset_id)
+    try:
+        if not manifest.exists():
+            raise UserStorageError("Media item was not found.")
+        record = json.loads(manifest.download_as_text())
+        if record.get("user_id") != _segment(uid, "user ID"):
+            raise UserStorageError("Media item was not found.")
+        return record
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not read media item: {exc}") from exc
+
+
+def stream_media(uid: str, project_id: str, asset_id: str) -> tuple[Iterator[bytes], dict[str, Any]]:
+    record = get_media(uid, project_id, asset_id)
+    blob = _bucket().blob(record["object_name"])
+    if not blob.exists():
+        raise UserStorageError("Media file was not found in Cloud Storage.")
+
+    def chunks() -> Iterator[bytes]:
+        with blob.open("rb", chunk_size=8 * 1024 * 1024) as stream:
+            while True:
+                chunk = stream.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+    return chunks(), record
+
+
+def get_script_text(uid: str, project_id: str, asset_id: str) -> str:
+    record = get_media(uid, project_id, asset_id)
+    if not record.get("script_object"):
+        raise UserStorageError("No screenplay text is attached to this media item.")
+    return _bucket().blob(record["script_object"]).download_as_text()
+
+
+def delete_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
+    record = get_media(uid, project_id, asset_id)
+    bucket = _bucket()
+    # Delete the physical object, attached screenplay and manifest. If the
+    # bucket has Cloud Storage soft-delete retention enabled, the object is
+    # hidden immediately but remains recoverable by privileged admins until expiry.
+    for name in (record.get("object_name"), record.get("script_object"), f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}.json"):
+        if name:
+            blob = bucket.blob(name)
+            if blob.exists():
+                blob.delete()
+    return {"deleted": True, "asset_id": asset_id}
+
+
+def delete_project(uid: str, project_id: str) -> dict[str, Any]:
+    root = _project_root(uid, project_id) + "/"
+    try:
+        blobs = list(_bucket().list_blobs(prefix=root))
+        if not blobs:
+            raise UserStorageError("Project was not found.")
+        # Every key is generated below the authenticated user's project prefix.
+        for blob in blobs:
+            blob.delete()
+        return {"deleted": True, "project_id": project_id, "objects_deleted": len(blobs)}
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not delete project: {exc}") from exc
+
+
+def save_character_reference(
+    uid: str,
+    project_id: str,
+    file_obj: BinaryIO,
+    filename: str,
+    content_type: str,
+    size: int,
+    character_name: str,
+    description: str,
+    style: str,
+) -> dict[str, Any]:
+    record = upload_media(
+        uid, project_id, file_obj, filename, content_type, size,
+        "image", title=f"{character_name} — Reference Portrait",
+        metadata={"role": "character_reference", "character_name": character_name, "style": style},
+    )
+    character_id = uuid.uuid4().hex
+    character = {
+        "character_id": character_id,
+        "project_id": record["project_id"],
+        "user_id": _segment(uid, "user ID"),
+        "name": character_name.strip(),
+        "description": description.strip(),
+        "visual_style": style,
+        "asset_source": "upload",
+        "canonical_image_asset_id": record["asset_id"],
+        "canonical_image_uri": record["gs_uri"],
+        "created_at": _now(),
+        "updated_at": _now(),
+    }
+    blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
+    blob.upload_from_string(json.dumps(character, ensure_ascii=False), content_type="application/json")
+    return character
+
+
+def save_generated_character(uid: str, project_id: str, canonical: dict[str, Any]) -> dict[str, Any]:
+    project = ensure_project(uid, project_id)
+    character_id = _segment(canonical.get("character_id", ""), "character ID")
+    document = {
+        **canonical,
+        "project_id": project["project_id"],
+        "user_id": _segment(uid, "user ID"),
+        "visual_style": canonical.get("visual_style", "realistic"),
+        "asset_source": "generate",
+        "updated_at": _now(),
+    }
+    blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
+    blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
+    return document
+
+
+def list_characters(uid: str, project_id: str) -> list[dict[str, Any]]:
+    prefix = f"{_project_root(uid, project_id)}/characters/"
+    results = []
+    for blob in _bucket().list_blobs(prefix=prefix):
+        if blob.name.endswith("/character.json"):
+            item = json.loads(blob.download_as_text())
+            if item.get("user_id") == _segment(uid, "user ID"):
+                results.append(item)
+    return results
