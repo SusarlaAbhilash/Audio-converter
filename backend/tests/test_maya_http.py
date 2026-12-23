@@ -77,7 +77,7 @@ def test_maya_client_rejects_unsupported_language_before_network_call(monkeypatc
     ("payload", "message"),
     [
         (b"", "empty PCM"),
-        (bytes([1]), "truncated 16-bit PCM"),
+        (b"\\x01", "truncated 16-bit PCM"),
         (b"not pcm", "truncated 16-bit PCM"),
     ],
 )

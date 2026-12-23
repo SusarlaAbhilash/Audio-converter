@@ -74,22 +74,22 @@ For WSL2, `127.0.0.1:8080` is usually reachable from Windows when WSL localhost 
 
 ## Verify real English and Telugu inference
 
-The regular CI suite mocks the model server and does not need a GPU. After the Maya server has loaded and `GET /health` returns HTTP 200, run this separate end-to-end check from the repository root:
+The regular CI suite mocks the model server and does not need a GPU. For a genuine end-to-end check, start both the Maya model server and StudioVoice API, wait until the app health endpoint reports `tts_available: true`, then run this from the repository root:
 
 ```bash
 python tools/smoke_test_maya.py
 ```
 
-The script generates short real English and Telugu WAV files in `generated/acceptance/`, validates their WAV headers, sample rate, channel count, bit depth, duration and non-empty audio, and reports pass/fail per language. Override the server or voices when needed:
+The script submits a short **two-character screenplay scene** through StudioVoice's real `/api/render` route in English and Telugu, downloads both final WAV files, and validates their headers, sample rate, channel count, bit depth, duration and non-empty audio. The default files are saved to `generated/acceptance/`. Override the app URL or voices when needed:
 
 ```bash
-python tools/smoke_test_maya.py --base-url http://127.0.0.1:8080 \\
-  --english-voice Siddhant --telugu-voice Sreekar
+python tools/smoke_test_maya.py --app-url http://127.0.0.1:8000 \\
+  --male-voice Siddhant --female-voice Vaidehi
 ```
 
 **Important implementation detail:** Maya documents raw PCM as signed 16-bit little-endian, mono, 24 kHz. Its HTTP WAV mode is streamed and may use unknown RIFF size fields. StudioVoice therefore requests PCM, waits for the response body to complete, and wraps those bytes into a finite WAV file locally. This avoids treating a streaming WAV header as a completed file.
 
-Passing this smoke test verifies that the real model can produce both sample files on the machine where it is run. It does not certify natural-sounding Telugu, pronunciation, dialogue performance or film-ready quality. Listen to both files and then generate a short scene with multiple assigned characters before rendering the full screenplay.
+Passing this smoke test verifies live inference through the application pipeline, including two voice assignments and WAV stitching, on the machine where it is run. It does not certify natural-sounding Telugu, pronunciation, dialogue performance or film-ready quality. Listen to both files and review the same speakers across a longer scene before rendering the full screenplay.
 
 ## API
 
