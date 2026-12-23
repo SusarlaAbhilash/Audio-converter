@@ -173,10 +173,11 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             command.extend(["-map", f"{subtitle_index}:s:0"])
         command.extend(["-c:v", "copy"])
         if has_audio:
-            command.extend(["-c:a", "aac", "-b:a", "192k", "-af", "apad", "-shortest"])
+            command.extend(["-af", "apad", "-c:a", "aac", "-b:a", "192k"])
         if has_subtitles:
             command.extend(["-c:s", "mov_text"])
-        command.extend(["-movflags", "+faststart", str(final_path)])
+                total_movie_seconds = sum(float(shot.get("duration_seconds", shot_duration)) for shot in ordered)
+        command.extend(["-t", f"{total_movie_seconds:.3f}", "-movflags", "+faststart", str(final_path)])
         _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
 
         file_size = final_path.stat().st_size
