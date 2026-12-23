@@ -185,7 +185,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "duration_seconds": total_movie_seconds,
                 "from_azimuth": float(job.get("main_audio_azimuth", 0)),
                 "to_azimuth": float(job.get("main_audio_azimuth", 0)),
-                "mode": "auto",
+                # Preserve stereo beds at centre, but collapse an off-centre
+                # mono/stereo dialogue master to a point source so rear/side
+                # positioning is honoured even when the uploaded WAV is stereo.
+                "mode": "point" if abs(float(job.get("main_audio_azimuth", 0))) > 0.001 else "auto",
             })
         for cue_index, cue in enumerate(job.get("audio_cues") or []):
             source_uri = cue.get("gs_uri")
