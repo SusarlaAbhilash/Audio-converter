@@ -266,6 +266,13 @@ def advance_production(job_id: str) -> dict[str, Any]:
     completed = int(job.get("shots_completed", 0))
     total = int(job.get("shots_total", 0))
     if total > 0 and completed >= total:
+        assembly_expiry = job.get("assembly_lease_expires_at")
+        if job.get("assembly_status") == "processing" and assembly_expiry:
+            try:
+                if datetime.fromisoformat(assembly_expiry) > datetime.now(timezone.utc):
+                    return {"status": "assembling", "lease": "active"}
+            except (TypeError, ValueError):
+                pass
         project_database.update_job(job_id, {
             "status": "processing",
             "current_stage": "assembling",
@@ -443,6 +450,7 @@ def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, An
         "stage_detail": "Movie completed and saved in the Video Library.",
         "completed_at": _now(),
     })
+    project_database.complete_assembly_lease(job_id)
     return project_database.get_job(job_id)
 
 
