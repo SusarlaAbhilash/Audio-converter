@@ -10,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg libgl1 libglib2.0-0 ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 COPY workers/gpu/requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+COPY backend/requirements.txt /app/backend-requirements.txt
+RUN pip install --upgrade pip && pip install -r /app/requirements.txt -r /app/backend-requirements.txt
+COPY backend /app/backend
 COPY workers /app/workers
 RUN mkdir -p /models/huggingface
 
