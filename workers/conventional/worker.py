@@ -114,7 +114,11 @@ class ConventionalCinemaWorker:
                 "eta_updated_at": started_at,
                 "status": "processing",
                 "current_stage": "rendering",
-                "stage_detail": "Conventional Cinema CPU renderer started.",
+                "stage_detail": (
+                    "Blender is building and animating the procedural 3D scene."
+                    if job.get("visual_style") == "3d"
+                    else "Conventional Cinema CPU renderer started."
+                ),
             })
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
