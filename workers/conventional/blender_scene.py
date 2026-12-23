@@ -4,7 +4,6 @@ This file is executed by Blender, not by the API Python interpreter.
 """
 from __future__ import annotations
 
-import argparse
 import colorsys
 import hashlib
 import json
@@ -18,10 +17,21 @@ from mathutils import Vector
 
 
 def parse_config():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", required=True)
-    args, _ = parser.parse_known_args()
-    return json.loads(Path(args.config).read_text(encoding="utf-8"))
+    config_path = os.environ.get("STUDIOVOICE_BLENDER_CONFIG")
+    if not config_path:
+        # Fallback for manual Blender invocations.
+        import sys
+        arguments = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+        if "--config" in arguments:
+            index = arguments.index("--config")
+            if index + 1 < len(arguments):
+                config_path = arguments[index + 1]
+    if not config_path:
+        raise RuntimeError("Set STUDIOVOICE_BLENDER_CONFIG to the scene JSON path.")
+    path = Path(config_path)
+    if not path.is_file():
+        raise RuntimeError("Blender scene configuration file does not exist.")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def clear_scene():
