@@ -606,3 +606,91 @@ def list_active_productions(engine: str | None = None) -> list[dict[str, Any]]:
         if item.get("job_type") == "movie_production"
         and (engine is None or item.get("engine") == engine)
     ]
+
+
+def claim_assembly(job_id: str, worker_id: str, lease_seconds: int = 3600) -> str:
+    """Claim final MP4 assembly so duplicate Pub/Sub deliveries do not render twice."""
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            raise DatabaseError("Production job was not found.")
+        document = snapshot.to_dict() or {}
+        if document.get("status") == "completed" or document.get("assembly_status") == "completed":
+            return "completed"
+        if document.get("status") in {"failed", "cancelled"}:
+            return document.get("status")
+        expires_at = document.get("assembly_lease_expires_at")
+        if document.get("assembly_status") == "processing" and expires_at:
+            try:
+                if datetime.fromisoformat(expires_at) > current_time and document.get("assembly_owner") != worker_id:
+                    return "busy"
+            except (TypeError, ValueError):
+                pass
+        transaction.update(ref, {
+            "assembly_status": "processing",
+            "assembly_owner": worker_id,
+            "assembly_lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "assembly_started_at": document.get("assembly_started_at") or current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return "claimed"
+
+    return apply(db.transaction())
+
+
+def renew_assembly_lease(job_id: str, worker_id: str, lease_seconds: int = 3600) -> bool:
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        document = snapshot.to_dict() or {}
+        if document.get("assembly_status") != "processing" or document.get("assembly_owner") != worker_id:
+            return False
+        transaction.update(ref, {
+            "assembly_lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return True
+
+    return apply(db.transaction())
+
+
+def release_assembly_lease(job_id: str, worker_id: str) -> None:
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return
+    document = snapshot.to_dict() or {}
+    if document.get("assembly_owner") != worker_id or document.get("assembly_status") == "completed":
+        return
+    ref.update({
+        "assembly_status": "queued",
+        "assembly_owner": None,
+        "assembly_lease_expires_at": None,
+        "updated_at": now(),
+    })
+
+
+def complete_assembly_lease(job_id: str) -> None:
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        raise DatabaseError("Production job was not found.")
+    ref.update({
+        "assembly_status": "completed",
+        "assembly_owner": None,
+        "assembly_lease_expires_at": None,
+        "updated_at": now(),
+    })
