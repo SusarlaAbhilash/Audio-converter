@@ -215,13 +215,14 @@ def submit_production(
     return document
 
 
-def get_production(job_id: str, owner_uid: str) -> dict[str, Any]:
+def get_production(job_id: str, owner_uid: str, include_shots: bool = False) -> dict[str, Any]:
     job = project_database.get_job(job_id, owner_uid=owner_uid)
     if not job or job.get("job_type") != "movie_production":
         raise ProductionError("Production job was not found.")
     scenes = project_database.list_scenes(job_id)
-    for scene in scenes:
-        scene["shots"] = project_database.list_shots(job_id, scene["scene_id"])
+    if include_shots:
+        for scene in scenes:
+            scene["shots"] = project_database.list_shots(job_id, scene["scene_id"])
     events = project_database.list_job_events(job_id, owner_uid)
     return {"job": job, "scenes": scenes, "events": events}
 
