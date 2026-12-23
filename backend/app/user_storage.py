@@ -428,19 +428,30 @@ def delete_media(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
         f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}.json",
     )
     removed = 0
+    quota_bytes_released = 0
     try:
+        # Delete every object generation first. If a cloud deletion fails, leave
+        # the Firestore record and quota reservation intact so the user can retry.
         for name in names:
             if name:
                 removed += _delete_all_generations(bucket, name)
+
         if project_database.enabled():
-            project_database.delete_media(uid, project_id, asset_id)
-            try:
-                project_database.record_asset_usage(uid, project_id, -int(record.get("size_bytes", 0)))
-            except Exception:
-                pass
-        return {"deleted": True, "asset_id": asset_id, "object_generations_deleted": removed}
+            accounting = project_database.delete_media_and_release_usage(
+                uid, project_id, asset_id
+            )
+            quota_bytes_released = int(accounting.get("quota_bytes_released", 0))
+
+        return {
+            "deleted": True,
+            "asset_id": asset_id,
+            "object_generations_deleted": removed,
+            "quota_bytes_released": quota_bytes_released,
+        }
     except Exception as exc:
-        raise UserStorageError(f"Could not permanently delete media from Cloud Storage: {exc}") from exc
+        raise UserStorageError(
+            f"Could not permanently delete media or reconcile its storage usage: {exc}"
+        ) from exc
 
 
 def delete_project(uid: str, project_id: str) -> dict[str, Any]:
