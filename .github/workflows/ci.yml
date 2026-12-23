@@ -26,3 +26,22 @@ jobs:
       - run: python -m pytest -q
       - run: node --check frontend/app.js
       - run: bash -n start-model.sh deploy/gcp/bootstrap.sh
+
+  blender-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install headless Blender and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender ffmpeg libgl1-mesa-dri libegl1
+      - name: Verify Blender runtime
+        run: blender --background --factory-startup --python-exit-code 1 --python-expr "import bpy; print('Blender', bpy.app.version_string)"
+      - name: Render and validate a real 3D character shot
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          STUDIOVOICE_3D_RESOLUTION_PERCENT: "25"
+          STUDIOVOICE_3D_EEVEE_SAMPLES: "8"
+          STUDIOVOICE_3D_THREADS: "2"
+          STUDIOVOICE_3D_SHOT_TIMEOUT: "1800"
+        run: python tools/smoke_test_conventional_3d.py
