@@ -87,6 +87,7 @@ def submit_character_design(
         "assets": [],
         "error": None,
     }
+    blob = None
     try:
         storage_client = _storage_client()
         bucket = storage_client.bucket(bucket_name)
@@ -110,7 +111,8 @@ def submit_character_design(
         document["error"] = f"Could not submit media job: {exc}"
         document["updated_at"] = _now()
         try:
-            blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
+            if blob is not None:
+                blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
         except Exception:
             pass
         raise MediaJobError(document["error"]) from exc
@@ -173,3 +175,42 @@ def download_media_asset(asset_name: str) -> tuple[bytes, str]:
         raise
     except Exception as exc:
         raise MediaJobError(f"Could not download media asset: {exc}") from exc
+
+
+def approve_character_design(job_id: str, asset_index: int) -> dict[str, Any]:
+    """Persist the selected portrait as the stable canonical character reference."""
+    job = get_media_job(job_id)
+    if job.get("job_type") != "character_design" or job.get("status") != "completed":
+        raise MediaJobError("Only a completed character-design job can be approved.")
+    assets = job.get("assets", [])
+    if asset_index < 0 or asset_index >= len(assets):
+        raise MediaJobError("Selected character-design candidate does not exist.")
+    character = job.get("character") or {}
+    project_id = str(job.get("project_id", "default"))
+    character_id = str(character.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", project_id):
+        raise MediaJobError("Character project ID is invalid.")
+    if not re.fullmatch(r"[0-9a-f]{32}", character_id):
+        raise MediaJobError("Character ID is invalid.")
+    canonical = {
+        "character_id": character_id,
+        "project_id": project_id,
+        "name": character.get("name", ""),
+        "description": character.get("description", ""),
+        "canonical_image_uri": assets[asset_index]["uri"],
+        "approved_from_job": job_id,
+        "approved_at": _now(),
+        "design_model": job.get("model", "black-forest-labs/FLUX.1-schnell"),
+    }
+    _, _, bucket_name = _configuration()
+    try:
+        blob = _storage_client().bucket(bucket_name).blob(
+            f"studiovoice/characters/{project_id}/{character_id}/character.json"
+        )
+        blob.upload_from_string(
+            json.dumps(canonical, ensure_ascii=False),
+            content_type="application/json",
+        )
+        return canonical
+    except Exception as exc:
+        raise MediaJobError(f"Could not save the canonical character design: {exc}") from exc
