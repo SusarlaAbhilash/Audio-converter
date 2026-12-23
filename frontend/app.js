@@ -593,9 +593,24 @@ function renderMediaCard(item) {
   }
   return card;
 }
+async function refreshProjectStorage() {
+  if (!currentProject || !authUser) return;
+  try {
+    const latest = await api("/api/projects/" + encodeURIComponent(projectId()));
+    currentProject.storage_bytes = latest.storage_bytes || 0;
+    currentProject.project_quota_bytes = latest.project_quota_bytes || currentProject.project_quota_bytes;
+    currentProject.user_storage_bytes = latest.user_storage_bytes || 0;
+    currentProject.user_quota_bytes = latest.user_quota_bytes || currentProject.user_quota_bytes;
+    updateProjectStorageStatus(currentProject);
+  } catch (error) {
+    console.warn("Could not refresh storage counters:", error);
+  }
+}
+
 async function loadCounters() {
   if(!currentProject||!authUser)return;
   try{
+    await refreshProjectStorage();
     const [a,v]=await Promise.all([
       api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type=audio"),
       api("/api/projects/"+encodeURIComponent(projectId())+"/media?media_type=video")
