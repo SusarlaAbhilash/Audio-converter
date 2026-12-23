@@ -7,6 +7,7 @@ import os
 import tempfile
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,17 +33,27 @@ class ConventionalCinemaWorker:
         self._heartbeat_stop = threading.Event()
 
     def _heartbeat(self, job_id: str) -> None:
-        while not self._heartbeat_stop.wait(25):
+        while not self._heartbeat_stop.wait(20):
             try:
                 job = project_database.get_job(job_id)
                 if not job:
                     return
-                elapsed = int(max(0, time.time() - __import__("datetime").datetime.fromisoformat(
+                now = datetime.now(timezone.utc)
+                started_at = datetime.fromisoformat(
                     job.get("started_at") or job.get("created_at")
-                ).timestamp()))
+                )
+                eta_anchor = datetime.fromisoformat(
+                    job.get("eta_updated_at") or job.get("updated_at") or job.get("created_at")
+                )
+                elapsed = int(max(0, (now - started_at).total_seconds()))
+                delta = max(0, int((now - eta_anchor).total_seconds()))
+                remaining = max(0, int(job.get("remaining_seconds", 0)) - delta)
                 project_database.update_job(job_id, {
-                    "heartbeat_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                    "heartbeat_at": now.isoformat(),
+                    "eta_updated_at": now.isoformat(),
                     "elapsed_seconds": elapsed,
+                    "remaining_seconds": remaining,
+                    "stage_detail": job.get("stage_detail", "Rendering the current shot."),
                 })
             except Exception:
                 LOG.exception("Could not update production heartbeat for %s", job_id)
