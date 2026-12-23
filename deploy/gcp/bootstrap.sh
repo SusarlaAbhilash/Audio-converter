@@ -52,8 +52,8 @@ if ! gcloud pubsub subscriptions describe "$SUBSCRIPTION" >/dev/null 2>&1; then
     --ack-deadline=600 --expiration-period=never
 fi
 if ! gcloud pubsub subscriptions describe "$VIDEO_SUBSCRIPTION" >/dev/null 2>&1; then
-  gcloud pubsub subscriptions create "$VIDEO_SUBSCRIPTION" \\
-    --topic="$TOPIC" --message-retention-duration=7d \\
+  gcloud pubsub subscriptions create "$VIDEO_SUBSCRIPTION" \
+    --topic="$TOPIC" --message-retention-duration=7d \
     --ack-deadline=600 --expiration-period=never
 fi
 
