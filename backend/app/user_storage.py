@@ -16,7 +16,7 @@ from . import project_database
 MEDIA_PREFIX = "media"
 PROJECT_FILE = "project.json"
 MAX_AUDIO_BYTES = 500 * 1024 * 1024
-MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
+MAX_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 
 
