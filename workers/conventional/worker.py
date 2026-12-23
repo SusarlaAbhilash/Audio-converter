@@ -102,10 +102,11 @@ class ConventionalCinemaWorker:
             return
 
         started = time.monotonic()
+        visual_style = job.get("visual_style", "realistic")
         project_database.update_shot(job_id, scene_id, shot_id, {
             "status": "processing",
             "started_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-            "worker": "conventional-cpu",
+            "worker": "conventional-blender-3d" if visual_style == "3d" else "conventional-cpu-2d",
         })
         if not job.get("started_at"):
             started_at = datetime.now(timezone.utc).isoformat()
