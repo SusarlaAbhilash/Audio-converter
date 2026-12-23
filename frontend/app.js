@@ -741,6 +741,12 @@ function productionCard(job) {
 
   const actions = document.createElement("div");
   actions.className = "production-job-actions";
+  const storyboardButton = document.createElement("button");
+  storyboardButton.className = "ghost";
+  storyboardButton.type = "button";
+  storyboardButton.textContent = "View storyboard / shot status";
+  storyboardButton.addEventListener("click", () => toggleProductionStoryboard(job.job_id, card, storyboardButton));
+  actions.append(storyboardButton);
   if (job.status === "queued" || job.status === "processing") {
     const cancel = document.createElement("button");
     cancel.className = "danger-button";
@@ -764,8 +770,57 @@ function productionCard(job) {
 function replaceProductionCard(job) {
   const old = $("production-job-" + job.job_id);
   const next = productionCard(job);
+  const openStoryboard = old?.querySelector(".storyboard-details");
+  if (openStoryboard && !openStoryboard.hidden) {
+    next.append(openStoryboard.cloneNode(true));
+    const toggle = next.querySelector(".production-job-actions .ghost");
+    if (toggle) toggle.textContent = "Hide storyboard / shot status";
+  }
   if (old) old.replaceWith(next);
   else $("productionHistory").prepend(next);
+}
+
+async function toggleProductionStoryboard(jobId, card, button) {
+  const existing = card.querySelector(".storyboard-details");
+  if (existing) {
+    existing.remove();
+    button.textContent = "View storyboard / shot status";
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Loading storyboard…";
+  try {
+    const result = await api("/api/productions/" + encodeURIComponent(jobId) + "?details=true");
+    const panel = document.createElement("div");
+    panel.className = "storyboard-details";
+    (result.scenes || []).forEach((scene) => {
+      const section = document.createElement("section");
+      section.className = "storyboard-scene";
+      const heading = document.createElement("strong");
+      heading.textContent = "Scene " + scene.scene_index + " · " + scene.heading;
+      section.append(heading);
+      const list = document.createElement("ol");
+      (scene.shots || []).forEach((shot) => {
+        const item = document.createElement("li");
+        item.className = "storyboard-shot " + (shot.status || "queued");
+        const title = (shot.shot_type || "shot").replaceAll("_", " ");
+        const speaker = shot.speaker ? shot.speaker + ": " : "";
+        item.textContent = "Shot " + shot.shot_index + " · " + title + " · " +
+          (shot.status || "queued") + " · " + speaker +
+          (shot.dialogue_text || shot.visual_direction || "");
+        list.append(item);
+      });
+      section.append(list);
+      panel.append(section);
+    });
+    card.append(panel);
+    button.textContent = "Hide storyboard / shot status";
+  } catch (error) {
+    showToast("Could not load storyboard: " + error.message, true);
+    button.textContent = "View storyboard / shot status";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadProductionHistory() {
