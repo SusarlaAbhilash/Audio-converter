@@ -30,6 +30,7 @@ def build_scene_payload(
     orientation: str,
     duration_seconds: int,
     characters: list[dict[str, Any]] | None = None,
+    background_image: str | None = None,
 ) -> dict[str, Any]:
     if visual_style != "3d":
         raise ValueError("The Blender renderer is only used for 3D Conventional Cinema.")
@@ -66,6 +67,7 @@ def build_scene_payload(
         "duration_seconds": duration_seconds,
         "fps": 24,
         "characters": clean_characters,
+        "background_image": _safe_text(background_image, 1000),
     }
 
 
@@ -78,6 +80,7 @@ def render_conventional_3d_shot(
     duration_seconds: int,
     destination: str | Path,
     characters: list[dict[str, Any]] | None = None,
+    background_image: str | None = None,
 ) -> Path:
     """Render an actual 3D scene with Blender, then encode its image sequence."""
     blender = os.environ.get("STUDIOVOICE_BLENDER_BIN") or shutil.which("blender")
@@ -94,6 +97,7 @@ def render_conventional_3d_shot(
         orientation=orientation,
         duration_seconds=duration_seconds,
         characters=characters,
+        background_image=background_image,
     )
     output = Path(destination).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
