@@ -51,7 +51,7 @@ def test_real_blender_cpu_scene_smoke(tmp_path):
     result = subprocess.run(
         [
             blender, "--background", "--factory-startup", "--threads", "2",
-            "--python", str(script),
+            "--python-exit-code", "1", "--python", str(script),
         ],
         capture_output=True,
         text=True,
@@ -62,5 +62,5 @@ def test_real_blender_cpu_scene_smoke(tmp_path):
 
     assert result.returncode == 0, (result.stdout + "\n" + result.stderr)[-12000:]
     frames = sorted(output.glob("frame_*.png"))
-    assert len(frames) == 3
+    assert len(frames) == 3, (result.stdout + "\\n" + result.stderr)[-12000:]
     assert all(frame.stat().st_size > 1024 for frame in frames)
