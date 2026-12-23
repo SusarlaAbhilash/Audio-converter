@@ -901,7 +901,7 @@ async function loadProductionOptions() {
     const productionStyle = $("productionVisualStyle").value;
     (savedCharacters || [])
       .filter((character) => character.visual_style === productionStyle)
-      .filter((character) => productionEngine !== "conventional" || character.asset_source === "upload")
+      .filter((character) => productionEngine !== "conventional" || productionStyle === "3d" || character.asset_source === "upload")
       .forEach((character) => {
         const option = document.createElement("option");
         option.value = character.character_id;
@@ -1162,12 +1162,20 @@ $("addSpatialAudioCueBtn").addEventListener("click", () => {
 document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
-$("productionVisualStyle").addEventListener("change", () => loadProductionOptions());
-
-$("productionEngine").addEventListener("change", () => {
+function updateProductionEngineNote() {
   const isAI = $("productionEngine").value === "ai";
-  loadProductionOptions();
+  const style = $("productionVisualStyle").value;
   $("productionEngineNote").textContent = isAI
-    ? "AI Cinema uses Wan 2.2 to generate every storyboard shot. It requires the private GCP GPU worker and a separate persistent model disk (the Wan checkpoint is larger than the 24 GiB boot disk)."
-    : "Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity. It is not yet a rigged photorealistic 3D performance renderer.";
+    ? "AI Cinema uses Wan 2.2 to generate storyboard shots. It requires the private GCP GPU worker and a separate persistent model disk (the Wan checkpoint is larger than the 24 GiB boot disk)."
+    : style === "3d"
+      ? "Conventional 3D Cinema uses headless Blender to create deterministic, rigged procedural 3D actors, armature-driven idle/walk/gesture animation, approximate text-timed mouth movement, procedural or uploaded scene environments, cinematic lighting and camera moves. Actor identity and wardrobe colors remain stable from saved character profiles. Lip movement is not phoneme-accurate; no motion-capture or photorealistic human mesh is implied."
+      : "Conventional Cinema does not call FLUX or Wan. It creates an asset-based 2D/2.5D animatic with camera movement, dialogue cards, audio and subtitles. Upload character and scene artwork for visual continuity.";
+}
+$("productionVisualStyle").addEventListener("change", () => {
+  loadProductionOptions();
+  updateProductionEngineNote();
+});
+$("productionEngine").addEventListener("change", () => {
+  loadProductionOptions();
+  updateProductionEngineNote();
 });
