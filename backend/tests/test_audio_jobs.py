@@ -50,7 +50,7 @@ def test_submit_audio_render_rejects_missing_voice(monkeypatch):
             include_narration=True,
         )
     except audio_jobs.AudioJobError as exc:
-        assert "Assign a EN voice" in str(exc)
+        assert "Assign a en voice" in str(exc)
     else:
         raise AssertionError("A missing character voice was accepted")
 
