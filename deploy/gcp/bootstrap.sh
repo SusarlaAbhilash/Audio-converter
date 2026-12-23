@@ -63,6 +63,9 @@ for sa in "$API_SA_NAME" "$GPU_SA_NAME" "$SPEECH_SA_NAME"; do
   fi
 done
 
+gcloud projects add-iam-policy-binding "$GCP_PROJECT_ID" \
+  --member="serviceAccount:$API_SA" --role="roles/firebaseauth.viewer" --quiet
+
 gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
   --member="serviceAccount:$API_SA" --role="roles/storage.objectAdmin"
 gcloud storage buckets add-iam-policy-binding "gs://$STUDIOVOICE_GCS_BUCKET" \
