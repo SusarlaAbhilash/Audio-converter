@@ -218,6 +218,8 @@ def submit_production(
                 "scene_id": scene["scene_id"],
                 "scene_index": scene["scene_index"],
                 "heading": scene["heading"],
+                "scene_text": scene.get("scene_text", ""),
+                "speakers": scene.get("speakers", []),
                 "shot_count": scene["shot_count"],
                 "shots_completed": 0,
                 "next_shot_index": 1,
