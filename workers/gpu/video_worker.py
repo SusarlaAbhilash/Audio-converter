@@ -90,6 +90,7 @@ class WanVideoWorker:
         self._lock = threading.Lock()
         self._heartbeat_stop = threading.Event()
         self._active_shot: tuple[str, str, str] | None = None
+        self._active_assembly_job: str | None = None
         self.worker_id = uuid.uuid4().hex
 
 
@@ -107,6 +108,8 @@ class WanVideoWorker:
                 remaining = max(0, int(job.get("remaining_seconds", 0)) - delta)
                 if self._active_shot:
                     project_database.renew_shot_lease(*self._active_shot, self.worker_id)
+                if self._active_assembly_job == job_id:
+                    project_database.renew_assembly_lease(job_id, self.worker_id)
                 project_database.update_job(job_id, {
                     "heartbeat_at": now.isoformat(),
                     "eta_updated_at": now.isoformat(),
@@ -389,6 +392,9 @@ class WanVideoWorker:
         if job.get("cancel_requested"):
             advance_production(job_id)
             return
+        claim = project_database.claim_assembly(job_id, self.worker_id)
+        if claim in {"busy", "completed", "failed", "cancelled"}:
+            return
         assemble_production(job_id)
 
     def callback(self, message) -> None:
@@ -397,6 +403,7 @@ class WanVideoWorker:
             if event.get("engine") == "ai" and event.get("job_type") in {"production_shot", "production_assemble"}:
                 job_id = str(event.get("job_id", ""))
                 self._active_shot = (job_id, str(event.get("scene_id", "")), str(event.get("shot_id", ""))) if event.get("job_type") == "production_shot" else None
+                self._active_assembly_job = job_id if event.get("job_type") == "production_assemble" else None
                 heartbeat = self._start_heartbeat(job_id) if job_id else None
                 try:
                     if event.get("job_type") == "production_shot":
@@ -408,6 +415,7 @@ class WanVideoWorker:
                     if heartbeat:
                         heartbeat.join(timeout=2)
                     self._active_shot = None
+                    self._active_assembly_job = None
                 message.ack()
                 return
             if event.get("job_type") != "video_generation":
@@ -427,6 +435,8 @@ class WanVideoWorker:
                                 job_id, str(failed_event.get("scene_id", "")),
                                 str(failed_event.get("shot_id", "")), self.worker_id
                             )
+                        elif failed_event.get("job_type") == "production_assemble":
+                            project_database.release_assembly_lease(job_id, self.worker_id)
                         fail_production(
                             job_id, str(exc), retryable=True,
                             scene_id=str(failed_event.get("scene_id", "")) if failed_event.get("job_type") == "production_shot" else None,
