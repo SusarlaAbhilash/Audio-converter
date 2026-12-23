@@ -47,10 +47,11 @@ def test_real_blender_cpu_scene_smoke(tmp_path):
     env = os.environ.copy()
     env["STUDIOVOICE_3D_SAMPLES"] = "4"
     env["STUDIOVOICE_3D_RESOLUTION_PERCENT"] = "100"
+    env["STUDIOVOICE_BLENDER_CONFIG"] = str(config)
     result = subprocess.run(
         [
             blender, "--background", "--factory-startup", "--threads", "2",
-            "--python", str(script), "--", "--config", str(config),
+            "--python", str(script),
         ],
         capture_output=True,
         text=True,
