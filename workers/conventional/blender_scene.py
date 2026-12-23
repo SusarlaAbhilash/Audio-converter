@@ -879,9 +879,14 @@ def main():
     shot = config.get("shot") or {}
     heading = scene_data.get("heading") or "UNTITLED SCENE"
     duration = int(config.get("duration_seconds", 8))
-    frames = duration * 24
+    smoke_test = bool(config.get("smoke_test"))
+    frames = 3 if smoke_test else duration * 24
+    fps = 3 if smoke_test else 24
     orientation = config.get("orientation", "landscape")
-    width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
+    if smoke_test:
+        width, height = (180, 320) if orientation == "portrait" else (320, 180)
+    else:
+        width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 
@@ -937,7 +942,7 @@ def main():
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = int(os.environ.get("STUDIOVOICE_3D_RESOLUTION_PERCENT", "100"))
-    scene.render.fps = 24
+    scene.render.fps = fps
     scene.frame_start = 1
     scene.frame_end = frames
     scene.render.image_settings.file_format = "PNG"
