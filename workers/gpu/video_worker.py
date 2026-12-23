@@ -385,6 +385,9 @@ class WanVideoWorker:
             raise ValueError("AI production assembly job was not found.")
         if job.get("status") == "completed":
             return
+        if job.get("cancel_requested"):
+            advance_production(job_id)
+            return
         assemble_production(job_id)
 
     def callback(self, message) -> None:
