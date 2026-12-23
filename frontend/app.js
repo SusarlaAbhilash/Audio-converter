@@ -997,7 +997,7 @@ async function loadProductionOptions() {
     const productionStyle = $("productionVisualStyle").value;
     (savedCharacters || [])
       .filter((character) => character.visual_style === productionStyle)
-      .filter((character) => productionEngine !== "conventional" || character.asset_source === "upload")
+      .filter((character) => productionEngine !== "conventional" || productionStyle === "3d" || character.asset_source === "upload")
       .forEach((character) => {
         const option = document.createElement("option");
         option.value = character.character_id;
