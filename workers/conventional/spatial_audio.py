@@ -172,7 +172,7 @@ def _prepare_cues(cues: list[dict[str, Any]], duration_seconds: float, work_dir:
 def _speaker_gains(azimuths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return equal-power gains for the adjacent speakers on a 5.1 ring.
 
-    Channel order is FFmpeg's 5.1 order: FL, FR, FC, LFE, BL, BR.
+    Channel order is FFmpeg's 5.1(side) order: FL, FR, FC, LFE, SL, SR.
     Angles are clockwise from the screen centre; +/-180 degrees is between
     the two surround speakers because 5.1 has no discrete rear-centre speaker.
     """
