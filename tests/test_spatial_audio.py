@@ -131,7 +131,7 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
     stereo = tmp_path / "stereo.wav"
     output = tmp_path / "dual-track.mp4"
     subtitles = tmp_path / "captions.srt"
-    subtitles.write_text("1\\n00:00:00,000 --> 00:00:00,800\\nSample caption\\n", encoding="utf-8")
+    subtitles.write_text("1\n00:00:00,000 --> 00:00:00,800\nSample caption\n", encoding="utf-8")
     bus = make_wav(tmp_path / "bus.wav", seconds=1.0, frequency=330)
     subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
