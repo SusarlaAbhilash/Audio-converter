@@ -122,8 +122,8 @@ The worker container requires:
 Example container invocation after the VM's NVIDIA runtime is configured:
 
 ```bash
-docker run -d --name studiovoice-character-worker --restart unless-stopped --gpus all \
-  --restart unless-stopped \
+docker run -d --name studiovoice-character-worker --restart unless-stopped \
+  --gpus all --ipc=host -v studiovoice-hf-cache:/models/huggingface \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
   -e STUDIOVOICE_MEDIA_SUBSCRIPTION="$STUDIOVOICE_MEDIA_SUBSCRIPTION" \
