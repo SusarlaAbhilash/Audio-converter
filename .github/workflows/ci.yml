@@ -23,5 +23,12 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: python -m compileall -q backend tools workers
       - run: python -m pytest -q
+      - name: Render and validate a complete 3D MP4 shot
+        if: matrix.python-version == '3.12'
+        env:
+          STUDIOVOICE_3D_RESOLUTION_PERCENT: "25"
+          STUDIOVOICE_3D_SAMPLES: "4"
+          STUDIOVOICE_BLENDER_THREADS: "2"
+        run: python tools/smoke_test_conventional_3d.py
       - run: node --check frontend/app.js
       - run: bash -n start-model.sh deploy/gcp/bootstrap.sh
