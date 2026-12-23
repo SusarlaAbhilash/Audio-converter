@@ -41,7 +41,7 @@ app = FastAPI(title="StudioVoice", version="0.2.0",
 
 
 class ParseRequest(BaseModel):
-    script: str = Field(min_length=1, max_length=250_000)
+    script: str = Field(min_length=1, max_length=500_000)
 
 
 class RenderRequest(BaseModel):
@@ -135,8 +135,8 @@ async def import_script(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"Could not read the DOCX file: {exc}") from exc
     if not script_text.strip():
         raise HTTPException(status_code=422, detail="The selected file contains no readable screenplay text.")
-    if len(script_text) > 250_000:
-        raise HTTPException(status_code=413, detail="The extracted screenplay exceeds the 250,000-character limit.")
+    if len(script_text) > 500_000:
+        raise HTTPException(status_code=413, detail="The extracted screenplay exceeds the 500,000-character limit.")
     return {"filename": filename, "characters": len(script_text), "text": script_text}
 
 
