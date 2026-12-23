@@ -574,6 +574,13 @@ def recover_stale_productions(engine: str, stale_after_seconds: int = 180) -> in
             age = stale_after_seconds + 1
         if age < stale_after_seconds:
             continue
+        # A crashed assembly worker can leave a long lease in Firestore.
+        # A stale heartbeat is authoritative for recovery; release that lease
+        # before asking advance_production to publish the assembly task again.
+        if job.get("current_stage") == "assembling" and job.get("assembly_owner"):
+            project_database.release_assembly_lease(
+                job["job_id"], str(job["assembly_owner"])
+            )
         advance_production(job["job_id"])
         recovered += 1
     return recovered

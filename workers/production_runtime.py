@@ -195,12 +195,14 @@ def _persist_recoverable_source_assets(
             clip_path = work / f"recover-{shot_id}.mp4"
             download_gcs_uri(shot["output_uri"], clip_path)
             _save_permanent_shot_clip(job, shot, clip_path, assets)
+            clip_path.unlink(missing_ok=True)
         cue = shot.get("dialogue_audio_cue") or {}
         audio_key = ("production_dialogue_audio", shot_id)
         if cue.get("gs_uri") and audio_key not in assets:
             audio_path = work / f"recover-{shot_id}.wav"
             download_gcs_uri(cue["gs_uri"], audio_path)
             _save_permanent_dialogue_audio(job, shot, cue, audio_path, assets)
+            audio_path.unlink(missing_ok=True)
 
 
 def assemble_production(job_id: str) -> dict[str, Any]:
