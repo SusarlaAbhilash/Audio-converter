@@ -149,7 +149,7 @@ Use Secret Manager or the VM's attached identity rather than storing a long-live
 - No GCP resources are created by GitHub commits; run the bootstrap/deployment commands in the user's own GCP project.
 - The Cloud Storage bucket and Pub/Sub job contract are required for the Character Lab button to work. Without those environment variables and IAM grants, the API returns a configuration error rather than pretending a job was queued.
 - The character worker and speech worker are private services. Do not use `--allow-unauthenticated`, public bucket ACLs, or public firewall rules for either worker.
-- This repository currently implements WAV narration and original character portrait generation. Wan 2.2 scene video generation, EchoMimic talking-character animation, scene/timeline editor and final MP4 assembly still need implementation and end-to-end validation.
+- This repository implements WAV narration, original character portrait generation, and individual Wan 2.2 text/image-to-video shot generation. The full screenplay-to-storyboard planner, multi-shot timeline editor, EchoMimic talking-character animation, Telugu lip-sync and final multi-scene MP4 assembly remain future milestones.
 
 ## Firebase Authentication setup
 
