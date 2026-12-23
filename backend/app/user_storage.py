@@ -18,6 +18,7 @@ PROJECT_FILE = "project.json"
 MAX_AUDIO_BYTES = 500 * 1024 * 1024
 MAX_VIDEO_BYTES = 8 * 1024 * 1024 * 1024
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_MODEL_BYTES = 500 * 1024 * 1024
 
 
 class UserStorageError(RuntimeError):
@@ -223,13 +224,14 @@ def upload_media(
 ) -> dict[str, Any]:
     project = ensure_project(uid, project_id)
     project_id = project["project_id"]
-    if media_type not in {"audio", "video", "image", "document"}:
+    if media_type not in {"audio", "video", "image", "document", "model"}:
         raise UserStorageError("Media type must be audio, video, image or document.")
     limits = {
         "audio": MAX_AUDIO_BYTES,
         "video": MAX_VIDEO_BYTES,
         "image": MAX_IMAGE_BYTES,
         "document": 20 * 1024 * 1024,
+        "model": MAX_MODEL_BYTES,
     }
     if size <= 0 or size > limits[media_type]:
         raise UserStorageError(f"File size is invalid or exceeds the {limits[media_type] // (1024 * 1024)} MB limit.")
@@ -238,6 +240,7 @@ def upload_media(
         "video": {"video/mp4", "video/webm", "video/quicktime", "video/x-matroska", "video/mpeg"},
         "image": {"image/jpeg", "image/png", "image/webp"},
         "document": {"text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        "model": {"model/gltf-binary", "model/gltf+json", "application/octet-stream", "application/x-fbx"},
     }
     supplied_type = (content_type or "").split(";")[0].lower()
     detected_type = mimetypes.guess_type(filename)[0]
@@ -251,6 +254,8 @@ def upload_media(
 
     safe_name = Path(filename or "upload").name.replace("\\", "_").replace("/", "_")[:180]
     suffix = Path(safe_name).suffix.lower()
+    if media_type == "model" and suffix not in {".glb", ".gltf", ".fbx"}:
+        raise UserStorageError("3D model uploads must use GLB, glTF or FBX files.")
     if not suffix:
         suffix = mimetypes.guess_extension(content_type) or ".bin"
     asset_id = uuid.uuid4().hex
@@ -332,7 +337,7 @@ def save_generated_media(
 
 
 def list_media(uid: str, project_id: str, media_type: str | None = None) -> list[dict[str, Any]]:
-    if media_type not in {None, "audio", "video", "image", "document"}:
+    if media_type not in {None, "audio", "video", "image", "document", "model"}:
         raise UserStorageError("Invalid media type filter.")
     if project_database.enabled():
         try:
@@ -705,6 +710,8 @@ def create_resumable_upload_session(
         raise UserStorageError("Attached screenplay text exceeds 500,000 characters.")
     safe_name = Path(filename or "upload").name.replace("\\", "_").replace("/", "_")[:180]
     suffix = Path(safe_name).suffix.lower() or mimetypes.guess_extension(content_type) or ".bin"
+    if media_type == "model" and suffix not in {".glb", ".gltf", ".fbx"}:
+        raise UserStorageError("3D model uploads must use GLB, glTF or FBX files.")
     asset_id = uuid.uuid4().hex
     object_name = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}{suffix}"
     pending_name = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/upload_sessions/{asset_id}.json"
