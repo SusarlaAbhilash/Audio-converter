@@ -1,0 +1,208 @@
+"""Shared production clip storage, final MP4 assembly and cleanup."""
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from google.cloud import storage
+
+from backend.app import project_database, user_storage
+from backend.app.production_service import finish_production
+
+
+def _project_id() -> str:
+    return os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ["GCP_PROJECT_ID"]
+
+
+def _bucket():
+    name = os.environ["STUDIOVOICE_GCS_BUCKET"]
+    return storage.Client(project=_project_id()).bucket(name)
+
+
+def download_gcs_uri(uri: str, destination: str | Path) -> Path:
+    if not uri.startswith("gs://"):
+        raise ValueError("Media asset reference must be a gs:// URI.")
+    bucket_name, object_name = uri[5:].split("/", 1)
+    configured = os.environ["STUDIOVOICE_GCS_BUCKET"]
+    if bucket_name != configured:
+        raise ValueError("Media asset is outside the configured private bucket.")
+    if not object_name.startswith("studiovoice/"):
+        raise ValueError("Media asset is outside the StudioVoice namespace.")
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = _bucket().blob(object_name)
+    if not blob.exists():
+        raise FileNotFoundError("Referenced production asset is missing from Cloud Storage.")
+    blob.download_to_filename(str(path))
+    return path
+
+
+def save_intermediate_clip(job_id: str, scene_id: str, shot_id: str, local_path: str | Path) -> dict[str, Any]:
+    path = Path(local_path)
+    if not path.is_file():
+        raise ValueError("Shot renderer did not produce an MP4.")
+    object_name = f"studiovoice-tmp/productions/{job_id}/{scene_id}/{shot_id}.mp4"
+    blob = _bucket().blob(object_name)
+    blob.upload_from_filename(str(path), content_type="video/mp4", timeout=1800)
+    return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
+
+
+def _run(command: list[str], timeout: int = 7200) -> None:
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError("FFmpeg production assembly failed: " + (result.stderr or result.stdout)[-5000:])
+
+
+def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
+    def stamp(seconds: float) -> str:
+        total_ms = int(max(0, seconds) * 1000)
+        hours, remain = divmod(total_ms, 3_600_000)
+        minutes, remain = divmod(remain, 60_000)
+        secs, millis = divmod(remain, 1000)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+    entries = []
+    clock = 0.0
+    index = 1
+    for shot in shots:
+        duration = float(shot.get("duration_seconds", 8))
+        text = (shot.get("dialogue_text") or "").strip()
+        if text:
+            entries.extend([
+                str(index),
+                f"{stamp(clock + 0.25)} --> {stamp(max(clock + 0.5, clock + duration - 0.15))}",
+                text.replace("-->", "—"),
+                "",
+            ])
+            index += 1
+        clock += duration
+    path.write_text("\n".join(entries), encoding="utf-8")
+
+
+def _concat_group(clips: list[Path], destination: Path) -> None:
+    listing = destination.with_suffix(".txt")
+    listing.write_text(
+        "\n".join("file '" + p.as_posix().replace("'", "'\\''") + "'" for p in clips),
+        encoding="utf-8",
+    )
+    try:
+        _run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+            "-c", "copy", "-movflags", "+faststart", str(destination),
+        ])
+    except Exception:
+        # Re-encode inconsistent source clips into one standard editing format.
+        _run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-an", str(destination),
+        ])
+    finally:
+        listing.unlink(missing_ok=True)
+
+
+def assemble_production(job_id: str) -> dict[str, Any]:
+    job = project_database.get_job(job_id)
+    if not job or job.get("job_type") != "movie_production":
+        raise ValueError("Movie production job was not found.")
+    if job.get("status") == "completed":
+        return job
+    shots = project_database.list_all_shots(job_id)
+    if not shots or any(shot.get("status") != "completed" for shot in shots):
+        raise ValueError("Not all screenplay shots have completed; final assembly is not ready.")
+
+    scenes = project_database.list_scenes(job_id)
+    shot_duration = int(job.get("shot_duration_seconds", 8))
+    max_output = int(os.environ.get("STUDIOVOICE_MAX_OUTPUT_BYTES", str(12 * 1024**3)))
+    batch_size = int(os.environ.get("STUDIOVOICE_ASSEMBLY_BATCH_SHOTS", "8"))
+    bucket = _bucket()
+    temporary_prefix = f"studiovoice-tmp/productions/{job_id}/"
+
+    with tempfile.TemporaryDirectory(prefix=f"studiovoice-assembly-{job_id[:8]}-") as temp:
+        work = Path(temp)
+        batch_files: list[Path] = []
+        ordered = sorted(shots, key=lambda item: (int(item["scene_index"]), int(item["shot_index"])))
+
+        for group_index in range(0, len(ordered), batch_size):
+            group = ordered[group_index:group_index + batch_size]
+            local_clips: list[Path] = []
+            for clip_index, shot in enumerate(group):
+                local = work / f"clip-{group_index + clip_index:06d}.mp4"
+                download_gcs_uri(shot["output_uri"], local)
+                local_clips.append(local)
+            batch = work / f"batch-{len(batch_files):05d}.mp4"
+            _concat_group(local_clips, batch)
+            batch_files.append(batch)
+            for local in local_clips:
+                local.unlink(missing_ok=True)
+
+        silent_movie = work / "movie-silent.mp4"
+        _concat_group(batch_files, silent_movie)
+        subtitles = work / "dialogue.srt"
+        _write_srt(ordered, subtitles)
+
+        final_path = work / f"studiovoice-{job_id}.mp4"
+        command = ["ffmpeg", "-y", "-i", str(silent_movie)]
+        input_index = 1
+        has_audio = bool(job.get("audio_uri"))
+        if has_audio:
+            audio_path = work / "production-audio"
+            download_gcs_uri(job["audio_uri"], audio_path)
+            command.extend(["-i", str(audio_path)])
+            audio_index = input_index
+            input_index += 1
+        has_subtitles = subtitles.stat().st_size > 0
+        if has_subtitles:
+            command.extend(["-i", str(subtitles)])
+            subtitle_index = input_index
+        command.extend(["-map", "0:v:0"])
+        if has_audio:
+            command.extend(["-map", f"{audio_index}:a:0"])
+        if has_subtitles:
+            command.extend(["-map", f"{subtitle_index}:s:0"])
+        command.extend(["-c:v", "copy"])
+        if has_audio:
+            command.extend(["-c:a", "aac", "-b:a", "192k"])
+        if has_subtitles:
+            command.extend(["-c:s", "mov_text"])
+        command.extend(["-movflags", "+faststart", "-shortest", str(final_path)])
+        _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
+
+        file_size = final_path.stat().st_size
+        if file_size <= 0 or file_size > max_output:
+            raise RuntimeError(
+                f"Final MP4 is {file_size / 1024**3:.2f} GiB; configured output maximum is {max_output / 1024**3:.2f} GiB."
+            )
+        media = user_storage.save_generated_media(
+            job["owner_uid"],
+            job["project_id"],
+            final_path,
+            filename=f"StudioVoice-{job_id}.mp4",
+            content_type="video/mp4",
+            media_type="video",
+            title=f"Movie production · {job['engine']} cinema",
+            metadata={
+                "kind": "full_movie_production",
+                "job_id": job_id,
+                "engine": job["engine"],
+                "visual_style": job["visual_style"],
+                "scene_count": job["scenes_total"],
+                "shot_count": job["shots_total"],
+                "shot_duration_seconds": shot_duration,
+                "fps": 24,
+                "orientation": job["orientation"],
+            },
+        )
+
+    # Temporary shot clips are not library assets. Remove them after final output
+    # is safely stored, so temporary renders do not consume the user's media quota.
+    for blob in bucket.list_blobs(prefix=temporary_prefix):
+        try:
+            blob.delete()
+        except Exception:
+            pass
+
+    return finish_production(job_id, media)
