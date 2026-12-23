@@ -344,7 +344,7 @@ def rig_part(obj, arm, bone_name):
     return obj
 
 
-def create_procedural_character(name, description, position, animation, duration_frames):
+def create_procedural_character(name, description, position, animation, duration_frames, dialogue_text=""):
     clothing_rgb, hair_rgb, skin_rgb = palette(name, description)
     clothing = material(name + " wardrobe", clothing_rgb, 0.64)
     hair = material(name + " hair", hair_rgb, 0.9)
@@ -380,11 +380,53 @@ def create_procedural_character(name, description, position, animation, duration
     mouth = add_sphere(name + " mouth", (0, -0.151, 1.755), (0.039, 0.014, 0.012), mouth_mat, 16, 8)
     rig_part(mouth, arm, "head")
     arm.location = position
-    animate_procedural_rig(arm, mouth, animation, duration_frames)
+    animate_procedural_rig(
+        arm, mouth, animation, duration_frames,
+        dialogue_text=dialogue_text if animation in {"talk", "laugh", "cry"} else "",
+    )
     return arm
 
 
-def animate_procedural_rig(arm, mouth, animation, duration_frames):
+def _viseme_for_character(character):
+    value = character.casefold()
+    if value in "aāáàఅఆా":
+        return (1.40, 1.60)
+    if value in "eēiīఇఈఎఏెేిీ":
+        return (1.20, 0.88)
+    if value in "oōuūఉఊఒఓఔుూొోౌ":
+        return (0.82, 1.25)
+    if value in "bmp":
+        return (0.86, 0.32)
+    if character in ".,!?;:।॥":
+        return (0.95, 0.30)
+    return (1.0, 0.62)
+
+
+def _animate_text_visemes(mouth, dialogue_text, duration_frames):
+    """Approximate mouth-shape timing from graphemes; this is not phoneme alignment."""
+    symbols = [character for character in (dialogue_text or "") if not character.isspace()]
+    if not symbols:
+        return
+    weights = [2.0 if _viseme_for_character(character)[1] > 0.8 else 1.0 for character in symbols]
+    total_weight = sum(weights)
+    cumulative = 0.0
+    segments = []
+    for character, weight in zip(symbols, weights):
+        start = int(cumulative / total_weight * (duration_frames - 1)) + 1
+        cumulative += weight
+        end = int(cumulative / total_weight * (duration_frames - 1)) + 1
+        width, height = _viseme_for_character(character)
+        segments.append((start, max(start, end), width, height))
+    for frame in range(1, duration_frames + 1):
+        segment = next((item for item in segments if item[0] <= frame <= item[1]), segments[-1])
+        start, end, width, height = segment
+        phase = (frame - start) / max(1, end - start)
+        blend = 0.82 + 0.18 * math.sin(math.pi * phase)
+        mouth.scale = (width * blend, 1.0, height * blend)
+        mouth.keyframe_insert(data_path="scale", frame=frame)
+
+
+def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text=""):
     action = bpy.data.actions.new(arm.name + " | " + animation)
     arm.animation_data_create()
     arm.animation_data.action = action
@@ -435,13 +477,13 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames):
         for bone in pb:
             bone.keyframe_insert(data_path="rotation_euler", frame=frame)
 
-    for frame in range(1, duration_frames + 1, max(4, duration_frames // 12)):
-        pulse = 0.9 + 0.8 * abs(math.sin(frame * 0.85)) if animation == "talk" else 0.55
-        mouth.scale = (1.0, 1.0, pulse)
-        mouth.keyframe_insert(data_path="scale", frame=frame)
-    if animation == "talk":
-        mouth.scale = (1.0, 1.0, 0.65)
-        mouth.keyframe_insert(data_path="scale", frame=duration_frames)
+    if animation in {"talk", "laugh", "cry"} and dialogue_text:
+        _animate_text_visemes(mouth, dialogue_text, duration_frames)
+    else:
+        for frame in range(1, duration_frames + 1, max(4, duration_frames // 12)):
+            pulse = 1.0 if animation == "laugh" else 0.62
+            mouth.scale = (1.0, 1.0, pulse)
+            mouth.keyframe_insert(data_path="scale", frame=frame)
 
     if periodic and action.fcurves:
         for curve in action.fcurves:
@@ -463,6 +505,10 @@ def classify_action(shot):
         return "point"
     if any(word in text for word in ("turn", "turns", "looks back", "looks toward")):
         return "turn"
+    if any(word in text for word in ("laugh", "laughing", "chuckles", "giggles")):
+        return "laugh"
+    if any(word in text for word in ("cry", "crying", "sobs", "weeping", "tears")):
+        return "cry"
     if shot.get("dialogue_text"):
         return "talk"
     return "idle"
@@ -598,7 +644,10 @@ def make_actor(config, index, position, animation, frames):
         imported = import_rigged_model(model_path, name, position, animation, duration_frames)
         if imported:
             return imported
-    rig = create_procedural_character(name, description, position, animation, frames)
+    rig = create_procedural_character(
+        name, description, position, animation, frames,
+        dialogue_text=shot.get("dialogue_text") or "",
+    )
     return {"root": rig, "armatures": [rig], "actions": []}
 
 
