@@ -447,6 +447,20 @@ def delete_project(uid: str, project_id: str) -> dict[str, Any]:
         existing = get_project(uid, project_id)
         if not existing:
             raise UserStorageError("Project was not found.")
+        media_records = list_media(uid, project_id)
+        total_bytes = sum(int(item.get("size_bytes", 0)) for item in media_records)
+        if project_database.enabled():
+            # Delete temporary shot clips and legacy job manifests owned by this project.
+            for job in project_database.list_user_jobs(uid, project_id):
+                job_id = job.get("job_id", "")
+                if job_id:
+                    for temp_blob in _bucket().list_blobs(prefix=f"studiovoice-tmp/productions/{job_id}/", versions=True):
+                        temp_blob.delete(if_generation_match=temp_blob.generation)
+                    legacy_job_blob = _bucket().blob(f"studiovoice/jobs/{job_id}.json")
+                    if legacy_job_blob.exists():
+                        legacy_job_blob.delete()
+            if total_bytes:
+                project_database.record_asset_usage(uid, project_id, -total_bytes)
         blobs = list(_bucket().list_blobs(prefix=root, versions=True))
         removed = 0
         for blob in blobs:
@@ -454,7 +468,7 @@ def delete_project(uid: str, project_id: str) -> dict[str, Any]:
             removed += 1
         if project_database.enabled():
             project_database.delete_project(uid, project_id)
-        return {"deleted": True, "project_id": project_id, "object_generations_deleted": removed}
+        return {"deleted": True, "project_id": project_id, "object_generations_deleted": removed, "media_bytes_released": total_bytes}
     except UserStorageError:
         raise
     except Exception as exc:
