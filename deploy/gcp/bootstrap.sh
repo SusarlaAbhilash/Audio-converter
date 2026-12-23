@@ -41,7 +41,7 @@ if ! gcloud storage buckets describe "gs://$STUDIOVOICE_GCS_BUCKET" >/dev/null 2
     --project="$GCP_PROJECT_ID" --location="$GCP_REGION" \
     --uniform-bucket-level-access --public-access-prevention
 fi
-gcloud storage buckets update "gs://$STUDIOVOICE_GCS_BUCKET" --versioning
+gcloud storage buckets update "gs://$STUDIOVOICE_GCS_BUCKET" --no-versioning --clear-soft-delete --cors-file=deploy/gcp/cors.json
 
 if ! gcloud pubsub topics describe "$TOPIC" >/dev/null 2>&1; then
   gcloud pubsub topics create "$TOPIC"
