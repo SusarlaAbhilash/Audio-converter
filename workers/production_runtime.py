@@ -55,10 +55,11 @@ def save_intermediate_clip(job_id: str, scene_id: str, shot_id: str, local_path:
     return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
 
 
-def _run(command: list[str], timeout: int = 7200) -> None:
+def _run(command: list[str], timeout: int = 7200) -> str:
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError("FFmpeg production assembly failed: " + (result.stderr or result.stdout)[-5000:])
+    return result.stdout
 
 
 def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
