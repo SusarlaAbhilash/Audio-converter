@@ -208,3 +208,55 @@ def test_azimuth_maps_to_expected_surround_and_rear_speakers():
     assert set(rear_center_idx[0].tolist()) == {4, 5}
     assert rear_center_gain[0, 0] == pytest.approx(2 ** -0.5, abs=1e-6)
     assert rear_center_gain[0, 1] == pytest.approx(2 ** -0.5, abs=1e-6)
+
+
+def test_final_mp4_contains_two_selectable_ac3_audio_tracks(tmp_path: Path):
+    dialogue = make_wav(tmp_path / "dialogue.wav", seconds=1.0, frequency=220)
+    effects = make_wav(tmp_path / "effects.wav", seconds=1.0, frequency=880)
+    surround = tmp_path / "master-51.wav"
+    stereo = tmp_path / "master-stereo.wav"
+    render_spatial_audio_mix(
+        [
+            {"source_path": str(dialogue), "mode": "point", "from_azimuth": 180,
+             "to_azimuth": 180, "gain_db": -3},
+            {"source_path": str(effects), "mode": "point", "from_azimuth": -90,
+             "to_azimuth": 90, "gain_db": -6},
+        ],
+        1.0, surround, stereo, tmp_path / "mix-work", chunk_seconds=1,
+    )
+    video = tmp_path / "silent.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
+         "color=c=black:s=320x180:r=24:d=1", "-c:v", "libx264",
+         "-pix_fmt", "yuv420p", str(video)],
+        check=True, capture_output=True, text=True,
+    )
+    output = tmp_path / "two-audio-tracks.mp4"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error",
+         "-i", str(video), "-i", str(surround), "-i", str(stereo),
+         "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+         "-c:v", "copy", "-c:a:0", "ac3", "-b:a:0", "640k",
+         "-ar:a:0", "48000", "-ac:a:0", "6", "-disposition:a:0", "default",
+         "-metadata:s:a:0", "title=AC-3 5.1 Surround",
+         "-c:a:1", "ac3", "-b:a:1", "224k",
+         "-ar:a:1", "48000", "-ac:a:1", "2", "-disposition:a:1", "0",
+         "-metadata:s:a:1", "title=AC-3 Stereo 2.0",
+         "-t", "1", "-movflags", "+faststart", str(output)],
+        check=True, capture_output=True, text=True,
+    )
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a",
+         "-show_entries", "stream=codec_name,channels,channel_layout,sample_rate,bit_rate",
+         "-of", "json", str(output)],
+        check=True, capture_output=True, text=True,
+    )
+    streams = json.loads(probe.stdout)["streams"]
+    assert len(streams) == 2
+    assert [(s["codec_name"], s["channels"], s["sample_rate"], s["bit_rate"])
+            for s in streams] == [
+                ("ac3", 6, "48000", "640000"),
+                ("ac3", 2, "48000", "224000"),
+            ]
+    assert streams[0]["channel_layout"] == "5.1(side)"
+    assert streams[1]["channel_layout"] == "stereo"
