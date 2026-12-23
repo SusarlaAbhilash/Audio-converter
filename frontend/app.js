@@ -16,11 +16,11 @@ const sample = [
 ].join("\n");
 
 
-function uploadToCloudStorage(url, file, onProgress) {
+function uploadToCloudStorage(url, file, contentType, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url, true);
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("Content-Type", contentType || file.type || "application/octet-stream");
     xhr.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
     });
@@ -504,7 +504,7 @@ async function uploadMedia(event,type) {
         script_text:scriptText
       })
     });
-    await uploadToCloudStorage(session.upload_url,file,(fraction)=>{
+    await uploadToCloudStorage(session.upload_url,file,session.content_type,(fraction)=>{
       status(sid,"Uploading directly to Cloud Storage · "+Math.round(fraction*100)+"%");
     });
     status(sid,"Upload complete. Saving the media record to your project…");
