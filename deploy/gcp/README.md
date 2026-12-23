@@ -198,7 +198,11 @@ Project metadata, screenplay text, voice assignments, uploaded reference images,
 studiovoice/users/FIREBASE_UID/projects/PROJECT_ID/...
 ```
 
-The Firebase UID is obtained from a verified ID token; the application does not trust a user-supplied UID. Audio and Video Library pages list media for the selected project. Playback/download links are short-lived signed Cloud Storage URLs issued only after an ownership check. Deleting a library item removes its object, attached screenplay text and manifest. If Cloud Storage soft-delete retention is enabled, privileged administrators may still recover the deleted object until the configured retention expires, although it disappears from the application immediately.
+The Firebase UID is obtained from a verified ID token; the application does not trust a user-supplied UID. Audio and Video Library pages list media for the selected project. Playback/download links are short-lived signed Cloud Storage URLs issued only after an ownership check.
+
+Large audio/video uploads use a GCS resumable session: FastAPI authenticates the user and creates a session for an object under that user's project path, then the browser PUTs the file directly to Cloud Storage. This avoids proxying a 500 MB audio or 2 GB video through the Cloud Run request, which has a 32 MiB HTTP/1 request size limit. The browser notifies FastAPI after the upload completes, and the server verifies object size/type before creating its media manifest. The session URI is a bearer upload credential, so keep it private and use HTTPS. The bucket CORS config is required for browser uploads.
+
+Deleting a library item removes its media object, all object generations, attached screenplay sidecar and manifest. The bootstrap config disables object versioning and soft-delete retention to make app deletion permanent for new objects. If the bucket already contained soft-deleted objects before this setting was changed, their existing retention may still run to expiry.
 
 ## Current video scope
 
