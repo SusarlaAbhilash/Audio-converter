@@ -335,6 +335,7 @@ def complete_shot(
     clip_uri: str,
     render_seconds: float,
     size_bytes: int,
+    worker_id: str | None = None,
 ) -> dict[str, Any]:
     job = project_database.get_job(job_id)
     if not job:
@@ -346,7 +347,10 @@ def complete_shot(
         clip_uri,
         render_seconds,
         size_bytes,
+        worker_id=worker_id,
     )
+    if outcome.get("lease_lost"):
+        return {"status": "superseded"}
     if outcome.get("cancel_requested"):
         return advance_production(job_id)
     if not outcome.get("newly_completed"):
