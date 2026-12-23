@@ -31,57 +31,50 @@ def test_render_rejects_missing_voice_assignment_before_tts_call():
     assert "Assign a te voice" in response.json()["detail"]
 
 
-def test_render_creates_playable_wav_and_download_endpoint(monkeypatch):
-    import io
-    import wave
-    import numpy as np
+def test_render_accepts_a_durable_background_audio_job(monkeypatch):
     import backend.app.main as main_module
+    captured = {}
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
+    def submit(**kwargs):
+        captured.update(kwargs)
+        return {
+            "job_id": "durable-audio-job",
+            "status": "queued",
+            "project_id": kwargs["project_id"],
+            "segments_total": 1,
+            "cross_lingual_voices": [],
+        }
 
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", submit)
     response = client.post("/api/render", json={
         "script": "KARTHIK\nHello there.",
         "language": "en",
         "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}},
         "pause_ms": 0,
     })
-    assert response.status_code == 200, response.text
-    job = response.json()
-    audio = client.get(job["file"])
-    assert audio.status_code == 200
-    assert audio.headers["content-type"].startswith("audio/wav")
-    assert audio.content[:4] == b"RIFF"
+    assert response.status_code == 202, response.text
+    assert response.json()["job_id"] == "durable-audio-job"
+    assert response.json()["status_url"] == "/api/audio-jobs/durable-audio-job"
+    assert captured["script"] == "KARTHIK\nHello there."
 
 
 def test_render_without_action_narration_does_not_require_narrator_voice(monkeypatch):
-    import io
-    import wave
-    import numpy as np
     import backend.app.main as main_module
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
-
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", lambda **kwargs: {
+        "job_id": "no-narrator-voice-job",
+        "status": "queued",
+        "project_id": kwargs["project_id"],
+        "segments_total": 1,
+        "cross_lingual_voices": [],
+    })
     response = client.post("/api/render", json={
         "script": "A light flashes in the room.\n\nKARTHIK\nHello.",
         "language": "en",
         "include_narration": False,
         "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}}
     })
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
     assert response.json()["segments"] == 1
 
 
@@ -115,27 +108,22 @@ def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
 
 
 def test_telugu_voice_is_supported_and_not_mislabelled_cross_lingual(monkeypatch):
-    import io
-    import wave
-    import numpy as np
     import backend.app.main as main_module
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
-
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", lambda **kwargs: {
+        "job_id": "telugu-audio-job",
+        "status": "queued",
+        "project_id": kwargs["project_id"],
+        "segments_total": 1,
+        "cross_lingual_voices": [],
+    })
     response = client.post("/api/render", json={
         "script": "NILA\nనమస్కారం.",
         "language": "te",
         "assignments": {"NILA": {"gender": "female", "voices": {"te": "Vaidehi"}}},
         "pause_ms": 0
     })
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
     assert response.json()["cross_lingual_voices"] == []
 
 

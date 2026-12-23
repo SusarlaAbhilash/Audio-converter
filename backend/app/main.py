@@ -208,6 +208,7 @@ def render(request: RenderRequest, user: dict = Depends(get_current_user)):
             "status": job["status"],
             "project_id": job["project_id"],
             "segments": job["segments_total"],
+            "cross_lingual_voices": job.get("cross_lingual_voices", []),
             "status_url": f"/api/audio-jobs/{job['job_id']}",
         }
     except (AudioJobError, user_storage.UserStorageError) as exc:

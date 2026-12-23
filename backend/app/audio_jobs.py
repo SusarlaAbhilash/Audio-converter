@@ -44,11 +44,6 @@ def submit_audio_render(
     pause_ms: int,
     include_narration: bool,
 ) -> dict[str, Any]:
-    if not project_database.enabled():
-        raise AudioJobError(
-            "Background Audio Studio rendering requires Firestore. "
-            "Enable STUDIOVOICE_DATABASE_BACKEND=firestore."
-        )
     if language not in {"en", "te"}:
         raise AudioJobError("Audio output language must be English or Telugu.")
     if len(script) > 250_000:
@@ -85,6 +80,11 @@ def submit_audio_render(
         if language not in voice["trained_languages"]:
             cross_lingual.append({"speaker": speaker, "voice": str(voice_id)})
 
+    if not project_database.enabled():
+        raise AudioJobError(
+            "Background Audio Studio rendering requires Firestore. "
+            "Enable STUDIOVOICE_DATABASE_BACKEND=firestore."
+        )
     project = user_storage.ensure_project(owner_uid, project_id)
     project_id = project["project_id"]
     user_storage.update_project(
