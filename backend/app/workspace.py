@@ -31,7 +31,7 @@ class ProjectUpdate(BaseModel):
 class UploadSessionRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=180)
     content_type: str = Field(min_length=1, max_length=120)
-    size_bytes: int = Field(gt=0, le=2 * 1024 * 1024 * 1024)
+    size_bytes: int = Field(gt=0, le=8 * 1024 * 1024 * 1024)
     media_type: str = Field(pattern=r"^(audio|video|image|document)$")
     title: str = Field(default="", max_length=180)
     script_text: str = Field(default="", max_length=500_000)
