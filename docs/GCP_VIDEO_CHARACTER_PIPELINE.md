@@ -6,7 +6,7 @@ Status: repository implementation and architecture reference, reconciled against
 
 StudioVoice is moving from a local-only screenplay narration tool to a GCP-hosted film-previsualization studio. Speech synthesis, original character artwork, scene generation, talking-character animation, compositing, and final MP4 export will run on GCP infrastructure. The user's laptop is only a browser client; it does not run the AI models.
 
-The product supports two production engines: **Conventional Cinema**, currently an asset-based 2D/2.5D animatic renderer, and **AI Cinema**, which uses generated character artwork and Wan 2.2 video shots. Visual-style choices include realistic human artwork, 3D animation artwork and 2D illustration. These artwork choices do not mean that rigged 3D actors or full-body animation rigs are already implemented. Characters are fictional originals by default.
+The product supports two production engines: **Conventional Cinema**, with a Blender-based procedural 3D actor/environment renderer plus image-based 2D/2.5D modes, and **AI Cinema**, which uses generated character artwork and Wan 2.2 video shots. Conventional 3D mode constructs original stylized humanoid actors and an armature from saved screenplay character profiles. Characters are fictional originals by default.
 
 ## Target GCP topology
 
@@ -130,7 +130,7 @@ This section reflects the implementation present in the repository at the time o
 - Mithi narration and voice-preview WAVs are persisted to the signed-in user's Audio Library.
 - Character Lab supports uploaded references and FLUX.1 schnell candidate design generation, approval and provenance metadata.
 - The storyboard planner splits a screenplay into scenes and ordered shots. Production jobs and individual shot checkpoints are persisted in Firestore and published through Pub/Sub.
-- Separate Conventional Cinema and AI Cinema workers exist. Conventional Cinema renders asset-based 2D/2.5D animatic shots; AI Cinema uses Wan 2.2 TI2V-5B for individual text-to-video/image-to-video shots.
+- Separate Conventional Cinema and AI Cinema workers exist. Conventional Cinema renders procedural Blender 3D shots or asset-based 2D/2.5D animatics; AI Cinema uses Wan 2.2 TI2V-5B for individual text-to-video/image-to-video shots.
 - Shot leases, worker heartbeats, bounded retries, stale-job recovery and separate assembly leases are implemented in the worker/service code.
 - The shared FFmpeg assembly worker assembles completed shot clips in screenplay order, can add subtitle text and can mux an optional selected Audio Library soundtrack. It saves the final MP4 to the user's Video Library and removes temporary shot clips after final media metadata has been committed.
 - The browser displays job status, progress percentage, scene/shot counts, elapsed time, estimated remaining time and storyboard/shot status. Browser polling is observational; it does not own the render job.
@@ -138,7 +138,11 @@ This section reflects the implementation present in the repository at the time o
 
 ### Known product limitations
 
-- Conventional Cinema is an image-based 2D/2.5D animatic renderer. It is not a conventional live-action generator and does not provide rigged photorealistic actors or authored full-body performances.
+- Procedural Blender 3D actors are stylized geometry generated from deterministic character profiles. They are not detailed sculpted/photorealistic production meshes, and the current version does not import arbitrary FBX/GLB rigs or retarget motion-capture clips.
+- Mouth movement is an approximate text-derived cadence. It is not aligned to actual phonemes or the Mithi waveform; validated English/Telugu lip-sync remains a separate milestone.
+- Walk and gesture performances are deterministic procedural keyframes selected from shot direction keywords, not performance-capture or physically simulated acting.
+- CPU EEVEE render time and memory vary by VM size, shot duration, resolution and scene complexity. Run a short acceptance render on the target worker before long scripts and tune STUDIOVOICE_3D_RESOLUTION_PERCENT, STUDIOVOICE_3D_EEVEE_SAMPLES and STUDIOVOICE_3D_THREADS.
+- Conventional Cinema 3D mode provides procedural stylized humanoid meshes, an armature with keyframed idle/walk/gesture motion, coarse text-timed mouth shapes, procedural environments, camera movement and lighting. It is not photorealistic AAA character animation, motion-capture retargeting, physics-based cloth/hair, crowd simulation or phoneme-accurate lip-sync.
 - AI Cinema generates short individual shots (5, 8 or 10 seconds at 24 fps) and assembles them; it is a controllable previsualization/scene-generation workflow, not a guaranteed cinema-release renderer.
 - Dialogue lines are currently represented as screenplay-derived captions/subtitles. Spoken dialogue is not yet automatically synthesized and synchronized to each character's mouth movement per shot. A user can select an already-generated/uploaded soundtrack WAV for final muxing.
 - EchoMimic speaking-character facial/body animation and validated Telugu/Indic phoneme-level lip-sync are not yet implemented as production-ready workflows. Telugu narration support must not be confused with Telugu lip-sync support.
