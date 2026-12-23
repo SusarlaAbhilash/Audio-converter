@@ -522,3 +522,145 @@ def signed_media_url(uid: str, project_id: str, asset_id: str, download: bool = 
         raise
     except Exception as exc:
         raise UserStorageError(f"Could not create a temporary media URL: {exc}") from exc
+
+
+def create_resumable_upload_session(
+    uid: str,
+    project_id: str,
+    filename: str,
+    content_type: str,
+    size: int,
+    media_type: str,
+    title: str = "",
+    script_text: str = "",
+    origin: str | None = None,
+) -> dict[str, Any]:
+    """Create an owner-scoped GCS resumable session; bytes go browser -> GCS."""
+    project = ensure_project(uid, project_id)
+    project_id = project["project_id"]
+    if media_type not in {"audio", "video", "image", "document"}:
+        raise UserStorageError("Media type must be audio, video, image or document.")
+    limits = {
+        "audio": MAX_AUDIO_BYTES,
+        "video": MAX_VIDEO_BYTES,
+        "image": 25 * 1024 * 1024,
+        "document": 20 * 1024 * 1024,
+    }
+    if size <= 0 or size > limits[media_type]:
+        raise UserStorageError(
+            f"File size is invalid or exceeds the {limits[media_type] // (1024 * 1024)} MB limit."
+        )
+    allowed = {
+        "audio": {"audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/ogg", "audio/webm", "audio/flac"},
+        "video": {"video/mp4", "video/webm", "video/quicktime", "video/x-matroska", "video/mpeg"},
+        "image": {"image/jpeg", "image/png", "image/webp"},
+        "document": {"text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+    }
+    content_type = (content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream").split(";")[0].lower()
+    if content_type not in allowed[media_type]:
+        raise UserStorageError(f"Unsupported {media_type} file format: {content_type}.")
+    if media_type == "document" and script_text:
+        raise UserStorageError("Provide either a document file or screenplay text, not both.")
+    if len(script_text) > 500_000:
+        raise UserStorageError("Attached screenplay text exceeds 500,000 characters.")
+    safe_name = Path(filename or "upload").name.replace("\\", "_").replace("/", "_")[:180]
+    suffix = Path(safe_name).suffix.lower() or mimetypes.guess_extension(content_type) or ".bin"
+    asset_id = uuid.uuid4().hex
+    object_name = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/{asset_id}{suffix}"
+    pending_name = f"{_project_root(uid, project_id)}/{MEDIA_PREFIX}/upload_sessions/{asset_id}.json"
+    pending = {
+        "asset_id": asset_id,
+        "user_id": _segment(uid, "user ID"),
+        "project_id": project_id,
+        "media_type": media_type,
+        "filename": safe_name,
+        "title": (title or safe_name).strip()[:180],
+        "content_type": content_type,
+        "size_bytes": size,
+        "object_name": object_name,
+        "script_text": script_text,
+        "created_at": _now(),
+    }
+    try:
+        blob = _bucket().blob(object_name)
+        upload_url = blob.create_resumable_upload_session(
+            content_type=content_type,
+            size=size,
+            origin=origin,
+            if_generation_match=0,
+            timeout=60,
+        )
+        _bucket().blob(pending_name).upload_from_string(
+            json.dumps(pending, ensure_ascii=False),
+            content_type="application/json",
+            if_generation_match=0,
+        )
+        return {
+            "asset_id": asset_id,
+            "project_id": project_id,
+            "upload_url": upload_url,
+            "method": "PUT",
+            "content_type": content_type,
+            "expires_in": 3600,
+        }
+    except Exception as exc:
+        raise UserStorageError(f"Could not create a secure upload session: {exc}") from exc
+
+
+def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[str, Any]:
+    """Finalize a browser-to-GCS upload after verifying its pending owner manifest."""
+    project_id = _segment(project_id, "project ID")
+    asset_id = _segment(asset_id, "media ID")
+    root = _project_root(uid, project_id)
+    bucket = _bucket()
+    pending_blob = bucket.blob(f"{root}/{MEDIA_PREFIX}/upload_sessions/{asset_id}.json")
+    try:
+        if not pending_blob.exists():
+            raise UserStorageError("Upload session was not found or has already been completed.")
+        pending = json.loads(pending_blob.download_as_text())
+        if pending.get("user_id") != _segment(uid, "user ID") or pending.get("project_id") != project_id:
+            raise UserStorageError("Upload session was not found.")
+        media_blob = bucket.blob(pending["object_name"])
+        if not media_blob.exists():
+            raise UserStorageError("The file has not finished uploading to Cloud Storage.")
+        media_blob.reload()
+        if int(media_blob.size or 0) != int(pending["size_bytes"]):
+            raise UserStorageError("Uploaded file size does not match the expected size.")
+        if (media_blob.content_type or "").split(";")[0].lower() != pending["content_type"]:
+            raise UserStorageError("Uploaded file content type does not match the upload session.")
+        script_text = pending.get("script_text", "")
+        script_object = f"{pending['object_name']}.script.txt" if script_text else None
+        if script_object:
+            bucket.blob(script_object).upload_from_string(
+                script_text,
+                content_type="text/plain; charset=utf-8",
+            )
+        record = {
+            "asset_id": asset_id,
+            "project_id": project_id,
+            "user_id": _segment(uid, "user ID"),
+            "media_type": pending["media_type"],
+            "filename": pending["filename"],
+            "title": pending["title"],
+            "content_type": pending["content_type"],
+            "size_bytes": pending["size_bytes"],
+            "object_name": pending["object_name"],
+            "gs_uri": f"gs://{bucket.name}/{pending['object_name']}",
+            "script_object": script_object,
+            "has_script": bool(script_object),
+            "created_at": pending["created_at"],
+            "updated_at": _now(),
+            "metadata": {"upload_method": "gcs_resumable"},
+        }
+        _media_manifest(uid, project_id, asset_id).upload_from_string(
+            json.dumps(record, ensure_ascii=False),
+            content_type="application/json",
+            if_generation_match=0,
+        )
+        pending_blob.delete()
+        update_project(uid, project_id, {"name": ensure_project(uid, project_id).get("name", "My Studio")})
+        return record
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not finalize the Cloud Storage upload: {exc}") from exc
