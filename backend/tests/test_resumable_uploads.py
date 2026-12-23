@@ -4,6 +4,8 @@ import json
 
 from backend.app import user_storage
 
+ORIGINAL_LIST_MEDIA = user_storage.list_media
+
 
 class FakeBlob:
     def __init__(self, name):
@@ -76,7 +78,7 @@ def test_create_resumable_upload_session_binds_user_and_origin(monkeypatch):
     assert pending["user_id"] == "firebase-user-01"
     assert pending["object_name"].endswith("/media/" + result["asset_id"] + ".mp4")
     blob = bucket.blobs[pending["object_name"]] if pending["object_name"] in bucket.blobs else None
-    assert blob is None
+    assert blob is not None and blob.exists() is False
 
 
 def test_complete_resumable_upload_creates_media_manifest(monkeypatch):
@@ -132,6 +134,7 @@ def test_complete_resumable_upload_rejects_a_different_user(monkeypatch):
 def test_media_library_ignores_pending_upload_manifests(monkeypatch):
     bucket = FakeBucket()
     monkeypatch.setattr(user_storage, "_bucket", lambda: bucket)
+    monkeypatch.setattr(user_storage, "list_media", ORIGINAL_LIST_MEDIA)
     bucket.blob("studiovoice/users/user1/projects/project1/media/upload_sessions/pending.json").upload_from_string(
         json.dumps({"user_id": "user1", "media_type": "video"}),
         content_type="application/json",
