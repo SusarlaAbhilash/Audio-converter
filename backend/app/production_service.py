@@ -101,6 +101,16 @@ def submit_production(
         if background.get("media_type") != "image":
             raise ProductionError("Choose an image-library item for the scene background.")
         background_uri = background.get("gs_uri")
+    character_refs = {}
+    for saved_character in user_storage.list_characters(owner_uid, project_id):
+        if saved_character.get("visual_style") != visual_style:
+            continue
+        if engine == "conventional" and saved_character.get("asset_source") != "upload":
+            continue
+        character_name = str(saved_character.get("name", "")).strip().upper()
+        image_uri = saved_character.get("canonical_image_uri")
+        if character_name and image_uri:
+            character_refs[character_name] = image_uri
 
     storyboard = build_storyboard(
         script,
@@ -142,6 +152,7 @@ def submit_production(
         "audio_uri": audio_uri,
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,
+        "character_refs": character_refs,
         "background_asset_id": background_asset_id,
         "background_uri": background_uri,
         "storyboard_summary": {
