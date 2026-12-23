@@ -46,7 +46,7 @@ async function checkHealth() {
     dot.classList.toggle('ready', h.tts_available);
     label.textContent = h.tts_available ? 'Local speech engine ready' : 'Local app ready · speech model offline';
     notice.hidden = h.tts_available;
-    if (!h.tts_available) notice.innerHTML = '<strong>Speech model server is not running.</strong> Parsing and voice assignment work locally. Start the Maya 2 Native server using the setup guide before rendering audio.';
+    if (!h.tts_available) notice.innerHTML = '<strong>Speech model server is not running.</strong> Parsing and voice assignment work locally. Run install-local-tts.bat once, then start start-local-tts.bat and keep its terminal open before rendering audio.';
   } catch (error) {
     document.getElementById('statusText').textContent = 'Backend unavailable';
   }

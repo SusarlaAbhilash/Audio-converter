@@ -9,5 +9,5 @@ python -m pip install --upgrade pip
 pip install -r backend\requirements.txt
 set PYTHONPATH=%CD%
 echo Starting StudioVoice at http://127.0.0.1:8000
-echo Start the Maya 2 Native GPU inference server separately to enable audio rendering.
+echo Start start-local-tts.bat separately to enable local CPU audio rendering.
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
