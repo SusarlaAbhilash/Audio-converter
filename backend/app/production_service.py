@@ -461,7 +461,7 @@ def recover_stale_productions(engine: str, stale_after_seconds: int = 180) -> in
         raise ProductionError("Unknown production engine.")
     now_dt = datetime.now(timezone.utc)
     recovered = 0
-    for job in project_database.list_active_productions():
+    for job in project_database.list_active_productions(engine=engine):
         if job.get("engine") != engine:
             continue
         heartbeat = job.get("heartbeat_at") or job.get("updated_at") or job.get("created_at")
