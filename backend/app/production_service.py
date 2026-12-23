@@ -154,11 +154,12 @@ def submit_production(
     )
     job_id = uuid.uuid4().hex
     now = _now()
-    default_shot_seconds = (
-        float(os.environ.get("STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE", "240"))
-        if engine == "ai"
-        else float(os.environ.get("STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE", "45"))
-    )
+    if engine == "ai":
+        default_shot_seconds = float(os.environ.get("STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE", "240"))
+    elif visual_style == "3d":
+        default_shot_seconds = float(os.environ.get("STUDIOVOICE_CONVENTIONAL_3D_SECONDS_PER_SHOT_ESTIMATE", "180"))
+    else:
+        default_shot_seconds = float(os.environ.get("STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE", "45"))
     assembly_estimate = max(60.0, storyboard["shot_count"] * 1.5)
     estimated_total = storyboard["shot_count"] * default_shot_seconds + assembly_estimate
     document = {
