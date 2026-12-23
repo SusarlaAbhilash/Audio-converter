@@ -295,11 +295,11 @@ def test_rear_voice_and_lfe_send_reach_the_requested_channels(tmp_path: Path):
         1.0, surround, stereo, tmp_path / "rear-work", chunk_seconds=1,
     )
     rms = read_51_rms(surround)
-    assert rms[4] > 100
-    assert rms[5] > 100
+    assert rms[4] > 0.01
+    assert rms[5] > 0.01
     assert rms[4] == pytest.approx(rms[5], rel=0.03)
-    assert rms[3] > 20
-    assert rms[0] < 2 and rms[1] < 2 and rms[2] < 2
+    assert rms[3] > 0.0001
+    assert rms[0] < 1e-5 and rms[1] < 1e-5 and rms[2] < 1e-5
 
 
 def test_stereo_music_bed_preserves_left_right_channels(tmp_path: Path):
@@ -311,10 +311,10 @@ def test_stereo_music_bed_preserves_left_right_channels(tmp_path: Path):
         1.0, surround, stereo, tmp_path / "music-work", chunk_seconds=1,
     )
     rms = read_51_rms(surround)
-    assert rms[0] > 100
-    assert rms[1] > 100
+    assert rms[0] > 0.01
+    assert rms[1] > 0.01
     assert rms[0] == pytest.approx(rms[1], rel=0.08)
-    assert rms[2] < 2 and rms[3] < 2 and rms[4] < 2 and rms[5] < 2
+    assert rms[2] < 1e-5 and rms[3] < 1e-5 and rms[4] < 1e-5 and rms[5] < 1e-5
 
 
 def test_diffuse_rain_ambience_reaches_front_and_surround_channels(tmp_path: Path):
@@ -326,5 +326,5 @@ def test_diffuse_rain_ambience_reaches_front_and_surround_channels(tmp_path: Pat
         1.0, surround, stereo, tmp_path / "rain-work", chunk_seconds=1,
     )
     rms = read_51_rms(surround)
-    assert all(rms[index] > 10 for index in (0, 1, 2, 4, 5))
-    assert rms[3] == 0
+    assert all(rms[index] > 0.001 for index in (0, 1, 2, 4, 5))
+    assert rms[3] < 1e-6
