@@ -142,6 +142,7 @@ class ConventionalCinemaWorker:
         complete_shot(
             job_id, scene_id, shot_id, stored["uri"],
             time.monotonic() - started, stored["size_bytes"],
+            worker_id=self.worker_id,
         )
         LOG.info("Conventional shot completed %s / %s", job_id, shot_id)
 
