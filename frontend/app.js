@@ -1260,8 +1260,6 @@ $("addSpatialAudioCueBtn").addEventListener("click", () => {
 document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
-$("productionVisualStyle").addEventListener("change", () => loadProductionOptions());
-
 $("productionEngine").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
@@ -1271,3 +1269,6 @@ $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
 });
+
+updateConventional3DPanel();
+updateProductionEngineNote();
