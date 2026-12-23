@@ -116,14 +116,14 @@ def render_conventional_3d_shot(
             "--background",
             "--factory-startup",
             "--threads",
-            str(max(1, min(16, int(os.environ.get("STUDIOVOICE_BLENDER_THREADS", "4"))))),
+            str(max(1, min(32, int(os.environ.get("STUDIOVOICE_BLENDER_THREADS", str(os.cpu_count() or 2)))))),
             "--python",
             str(script),
             "--",
             "--config",
             str(config),
         ]
-        timeout = max(1800, duration_seconds * 900)
+        timeout = min(2700, max(900, duration_seconds * 240))
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True, timeout=timeout, check=False
