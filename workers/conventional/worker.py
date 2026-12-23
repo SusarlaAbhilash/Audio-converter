@@ -1,0 +1,176 @@
+"""CPU-only conventional cinema worker; does not load generative AI models."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from google.cloud import pubsub_v1, storage
+
+from backend.app import project_database
+from backend.app.production_service import advance_production, complete_shot, fail_production
+from workers.conventional.renderer import render_conventional_shot
+from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_clip
+
+LOG = logging.getLogger("studiovoice.conventional_worker")
+PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ["GCP_PROJECT_ID"]
+SUBSCRIPTION_NAME = os.environ.get(
+    "STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION", "studiovoice-conventional-worker"
+)
+
+
+class ConventionalCinemaWorker:
+    def __init__(self) -> None:
+        self.subscriber = pubsub_v1.SubscriberClient()
+        self.subscription_path = self.subscriber.subscription_path(PROJECT_ID, SUBSCRIPTION_NAME)
+        self._active_job: str | None = None
+        self._heartbeat_stop = threading.Event()
+
+    def _heartbeat(self, job_id: str) -> None:
+        while not self._heartbeat_stop.wait(25):
+            try:
+                job = project_database.get_job(job_id)
+                if not job:
+                    return
+                elapsed = int(max(0, time.time() - __import__("datetime").datetime.fromisoformat(
+                    job.get("started_at") or job.get("created_at")
+                ).timestamp()))
+                project_database.update_job(job_id, {
+                    "heartbeat_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                    "elapsed_seconds": elapsed,
+                })
+            except Exception:
+                LOG.exception("Could not update production heartbeat for %s", job_id)
+
+    def _start_heartbeat(self, job_id: str) -> threading.Thread:
+        self._heartbeat_stop.clear()
+        thread = threading.Thread(target=self._heartbeat, args=(job_id,), daemon=True)
+        thread.start()
+        return thread
+
+    def process_shot(self, event: dict[str, Any]) -> None:
+        job_id = str(event.get("job_id", ""))
+        scene_id = str(event.get("scene_id", ""))
+        shot_id = str(event.get("shot_id", ""))
+        job = project_database.get_job(job_id)
+        if not job or job.get("engine") != "conventional" or job.get("job_type") != "movie_production":
+            raise ValueError("Conventional production job was not found.")
+        if job.get("status") in {"completed", "failed", "cancelled"}:
+            return
+        scenes = project_database.list_scenes(job_id)
+        scene = next((item for item in scenes if item["scene_id"] == scene_id), None)
+        shots = project_database.list_shots(job_id, scene_id)
+        shot = next((item for item in shots if item["shot_id"] == shot_id), None)
+        if not scene or not shot:
+            raise ValueError("Storyboard scene or shot was not found.")
+        if shot.get("status") == "completed":
+            advance_production(job_id)
+            return
+
+        started = time.monotonic()
+        project_database.update_shot(job_id, scene_id, shot_id, {
+            "status": "processing",
+            "started_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "worker": "conventional-cpu",
+        })
+        if not job.get("started_at"):
+            project_database.update_job(job_id, {
+                "started_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                "status": "processing",
+                "current_stage": "rendering",
+                "stage_detail": "Conventional Cinema CPU renderer started.",
+            })
+
+        with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
+            reference_path = None
+            reference_uri = job.get("character_reference_uri") or job.get("background_uri")
+            if reference_uri:
+                reference_path = download_gcs_uri(reference_uri, Path(temp) / "reference-image")
+            output = Path(temp) / f"{shot_id}.mp4"
+            render_conventional_shot(
+                scene=scene,
+                shot=shot,
+                visual_style=job.get("visual_style", "realistic"),
+                orientation=job.get("orientation", "landscape"),
+                duration_seconds=int(job.get("shot_duration_seconds", 8)),
+                destination=output,
+                reference_image=str(reference_path) if reference_path else None,
+            )
+            stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
+
+        complete_shot(
+            job_id, scene_id, shot_id, stored["uri"],
+            time.monotonic() - started, stored["size_bytes"],
+        )
+        LOG.info("Conventional shot completed %s / %s", job_id, shot_id)
+
+    def process_assembly(self, event: dict[str, Any]) -> None:
+        job_id = str(event.get("job_id", ""))
+        job = project_database.get_job(job_id)
+        if not job or job.get("engine") != "conventional":
+            raise ValueError("Conventional assembly job was not found.")
+        if job.get("status") == "completed":
+            return
+        assemble_production(job_id)
+        LOG.info("Conventional movie completed %s", job_id)
+
+    def callback(self, message) -> None:
+        try:
+            event = json.loads(message.data.decode("utf-8"))
+            if event.get("engine") != "conventional":
+                message.ack()
+                return
+            job_id = str(event.get("job_id", ""))
+            self._active_job = job_id
+            heartbeat = self._start_heartbeat(job_id) if job_id else None
+            try:
+                if event.get("job_type") == "production_shot":
+                    self.process_shot(event)
+                elif event.get("job_type") == "production_assemble":
+                    self.process_assembly(event)
+                else:
+                    message.ack()
+                    return
+            finally:
+                self._heartbeat_stop.set()
+                if heartbeat:
+                    heartbeat.join(timeout=2)
+                self._active_job = None
+            message.ack()
+        except Exception as exc:
+            LOG.exception("Conventional production task failed")
+            try:
+                job_id = str(json.loads(message.data.decode("utf-8")).get("job_id", ""))
+                if job_id:
+                    fail_production(job_id, str(exc), retryable=True)
+                message.ack()
+            except Exception:
+                LOG.exception("Could not persist conventional worker failure; requesting redelivery")
+                message.nack()
+
+    def run(self) -> None:
+        flow = pubsub_v1.types.FlowControl(max_messages=1, max_lease_duration=3600)
+        future = self.subscriber.subscribe(
+            self.subscription_path,
+            callback=self.callback,
+            flow_control=flow,
+        )
+        LOG.info("Conventional Cinema worker listening on %s", self.subscription_path)
+        try:
+            future.result()
+        except KeyboardInterrupt:
+            future.cancel()
+            future.result(timeout=30)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    ConventionalCinemaWorker().run()
