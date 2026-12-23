@@ -150,3 +150,57 @@ Use Secret Manager or the VM's attached identity rather than storing a long-live
 - The Cloud Storage bucket and Pub/Sub job contract are required for the Character Lab button to work. Without those environment variables and IAM grants, the API returns a configuration error rather than pretending a job was queued.
 - The character worker and speech worker are private services. Do not use `--allow-unauthenticated`, public bucket ACLs, or public firewall rules for either worker.
 - This repository currently implements WAV narration and original character portrait generation. Wan 2.2 scene video generation, EchoMimic talking-character animation, scene/timeline editor and final MP4 assembly still need implementation and end-to-end validation.
+
+## Firebase Authentication setup
+
+Firebase Authentication is the login provider for the cross-device project library. In Firebase Console:
+
+1. Add Firebase Authentication to the same Firebase project as this GCP deployment.
+2. Under Authentication → Sign-in method, enable Google and Email/Password providers.
+3. Add the Cloud Run domain (and any custom StudioVoice domain) to Authentication → Settings → Authorized domains.
+4. Register a Firebase Web app and copy its apiKey, authDomain and appId values.
+5. Set FIREBASE_PROJECT_ID to the Firebase project ID. The STUDIOVOICE_FIREBASE_* values in the Cloud Run deploy command are the Firebase web app configuration.
+
+Example environment values before the deploy command:
+
+```bash
+export FIREBASE_WEB_API_KEY="your-firebase-web-api-key"
+export FIREBASE_AUTH_DOMAIN="your-project.firebaseapp.com"
+export FIREBASE_WEB_APP_ID="1:...:web:..."
+```
+
+The web API key and app ID are public Firebase application configuration, not server secrets. Firebase Admin verifies ID tokens using the Cloud Run service account's Application Default Credentials. Do not set STUDIOVOICE_AUTH_DISABLED=true in production. The same Google/email login on each device resolves to the same Firebase UID and therefore the same private GCS project prefix.
+
+## Deploy the Wan 2.2 video worker
+
+The first video-generation implementation uses Wan 2.2 TI2V-5B for text-to-video and image-to-video. It accepts 5, 8 or 10-second shots at 24 fps, in landscape or portrait framing. The reference pipeline requires at least 24 GB GPU memory; an NVIDIA L4 is the minimum target and a larger accelerator gives more headroom. Confirm GPU quota and zone availability before provisioning.
+
+Attach the studiovoice-gpu service account to the GPU VM. Configure NVIDIA drivers and Container Toolkit. Mount a persistent disk at /models so the Wan checkpoint is cached between restarts. Then run:
+
+```bash
+docker run -d --name studiovoice-video-worker --restart unless-stopped \
+  --gpus all --ipc=host \
+  -v /mnt/disks/studiovoice-models:/models \
+  -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
+  -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
+  -e HF_TOKEN="$HF_TOKEN" \
+  "$REGISTRY/video-gpu:latest"
+```
+
+The worker consumes from the dedicated video subscription, writes progress to the durable job manifest and stores the completed MP4 under the signed-in user's project prefix. It has no public HTTP port. Do not run the character and video jobs on a smaller GPU concurrently if doing so would exhaust VRAM.
+
+## Cross-device media and deletion
+
+Project metadata, screenplay text, voice assignments, uploaded reference images, generated audio, generated video and uploaded media are stored in the private bucket beneath:
+
+```
+studiovoice/users/FIREBASE_UID/projects/PROJECT_ID/...
+```
+
+The Firebase UID is obtained from a verified ID token; the application does not trust a user-supplied UID. Audio and Video Library pages list media for the selected project. Playback/download links are short-lived signed Cloud Storage URLs issued only after an ownership check. Deleting a library item removes its object, attached screenplay text and manifest. If Cloud Storage soft-delete retention is enabled, privileged administrators may still recover the deleted object until the configured retention expires, although it disappears from the application immediately.
+
+## Current video scope
+
+The Wan worker renders individual prompt-led or image-referenced clips. The full screenplay-to-storyboard planner, multi-shot timeline editor, transitions, EchoMimic talking-character animation, Telugu lip-sync and complete feature-length MP4 assembly are not yet implemented. Treat this version as scene/shot generation and review, not as a finished automated feature-film renderer.
+
