@@ -34,7 +34,7 @@
 .spatial-audio-list-heading{margin:16px 0 10px}
 .spatial-audio-list-heading strong{font-size:12px}
 .spatial-audio-cue-list{display:grid;gap:10px}
-.spatial-audio-cue-row{display:grid;grid-template-columns:1.6fr 1.4fr .7fr .9fr .65fr auto;gap:8px;align-items:end;padding:10px;border:1px solid #333640;border-radius:10px;background:#191b21}
+.spatial-audio-cue-row{display:grid;grid-template-columns:1.6fr 1.4fr .7fr .9fr .65fr .7fr auto;gap:8px;align-items:end;padding:10px;border:1px solid #333640;border-radius:10px;background:#191b21}
 .spatial-audio-cue-row label{display:grid;gap:6px;color:var(--muted);font-size:10px}
 .spatial-audio-cue-row .danger-button{white-space:nowrap}
 .audio-format-note{margin:13px 0 0}
