@@ -130,6 +130,11 @@ def build_storyboard(script: str, shot_duration: int = 8, max_shots: int = 1200)
                 })
         scene["shot_count"] = len(shots)
         scene["shots"] = shots
+        scene["speakers"] = list(dict.fromkeys(
+            str(segment.get("speaker") or "").strip()
+            for segment in scene["segments"]
+            if segment["kind"] == "dialogue" and str(segment.get("speaker") or "").strip()
+        ))
         scene["scene_text"] = "\n".join(
             s["text"] for s in scene["segments"] if s["kind"] in {"dialogue", "narration"}
         )
