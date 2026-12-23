@@ -190,3 +190,71 @@ def test_duplicate_shot_completion_does_not_increment_again(monkeypatch):
     )
 
     assert captured["advanced"] == "job-duplicate"
+
+
+
+def test_conventional_3d_job_resolves_only_project_owned_character_models(monkeypatch):
+    jobs = {}
+    events = []
+    monkeypatch.setattr(project_database, "enabled", lambda: True)
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
+    monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
+    monkeypatch.setattr(user_storage, "list_characters", lambda uid, pid: [{
+        "name": "RAVI",
+        "description": "A young man with short dark hair and a navy jacket.",
+        "visual_style": "3d",
+        "asset_source": "upload",
+        "canonical_image_uri": "gs://private-bucket/studiovoice/users/u/projects/p/ravi.png",
+    }])
+    monkeypatch.setattr(user_storage, "get_media", lambda uid, pid, aid: {
+        "asset_id": aid,
+        "user_id": uid,
+        "project_id": pid,
+        "media_type": "model",
+        "filename": "ravi-rig.glb",
+        "gs_uri": "gs://private-bucket/studiovoice/users/u/projects/p/ravi-rig.glb",
+    })
+    monkeypatch.setattr(project_database, "create_job", lambda doc: jobs.setdefault(doc["job_id"], dict(doc)))
+    monkeypatch.setattr(project_database, "create_scene", lambda *args: None)
+    monkeypatch.setattr(project_database, "create_shot", lambda *args: None)
+    monkeypatch.setattr(project_database, "update_job", lambda job_id, values: jobs[job_id].update(values) or jobs[job_id])
+    monkeypatch.setattr(production_service, "_publish_event", lambda event: events.append(event))
+
+    job = production_service.submit_production(
+        owner_uid="firebase-user",
+        project_id="project-3d",
+        script="INT. CONTROL ROOM - NIGHT\n\nRAVI\nThe signal is back.",
+        engine="conventional",
+        visual_style="3d",
+        shot_duration=5,
+        orientation="landscape",
+        character_model_assets={"Ravi": "d" * 32},
+    )
+
+    persisted = jobs[job["job_id"]]
+    assert persisted["character_profiles"][0]["name"] == "RAVI"
+    assert persisted["character_model_refs"]["RAVI"].endswith("ravi-rig.glb")
+    assert events[0]["job_type"] == "production_shot"
+
+
+def test_conventional_3d_job_rejects_non_model_library_asset(monkeypatch):
+    monkeypatch.setattr(project_database, "enabled", lambda: True)
+    monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
+    monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
+    monkeypatch.setattr(user_storage, "list_characters", lambda uid, pid: [{
+        "name": "RAVI", "description": "", "visual_style": "3d",
+    }])
+    monkeypatch.setattr(user_storage, "get_media", lambda *args: {"media_type": "image"})
+    try:
+        production_service.submit_production(
+            owner_uid="firebase-user",
+            project_id="project-3d",
+            script="INT. CONTROL ROOM - NIGHT\n\nRAVI\nThe signal is back.",
+            engine="conventional",
+            visual_style="3d",
+            character_model_assets={"RAVI": "e" * 32},
+        )
+    except production_service.ProductionError as exc:
+        assert "3D model-library" in str(exc)
+    else:
+        raise AssertionError("Image asset was accepted as a rigged 3D model")
