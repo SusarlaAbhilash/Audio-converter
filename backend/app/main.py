@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +17,7 @@ from .voices import list_voices, get_voice
 from .lexicon import entries, upsert, delete, seed_lexicon
 from .speech.maya_http import LocalTTSHTTP
 from .renderer import render_screenplay
+from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
@@ -45,6 +46,14 @@ class RenderRequest(BaseModel):
     language: str = Field(default="en", pattern="^(en|te)$")
     pause_ms: int = Field(default=450, ge=0, le=3000)
     include_narration: bool = True
+
+
+
+class CharacterDesignRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=20, max_length=4000)
+    candidate_count: int = Field(default=4, ge=1, le=4)
+    project_id: str = Field(default="default", min_length=1, max_length=80)
 
 
 class PronunciationRequest(BaseModel):
@@ -192,6 +201,52 @@ def get_audio(job_id: str, download: bool = False):
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Audio file not found")
     return FileResponse(path, media_type="audio/wav", filename=f"studiovoice-{job_id}.wav" if download else None)
+
+
+
+@app.post("/api/characters/design", status_code=202)
+def create_character_design(request: CharacterDesignRequest):
+    """Queue original realistic cinematic character artwork on the GCP GPU worker."""
+    try:
+        job = submit_character_design(
+            name=request.name,
+            description=request.description,
+            candidate_count=request.candidate_count,
+            project_id=request.project_id,
+        )
+    except MediaJobError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {
+        "job_id": job["job_id"],
+        "status": job["status"],
+        "job_type": job["job_type"],
+        "character": job["character"],
+        "status_url": f"/api/media-jobs/{job['job_id']}",
+    }
+
+
+@app.get("/api/media-jobs/{job_id}")
+def media_job_status(job_id: str):
+    try:
+        job = get_media_job(job_id)
+    except MediaJobError as exc:
+        status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return job
+
+
+@app.get("/api/media-jobs/{job_id}/assets/{asset_index}")
+def media_job_asset(job_id: str, asset_index: int):
+    try:
+        job = get_media_job(job_id)
+        assets = job.get("assets", [])
+        if job.get("status") != "completed" or asset_index < 0 or asset_index >= len(assets):
+            raise HTTPException(status_code=404, detail="Media asset not found.")
+        data, media_type = download_media_asset(assets[asset_index]["uri"])
+        return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+    except MediaJobError as exc:
+        status = 404 if "not found" in str(exc).lower() or "invalid" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
 @app.get("/api/lexicon")
