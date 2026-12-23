@@ -682,7 +682,7 @@ async function loadProductionOptions() {
     noCharacter.textContent = "Use only matched speaker references / no primary character";
     characterSelect.append(noCharacter);
     const productionEngine = $("productionEngine").value;
-    const productionStyle = styleChoice();
+    const productionStyle = $("productionVisualStyle").value;
     (savedCharacters || [])
       .filter((character) => character.visual_style === productionStyle)
       .filter((character) => productionEngine !== "conventional" || character.asset_source === "upload")
@@ -904,7 +904,7 @@ async function startProduction() {
         project_id: projectId(),
         script: input.value,
         engine: $("productionEngine").value,
-        visual_style: styleChoice(),
+        visual_style: $("productionVisualStyle").value,
         shot_duration: Number($("productionShotDuration").value),
         orientation: $("productionOrientation").value,
         audio_asset_id: $("productionAudioSelect").value || null,
@@ -941,6 +941,8 @@ $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
 document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
+$("productionVisualStyle").addEventListener("change", () => loadProductionOptions());
+
 $("productionEngine").addEventListener("change", () => {
   const isAI = $("productionEngine").value === "ai";
   loadProductionOptions();
