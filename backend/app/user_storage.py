@@ -701,6 +701,7 @@ def create_resumable_upload_session(
         "video": {"video/mp4", "video/webm", "video/quicktime", "video/x-matroska", "video/mpeg"},
         "image": {"image/jpeg", "image/png", "image/webp"},
         "document": {"text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        "model": {"model/gltf-binary", "model/gltf+json", "application/octet-stream", "application/x-fbx"},
     }
     content_type = (content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream").split(";")[0].lower()
     if content_type not in allowed[media_type]:
