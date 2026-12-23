@@ -683,13 +683,14 @@ def create_resumable_upload_session(
     """Create an owner-scoped GCS resumable session; bytes go browser -> GCS."""
     project = ensure_project(uid, project_id)
     project_id = project["project_id"]
-    if media_type not in {"audio", "video", "image", "document"}:
-        raise UserStorageError("Media type must be audio, video, image or document.")
+    if media_type not in {"audio", "video", "image", "document", "model"}:
+        raise UserStorageError("Media type must be audio, video, image, document or model.")
     limits = {
         "audio": MAX_AUDIO_BYTES,
         "video": MAX_VIDEO_BYTES,
         "image": 25 * 1024 * 1024,
         "document": 20 * 1024 * 1024,
+        "model": MAX_MODEL_BYTES,
     }
     if size <= 0 or size > limits[media_type]:
         raise UserStorageError(
