@@ -321,9 +321,121 @@ def update_shot(job_id: str, scene_id: str, shot_id: str, values: dict[str, Any]
     return ref.get().to_dict() or {}
 
 
+def get_shot(job_id: str, scene_id: str, shot_id: str) -> dict[str, Any] | None:
+    snapshot = _shot_ref(job_id, scene_id, shot_id).get()
+    return snapshot.to_dict() if snapshot.exists else None
+
+
 def list_shots(job_id: str, scene_id: str) -> list[dict[str, Any]]:
     docs = job_ref(job_id).collection("scenes").document(scene_id).collection("shots").order_by("shot_index").stream()
     return [doc.to_dict() for doc in docs]
+
+
+def complete_shot_checkpoint(
+    job_id: str,
+    scene_id: str,
+    shot_id: str,
+    clip_uri: str,
+    render_seconds: float,
+    size_bytes: int,
+) -> dict[str, Any]:
+    """Atomically commit a completed shot and increment durable progress counters."""
+    from datetime import timedelta
+
+    db = client()
+    shot_ref = _shot_ref(job_id, scene_id, shot_id)
+    scene_document_ref = job_ref(job_id).collection("scenes").document(_id(scene_id, "scene ID"))
+    parent_job_ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        shot_snapshot = shot_ref.get(transaction=transaction)
+        scene_snapshot = scene_document_ref.get(transaction=transaction)
+        job_snapshot = parent_job_ref.get(transaction=transaction)
+        if not shot_snapshot.exists or not scene_snapshot.exists or not job_snapshot.exists:
+            raise DatabaseError("Production shot, scene or job was not found.")
+        shot = shot_snapshot.to_dict() or {}
+        scene = scene_snapshot.to_dict() or {}
+        job = job_snapshot.to_dict() or {}
+        if shot.get("status") == "completed":
+            return {"newly_completed": False, "job": job}
+        if job.get("cancel_requested"):
+            return {"newly_completed": False, "job": job, "cancel_requested": True}
+
+        shot_index = int(shot.get("shot_index", 0))
+        scene_completed = int(scene.get("shots_completed", 0)) + 1
+        scene_shot_count = int(scene.get("shot_count", 0))
+        scene_finished = scene_shot_count > 0 and scene_completed >= scene_shot_count
+        completed_shots = int(job.get("shots_completed", 0)) + 1
+        completed_scenes = int(job.get("scenes_completed", 0)) + (1 if scene_finished else 0)
+        render_total = float(job.get("total_render_seconds", 0.0)) + max(0.0, float(render_seconds))
+        average = render_total / max(1, completed_shots)
+        remaining_shots = max(0, int(job.get("shots_total", 0)) - completed_shots)
+        remaining = int(remaining_shots * average + max(15, remaining_shots * 1.5))
+        progress = 5 + int(85 * completed_shots / max(1, int(job.get("shots_total", 1))))
+        start_value = job.get("started_at") or job.get("created_at")
+        try:
+            elapsed = max(0, int((current_time - datetime.fromisoformat(start_value)).total_seconds()))
+        except (TypeError, ValueError):
+            elapsed = 0
+
+        transaction.update(shot_ref, {
+            "status": "completed",
+            "output_uri": clip_uri,
+            "render_seconds": round(max(0.0, float(render_seconds)), 2),
+            "size_bytes": int(size_bytes),
+            "completed_at": current_time.isoformat(),
+            "lease_owner": None,
+            "lease_expires_at": None,
+            "updated_at": current_time.isoformat(),
+        })
+        transaction.update(scene_document_ref, {
+            "shots_completed": scene_completed,
+            "next_shot_index": max(int(scene.get("next_shot_index", 1)), shot_index + 1),
+            "status": "completed" if scene_finished else "processing",
+            "updated_at": current_time.isoformat(),
+        })
+        transaction.update(parent_job_ref, {
+            "shots_completed": completed_shots,
+            "scenes_completed": completed_scenes,
+            "total_render_seconds": render_total,
+            "progress": min(94, progress),
+            "elapsed_seconds": elapsed,
+            "remaining_seconds": remaining,
+            "estimated_total_seconds": elapsed + remaining,
+            "eta_updated_at": current_time.isoformat(),
+            "status": "processing",
+            "current_stage": "rendering",
+            "stage_detail": f"Completed {completed_shots} of {job.get('shots_total', 0)} shots.",
+            "updated_at": current_time.isoformat(),
+        })
+        job.update({
+            "shots_completed": completed_shots,
+            "scenes_completed": completed_scenes,
+            "total_render_seconds": render_total,
+            "progress": min(94, progress),
+            "elapsed_seconds": elapsed,
+            "remaining_seconds": remaining,
+            "estimated_total_seconds": elapsed + remaining,
+            "eta_updated_at": current_time.isoformat(),
+            "status": "processing",
+            "current_stage": "rendering",
+            "stage_detail": f"Completed {completed_shots} of {job.get('shots_total', 0)} shots.",
+        })
+        return {"newly_completed": True, "job": job, "scene_finished": scene_finished}
+
+    outcome = apply(db.transaction())
+    if outcome.get("newly_completed"):
+        _append_job_event(job_id, {
+            "type": "progress",
+            "status": outcome["job"].get("status"),
+            "progress": outcome["job"].get("progress", 0),
+            "stage": outcome["job"].get("current_stage", ""),
+            "message": outcome["job"].get("stage_detail", ""),
+            "created_at": now(),
+        })
+    return outcome
 
 
 def list_all_shots(job_id: str) -> list[dict[str, Any]]:
