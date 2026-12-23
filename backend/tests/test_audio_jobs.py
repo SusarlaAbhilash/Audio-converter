@@ -7,7 +7,10 @@ def test_submit_audio_render_creates_a_durable_job_and_publishes(monkeypatch):
     monkeypatch.setattr(project_database, "enabled", lambda: True)
     monkeypatch.setattr(user_storage, "ensure_project", lambda uid, pid: {"project_id": pid})
     monkeypatch.setattr(user_storage, "update_project", lambda *args, **kwargs: {})
-    monkeypatch.setattr(project_database, "create_job", lambda job: captured.update(job))
+    def fake_create_audio_job(job, script):
+        captured.update(job)
+        captured["script_snapshot"] = script
+    monkeypatch.setattr(project_database, "create_audio_render_job", fake_create_audio_job)
     monkeypatch.setattr(audio_jobs, "_publish", published.append)
     monkeypatch.setattr(audio_jobs, "get_voice", lambda voice_id: {
         "id": voice_id, "gender": "male", "trained_languages": ["en", "te"],
@@ -25,7 +28,8 @@ def test_submit_audio_render_creates_a_durable_job_and_publishes(monkeypatch):
 
     assert job["job_type"] == "audio_render"
     assert job["status"] == "queued"
-    assert captured["script"].startswith("INT. ROOM")
+    assert captured["script_snapshot"].startswith("INT. ROOM")
+    assert "script" not in captured
     assert published == [job["job_id"]]
 
 

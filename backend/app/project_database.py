@@ -129,6 +129,8 @@ def delete_project(uid: str, project_id: str) -> None:
             doc.reference.delete()
     for job_document in list_user_jobs(uid, project_id):
         job_ref_value = job_ref(job_document["job_id"])
+        for script_chunk in job_ref_value.collection("scriptChunks").stream():
+            script_chunk.reference.delete()
         for scene_doc in job_ref_value.collection("scenes").stream():
             for shot_doc in scene_doc.reference.collection("shots").stream():
                 shot_doc.reference.delete()
@@ -287,6 +289,28 @@ def job_ref(job_id: str):
 
 def create_job(document: dict[str, Any]) -> None:
     job_ref(document["job_id"]).create(document)
+
+
+def create_audio_render_job(document: dict[str, Any], script: str) -> None:
+    """Create a compact Audio Studio job with an immutable chunked screenplay snapshot."""
+    payload = dict(document)
+    payload.pop("script", None)
+    ref = job_ref(payload["job_id"])
+    ref.create(payload)
+    chunks = [
+        script[index:index + TEXT_CHUNK_CHARS]
+        for index in range(0, len(script), TEXT_CHUNK_CHARS)
+    ]
+    _replace_text_chunks(ref.collection("scriptChunks"), chunks)
+
+
+def get_job_script(job_id: str) -> str:
+    """Read the immutable screenplay snapshot attached to an Audio Studio job."""
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists or (snapshot.to_dict() or {}).get("job_type") != "audio_render":
+        raise DatabaseError("Audio Studio render job was not found.")
+    return _read_text_chunks(ref.collection("scriptChunks"))
 
 
 def get_job(job_id: str, owner_uid: str | None = None) -> dict[str, Any] | None:

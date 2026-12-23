@@ -104,7 +104,6 @@ def submit_audio_render(
         "created_at": now,
         "updated_at": now,
         "queue_published_at": now,
-        "script": script,
         "assignments": assignments,
         "language": language,
         "pause_ms": int(max(0, min(pause_ms, 3000))),
@@ -116,7 +115,7 @@ def submit_audio_render(
         "assets": [],
     }
     try:
-        project_database.create_job(document)
+        project_database.create_audio_render_job(document, script)
         _publish(job_id)
     except Exception as exc:
         try:
@@ -129,7 +128,7 @@ def submit_audio_render(
         except Exception:
             pass
         raise AudioJobError(f"Could not queue Audio Studio render: {exc}") from exc
-    return document
+    return _public_job(document)
 
 
 def _public_job(job: dict[str, Any]) -> dict[str, Any]:
