@@ -198,6 +198,8 @@ def approve_character_design(job_id: str, asset_index: int) -> dict[str, Any]:
         "name": character.get("name", ""),
         "description": character.get("description", ""),
         "canonical_image_uri": assets[asset_index]["uri"],
+        "generation_seed": assets[asset_index].get("seed"),
+        "design_prompt": assets[asset_index].get("prompt"),
         "approved_from_job": job_id,
         "approved_at": _now(),
         "design_model": job.get("model", "black-forest-labs/FLUX.1-schnell"),
