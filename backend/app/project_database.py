@@ -56,28 +56,59 @@ def project_ref(uid: str, project_id: str):
     return _user(uid).collection("projects").document(_id(project_id, "project ID"))
 
 
-def create_project(document: dict[str, Any]) -> None:
-    project_ref(document["user_id"], document["project_id"]).create(document)
+TEXT_CHUNK_CHARS = 180_000
 
+def _replace_text_chunks(collection, chunks: list[str]) -> None:
+    for doc in collection.stream():
+        doc.reference.delete()
+    for index, chunk in enumerate(chunks):
+        collection.document(f"{index:05d}").set({
+            "chunk_index": index, "text": chunk, "updated_at": now()
+        })
+
+def _read_text_chunks(collection) -> str:
+    docs = sorted(collection.stream(), key=lambda item: item.id)
+    return "".join((doc.to_dict() or {}).get("text", "") for doc in docs)
+
+def set_project_script(uid: str, project_id: str, script: str) -> None:
+    chunks = [script[i:i + TEXT_CHUNK_CHARS] for i in range(0, len(script), TEXT_CHUNK_CHARS)]
+    _replace_text_chunks(project_ref(uid, project_id).collection("scriptChunks"), chunks)
+
+def get_project_script(uid: str, project_id: str) -> str:
+    return _read_text_chunks(project_ref(uid, project_id).collection("scriptChunks"))
+
+def create_project(document: dict[str, Any]) -> None:
+    payload = dict(document)
+    script = str(payload.pop("script", "") or "")
+    ref = project_ref(payload["user_id"], payload["project_id"])
+    ref.create(payload)
+    if script:
+        set_project_script(payload["user_id"], payload["project_id"], script)
 
 def get_project(uid: str, project_id: str) -> dict[str, Any] | None:
     snapshot = project_ref(uid, project_id).get()
-    return snapshot.to_dict() if snapshot.exists else None
-
+    if not snapshot.exists:
+        return None
+    document = snapshot.to_dict() or {}
+    document["script"] = get_project_script(uid, project_id)
+    return document
 
 def list_projects(uid: str) -> list[dict[str, Any]]:
     docs = _user(uid).collection("projects").stream()
     values = [doc.to_dict() for doc in docs]
     return sorted(values, key=lambda item: item.get("updated_at", ""), reverse=True)
 
-
 def update_project(uid: str, project_id: str, values: dict[str, Any]) -> dict[str, Any]:
     ref = project_ref(uid, project_id)
-    ref.update({**values, "updated_at": now()})
+    updates = dict(values)
+    script = updates.pop("script", None)
+    ref.update({**updates, "updated_at": now()})
+    if script is not None:
+        set_project_script(uid, project_id, str(script))
     snapshot = ref.get()
-    return snapshot.to_dict() or {}
-
-
+    document = snapshot.to_dict() or {}
+    document["script"] = str(script) if script is not None else get_project_script(uid, project_id)
+    return document
 def delete_project(uid: str, project_id: str) -> None:
     ref = project_ref(uid, project_id)
     snapshot = ref.get()
