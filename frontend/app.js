@@ -299,7 +299,8 @@ async function previewVoice(language, voiceId, button) {
       method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({voice_id:voiceId,language,project_id:projectId(),text:$("previewTextInput")?.value.trim() || undefined})
     });
-    $("voicePreviewPlayer").src = result.file;
+    const previewUrl = await api("/api/projects/" + encodeURIComponent(projectId()) + "/media/" + encodeURIComponent(result.asset_id) + "/signed-url");
+    $("voicePreviewPlayer").src = previewUrl.url;
     $("previewVoiceLabel").textContent = result.voice + " · " + language.toUpperCase();
     $("voicePreviewResult").hidden = false; await loadCounters();
   } catch(e) { showToast(e.message,true); }
@@ -319,7 +320,9 @@ async function renderAudio() {
       method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({script:input.value,assignments,language,project_id:projectId(),pause_ms:Number($("pauseMs").value),include_narration:$("includeNarration").checked})
     });
-    $("audioPlayer").src = result.file; $("downloadLink").href = result.download;
+    const mediaBase = "/api/projects/" + encodeURIComponent(result.project_id) + "/media/" + encodeURIComponent(result.asset_id) + "/signed-url";
+    const [playUrl, downloadUrl] = await Promise.all([api(mediaBase), api(mediaBase + "?download=true")]);
+    $("audioPlayer").src = playUrl.url; $("downloadLink").href = downloadUrl.url; $("downloadLink").target = "_blank"; $("downloadLink").rel = "noopener";
     $("audioResult").hidden = false; status("renderStatus","WAV generated and saved to your Audio Library."); await loadCounters();
   } catch(e) { status("renderStatus",e.message,true); }
   finally { renderBtn.disabled = false; renderBtn.textContent = "Generate WAV →"; }
@@ -426,7 +429,7 @@ async function loadCharacters() {
     const box=$("savedCharacters");box.replaceChildren();
     if(savedCharacters.length){const h=document.createElement("h3");h.textContent="Saved project characters";box.append(h);
       const row=document.createElement("div");row.className="saved-character-row";
-      savedCharacters.forEach(c=>{const item=document.createElement("div");item.className="saved-character-chip";const img=document.createElement("img");img.alt=c.name;img.src="/api/projects/"+encodeURIComponent(projectId())+"/characters/"+encodeURIComponent(c.character_id)+"/image";const label=document.createElement("span");label.textContent=c.name+" · "+c.visual_style;item.append(img,label);row.append(item);});box.append(row);}
+      savedCharacters.forEach(c=>{const item=document.createElement("div");item.className="saved-character-chip";const img=document.createElement("img");img.alt=c.name;fetchBlob("/api/projects/"+encodeURIComponent(projectId())+"/characters/"+encodeURIComponent(c.character_id)+"/image").then(blob=>img.src=URL.createObjectURL(blob)).catch(()=>{});const label=document.createElement("span");label.textContent=c.name+" · "+c.visual_style;item.append(img,label);row.append(item);});box.append(row);}
   } catch(e) { status("characterDesignStatus",e.message,true); }
 }
 async function generateVideo() {
