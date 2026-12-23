@@ -52,3 +52,15 @@ def test_storyboard_bounds_very_long_words_for_firestore_documents():
     assert len(dialogue_shots) > 1
     assert all(len(shot["dialogue_text"]) <= 2400 for shot in dialogue_shots)
     assert "".join(shot["dialogue_text"].replace(" ", "") for shot in dialogue_shots) == long_word
+
+
+
+def test_storyboard_preserves_dialogue_delivery_parentheticals_for_3d_acting():
+    script = "INT. CONTROL ROOM - NIGHT\n\nKARTHIK\n(angrily, pointing toward the door)\nWe need to leave now.\n"
+    result = build_storyboard(script)
+    dialogue = next(
+        shot for shot in result["scenes"][0]["shots"]
+        if shot["speaker"] == "KARTHIK"
+    )
+    assert dialogue["delivery"] == "angrily, pointing toward the door"
+    assert dialogue["dialogue_text"] == "We need to leave now."
