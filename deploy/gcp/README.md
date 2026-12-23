@@ -1,0 +1,138 @@
+# StudioVoice on Google Cloud
+
+This is a deployment scaffold for the GCP-first StudioVoice architecture. It creates the Cloud Storage and Pub/Sub resources used by asynchronous character design. It does **not** create a VM or deploy a service automatically; GPU quotas, machine availability, model access and project billing must be confirmed in the target GCP project.
+
+## Target services
+
+| Service | Runtime | Responsibility |
+|---|---|---|
+| API + web UI | Cloud Run CPU service | Screenplay parsing, voice casting, project API, job submission and status |
+| Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
+| Character worker | Private GPU Compute Engine VM | FLUX.1 schnell original realistic character portraits |
+| Future video workers | Private GPU VM(s) | Wan 2.2 cinematic scene clips and EchoMimicV3 talking-character animation |
+| Storage | Private Cloud Storage | Jobs, character bibles, image assets, scene clips, audio stems and final MP4s |
+| Queue | Pub/Sub | Durable background media work |
+
+The character design flow is implemented through Pub/Sub and Cloud Storage. Wan 2.2, EchoMimicV3, scene composition and MP4 export remain subsequent implementation tasks; the architecture document explains their model and validation decisions.
+
+## 1. Set project variables
+
+Use a globally unique bucket name, ideally with a random suffix. Choose a region close to the users and where the required GPU family is actually available.
+
+```bash
+export GCP_PROJECT_ID="your-project-id"
+export GCP_REGION="asia-south1"
+export STUDIOVOICE_GCS_BUCKET="studiovoice-media-unique-suffix"
+export STUDIOVOICE_MEDIA_TOPIC="studiovoice-media-jobs"
+export STUDIOVOICE_MEDIA_SUBSCRIPTION="studiovoice-media-worker"
+
+gcloud auth login
+gcloud config set project "$GCP_PROJECT_ID"
+bash deploy/gcp/bootstrap.sh
+```
+
+The bootstrap script enables required APIs, creates a private bucket with uniform bucket-level access and public-access prevention, creates the Pub/Sub topic/subscription, and creates separate API and GPU-worker service accounts. It grants only the storage/Pub/Sub roles needed by these two services.
+
+## 2. Build the application and worker images
+
+Create an Artifact Registry repository once:
+
+```bash
+gcloud artifacts repositories create studiovoice \
+  --repository-format=docker --location="$GCP_REGION" \
+  --description="StudioVoice service images"
+
+gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev"
+```
+
+Build and push the API image:
+
+```bash
+export REGISTRY="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/studiovoice"
+gcloud builds submit --tag "$REGISTRY/api:latest" --file Dockerfile .
+```
+
+Build and push the CPU speech worker image (Mithi model files are downloaded during image build):
+
+```bash
+gcloud builds submit --tag "$REGISTRY/speech:latest" --file workers/speech/Dockerfile .
+```
+
+Build and push the GPU character worker image:
+
+```bash
+gcloud builds submit --tag "$REGISTRY/character-gpu:latest" --file workers/gpu/Dockerfile .
+```
+
+The GPU image includes PyTorch + CUDA and the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
+
+## 3. Deploy the API
+
+Set the TTS worker's private address and shared bearer token before deploying the API. Store the token in Secret Manager and grant the API service account permission to access that secret.
+
+```bash
+gcloud run deploy studiovoice-api \
+  --image "$REGISTRY/api:latest" \
+  --region "$GCP_REGION" \
+  --service-account "studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+  --no-allow-unauthenticated \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080" \
+  --set-secrets "STUDIOVOICE_TTS_TOKEN=studiovoice-tts-token:latest"
+```
+
+The app is intentionally deployed without public unauthenticated access. Put it behind your chosen authenticated entry point (for example IAP with an HTTPS load balancer) before using it from a browser. Configure Cloud Run egress/VPC connectivity so the API can reach the private speech worker. Do not expose the speech worker port to the public internet.
+
+## 4. Run the private CPU speech worker
+
+Run the speech image on a private CPU VM or an appropriately networked private container service. Provide:
+- `STUDIOVOICE_TTS_TOKEN`: the same high-entropy token configured in Secret Manager for the API.
+- `STUDIOVOICE_TTS_HOST=0.0.0.0` inside the container.
+- A private-only firewall rule that allows port 8080 from the API's network identity/range.
+- A service account with access to download the Mithi model at build time (the included image already contains the model) and no unnecessary project-wide roles.
+
+The speech container refuses non-loopback binding unless a token is configured. It checks the bearer token for both health and synthesis requests.
+
+## 5. Provision the GPU character worker
+
+The bootstrap creates the GPU worker service account but does not automatically provision an expensive accelerator. Current official Compute Engine documentation lists:
+- G2 with NVIDIA L4 (24 GB VRAM), a cost-conscious minimum for the planned video pipeline.
+- G4 with NVIDIA RTX PRO 6000 (96 GB VRAM), the preferred headroom for FLUX and later video models.
+
+Google's GPU region/zone matrix has listed G4 availability in India (including Mumbai `asia-south1-c` and Delhi zones) and L4 options in India. **A listed zone does not guarantee live capacity or quota.** Check quota and current capacity in your project before creating the VM. GPU instances are billed while running; they are not an always-free resource.
+
+The worker container requires:
+- NVIDIA driver and NVIDIA Container Toolkit configured on the VM.
+- Attached GPU worker service account.
+- `GOOGLE_CLOUD_PROJECT` and `STUDIOVOICE_GCS_BUCKET`.
+- `STUDIOVOICE_MEDIA_SUBSCRIPTION` set to the subscription created above.
+- `HF_TOKEN` only if access to the chosen model weights requires it.
+
+Example container invocation after the VM's NVIDIA runtime is configured:
+
+```bash
+docker run --rm --gpus all \
+  --restart unless-stopped \
+  -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
+  -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_MEDIA_SUBSCRIPTION="$STUDIOVOICE_MEDIA_SUBSCRIPTION" \
+  -e HF_TOKEN="$HF_TOKEN" \
+  "$REGISTRY/character-gpu:latest"
+```
+
+Use Secret Manager or the VM's attached identity rather than storing a long-lived token in shell history. When idle, stop the GPU VM or automate start/stop around queued work; do not leave a large GPU running unnecessarily.
+
+## 6. Required model validation
+
+- Generate at least four candidate portraits for a sample screenplay character and approve one.
+- Verify the approved character JSON and canonical portrait are in the private bucket.
+- Run the same character through future scene reference generation and inspect identity consistency.
+- Validate Mithi English and Telugu speech separately.
+- Telugu talking-character animation remains gated until EchoMimicV3-Flash (or a compatible Indic adapter) is tested against real Mithi Telugu audio.
+- Keep GPU logs, model version, generation seed, peak VRAM and render timing for each test.
+
+## Important notes
+
+- No GCP resources are created by GitHub commits; run the bootstrap/deployment commands in the user's own GCP project.
+- The Cloud Storage bucket and Pub/Sub job contract are required for the Character Lab button to work. Without those environment variables and IAM grants, the API returns a configuration error rather than pretending a job was queued.
+- The character worker and speech worker are private services. Do not use `--allow-unauthenticated`, public bucket ACLs, or public firewall rules for either worker.
+- This repository currently implements WAV narration and original character portrait generation. Wan 2.2 scene video generation, EchoMimic talking-character animation, scene/timeline editor and final MP4 assembly still need implementation and end-to-end validation.
