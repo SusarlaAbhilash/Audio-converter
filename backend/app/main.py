@@ -78,6 +78,7 @@ class VoicePreviewRequest(BaseModel):
     voice_id: str = Field(min_length=1, max_length=64)
     language: str = Field(pattern="^(en|te)$")
     text: str | None = Field(default=None, max_length=1200)
+    project_id: str = Field(default="default", min_length=1, max_length=80, pattern="^[A-Za-z0-9_-]+$")
 
 
 @app.get("/api/config")
@@ -148,7 +149,7 @@ def voices(language: str | None = None, gender: str | None = None, allow_cross_l
 
 
 @app.post("/api/voices/preview")
-async def preview_voice(request: VoicePreviewRequest):
+async def preview_voice(request: VoicePreviewRequest, user: dict = Depends(get_current_user)):
     voice = get_voice(request.voice_id)
     if not voice:
         raise HTTPException(status_code=422, detail=f"Unknown voice '{request.voice_id}'.")
@@ -160,11 +161,21 @@ async def preview_voice(request: VoicePreviewRequest):
         audio = await run_in_threadpool(engine.synthesize, sample_text, request.language, voice["id"])
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    job_id = uuid.uuid4().hex
-    (GENERATED / f"{job_id}.wav").write_bytes(audio)
+    try:
+        record = await run_in_threadpool(
+            user_storage.upload_media,
+            user["uid"], request.project_id, io.BytesIO(audio),
+            f"voice-preview-{voice['id']}-{request.language}.wav",
+            "audio/wav", len(audio), "audio", f"{voice['id']} voice preview",
+            metadata={"kind": "voice_preview", "language": request.language, "voice": voice["id"]},
+        )
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
-        "job_id": job_id,
-        "file": f"/api/audio/{job_id}",
+        "job_id": record["asset_id"],
+        "asset_id": record["asset_id"],
+        "project_id": record["project_id"],
+        "file": f"/api/projects/{record['project_id']}/media/{record['asset_id']}/content",
         "language": request.language,
         "voice": voice["id"],
         "cross_lingual": request.language not in voice["trained_languages"],
