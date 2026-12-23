@@ -231,7 +231,6 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             "-ar:a:0", "48000",
             "-ac:a:0", "6",
             "-tag:a:0", "ac-3",
-            "-metadata:s:a:0", "language=eng",
             "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps",
             "-disposition:a:0", "default",
             "-c:a:1", "ac3",
@@ -239,7 +238,6 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             "-ar:a:1", "48000",
             "-ac:a:1", "2",
             "-tag:a:1", "ac-3",
-            "-metadata:s:a:1", "language=eng",
             "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
             "-disposition:a:1", "0",
         ])
