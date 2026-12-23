@@ -79,6 +79,10 @@ unset STUDIOVOICE_TTS_TOKEN
 gcloud secrets add-iam-policy-binding studiovoice-tts-token \
   --member="serviceAccount:studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
+# The AI Cinema GPU worker also calls the private Mithi speech service.
+gcloud secrets add-iam-policy-binding studiovoice-tts-token \
+  --member="serviceAccount:studiovoice-gpu@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
 ```
 
 Set the TTS worker's private address and token secret before deploying the API.
@@ -189,8 +193,8 @@ docker run -d --name studiovoice-video-worker --restart unless-stopped \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
   -e STUDIOVOICE_DATABASE_BACKEND=firestore \
   -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
-  -e STUDIOVOICE_TTS_URL="http://10.160.0.2:8481" \
-  -e STUDIOVOICE_TTS_TOKEN="$STUDIOVOICE_TTS_TOKEN" \
+  -e STUDIOVOICE_TTS_URL="http://PRIVATE_SPEECH_WORKER_IP:8080" \
+  -e STUDIOVOICE_TTS_TOKEN="$(gcloud secrets versions access latest --secret=studiovoice-tts-token)" \
   -e HF_TOKEN="$HF_TOKEN" \
   "$REGISTRY/video-gpu:latest"
 ```

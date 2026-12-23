@@ -34,7 +34,7 @@ Override with STUDIOVOICE_PROJECT_QUOTA_BYTES, STUDIOVOICE_USER_QUOTA_BYTES and 
 - **Video Library:** uploaded/generated MP4s, playback, download and deletion.
 - **Audio Library:** uploaded/generated audio, attached script text, playback, download and deletion.
 
-Generated screenplay WAVs are automatically saved to the Audio Library with the screenplay text used for the render. The movie production panel can select an Audio Library WAV as its soundtrack. Spoken dialogue is not automatically synthesized and aligned per shot by the movie pipeline yet; select a rendered/uploaded WAV to add speech/audio to the final MP4.
+Generated screenplay WAVs are automatically saved to the Audio Library with the screenplay text used for the render. For AI Cinema, each dialogue/narration shot is also synthesized automatically using the matching saved English or Telugu character voice; its WAV is checkpointed in Cloud Storage and mixed at the correct movie-timeline offset. A separate Audio Library soundtrack and spatial dialogue/Foley/music cues can be layered into either engine. Conventional Cinema does not automatically synthesize character dialogue.
 
 ## Character visual choices
 
@@ -57,10 +57,10 @@ Conventional Cinema's 3D choice now invokes Blender. It can create procedural ri
 1. The API saves the screenplay and creates a durable Firestore production job.
 2. The storyboard planner separates the screenplay into scenes and individual shots, retaining speaker names, dialogue text and scene order.
 3. Each shot is stored as a Firestore checkpoint and queued independently through Pub/Sub.
-4. The selected worker renders one shot and saves its intermediate MP4 to a temporary Cloud Storage prefix.
-5. Firestore records shot status, completed counts, percentage, current stage, elapsed time, ETA and worker heartbeat.
-6. After all shots finish, a shared FFmpeg assembler concatenates the clips, embeds dialogue subtitles and optionally muxes the selected Audio Library soundtrack WAV.
-7. The final MP4 is saved as a normal user-owned Video Library item. Intermediate shot clips are removed after the completed job and final asset are committed.
+4. The selected worker renders one shot and saves its intermediate MP4 to a temporary Cloud Storage prefix. For AI Cinema, the GPU worker also synthesizes that shot's English/Telugu dialogue or narration with the saved Audio Studio voice assignment and stores the WAV checkpoint.
+5. Firestore records shot status, completed counts, percentage, current stage, elapsed time, ETA, worker heartbeat, stable seed and generated-media references.
+6. After all shots finish, the shared FFmpeg assembler concatenates the clips, embeds timed dialogue subtitles and mixes AI-generated per-shot speech, optional Audio Library soundtrack and spatial sound cues into the final 5.1 and stereo audio programmes.
+7. The final MP4 is saved as a normal user-owned Video Library item. Intermediate shot clips and dialogue WAVs are removed only after the completed job and final asset are committed.
 
 The browser only observes job status; it does not own the work. Logging out, closing the browser or switching devices does not cancel a production. GCP workers continue while running. If a worker VM stops, processing pauses until it is started again; Pub/Sub retains messages for the configured seven-day period. Shot-level Firestore leases prevent duplicate concurrent rendering, and stale-job recovery can requeue abandoned checkpoints after a worker restart.
 
@@ -85,21 +85,24 @@ Conventional Cinema now has a Blender 3D path alongside its existing 2D/2.5D ren
 
 ## AI Cinema
 
-- FLUX.1 schnell worker for original character artwork.
-- Wan 2.2 TI2V-5B worker for text-to-video and image-to-video storyboard shots.
-- 5/8/10-second shots, 24 fps, landscape or portrait.
-- Per-shot prompts, seeds and output checkpoints are retained in the production records.
-- Shared subtitle/audio muxing and final MP4 assembly.
+- FLUX.1 schnell worker for original character artwork and approved canonical character references.
+- Wan 2.2 TI2V-5B worker for screenplay-aware text-to-video and image-to-video storyboard shots.
+- 5/8/10-second shots at 24 fps, landscape or portrait.
+- Scene heading, shot direction, visual style, delivery cue and character-bible descriptions are combined into each prompt.
+- Stable per-shot seeds and durable intermediate MP4 checkpoints make retries reproducible.
+- Saved Audio Studio assignments are validated before a job starts. Every dialogue/narration shot is synthesized with the relevant English/Telugu Mithi voice; the WAV is checkpointed and mixed at its exact movie-timeline position.
+- Final assembly writes dialogue subtitles and two audio programmes: AC-3 5.1 and stereo 2.0. Existing music and spatial sound cues can be added.
+- Production state, storyboard, retry status and final files remain in the user's private cloud project across devices.
 
-Wan's documented single-GPU TI2V-5B path needs roughly 24 GB VRAM; an NVIDIA L4 is one possible minimum. GPU VRAM is different from VM disk storage. The Wan checkpoint snapshot is about 34 GB, so it cannot be stored on a 24 GB boot disk. Use a separate persistent model disk (the deployment guide recommends 100–150 GB), plus separate scratch space for final assembly. A 24 GB disk does not provide 24 GB VRAM. Confirm GCP GPU quota/capacity and model access before enabling AI Cinema. GPU instances incur charges while running.
+Wan's single-GPU TI2V-5B path needs approximately 24 GB VRAM; an NVIDIA L4 is a minimum-capacity option, not a guarantee of successful inference for every prompt or job. GPU VRAM is different from VM disk storage. The model snapshot is about 34.2 GB, so it cannot be stored on a 24 GB boot disk. The worker preflights GPU memory and free space, and uses a separate persistent model disk mounted at `/work` (100–150 GB is recommended) with scratch headroom for final assembly. Confirm GPU quota/capacity and model access before enabling AI Cinema. GPU instances incur charges while running.
 
 ## Important feature boundaries
 
 - The movie pipeline creates storyboard shots and assembles them into one MP4. It is a scene/shot production and review system, not a guaranteed cinema-release renderer.
 - Conventional Cinema includes a Blender procedural/imported-rig 3D path and a retained image-based 2D/2.5D path; its 3D output is stylized, not photorealistic AAA animation.
 - AI Cinema depends on the private Wan GPU worker and sufficient GPU VRAM/model storage.
-- Dialogue text is captioned from the screenplay. For spoken movie dialogue, render/upload a soundtrack WAV in Audio Studio and select it in production. Per-line audio alignment/lip-sync inside each shot is not yet implemented.
-- EchoMimic talking-character facial/body animation and validated Telugu phoneme-level lip-sync remain future milestones. Telugu narration is supported; Telugu talking-character lip-sync is not yet claimed supported.
+- AI Cinema automatically generates and aligns spoken English/Telugu dialogue WAVs to the shot timeline. It does not yet guarantee that Wan-generated mouth movements visually match that speech.
+- EchoMimicV3 or another audio-driven facial/body animation stage is not integrated into the movie worker. Telugu/Indic visual lip-sync is not claimed supported until a language-appropriate audio encoder and real Telugu WAV acceptance tests pass. Telugu TTS and subtitle rendering are supported; Telugu visual lip-sync is a separate capability.
 - GitHub CI mocks cloud services/model inference; it does not provision the user's GCP resources or run real Wan inference. End-to-end GCP acceptance testing is required.
 
 ## GCP deployment
