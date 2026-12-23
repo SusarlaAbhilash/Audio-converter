@@ -234,6 +234,8 @@ def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
         raise ProductionError("Production job was not found.")
     if job.get("status") in {"completed", "failed", "cancelled"}:
         raise ProductionError("This production is already finished.")
+    if job.get("current_stage") == "assembling":
+        raise ProductionError("Final movie assembly has already started and cannot be cancelled safely.")
     return project_database.update_job(job_id, {
         "cancel_requested": True,
         "stage_detail": "Cancellation requested. The current shot will finish safely.",
