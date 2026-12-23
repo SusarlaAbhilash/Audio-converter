@@ -565,8 +565,9 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
             mouth.scale = (1.0, 1.0, pulse)
             mouth.keyframe_insert(data_path="scale", frame=frame)
 
-    if periodic and action.fcurves:
-        for curve in action.fcurves:
+    if periodic:
+        # Blender 5 uses layered actions; cycle modifiers are optional.
+        for curve in getattr(action, "fcurves", []):
             curve.modifiers.new("CYCLES")
 
 
@@ -685,7 +686,9 @@ def animate_imported_rig(armature, animation, duration_frames):
                     rotation.x = 0.012 * wave
             bone.keyframe_insert(data_path="rotation_euler", frame=frame)
     if periodic:
-        for curve in action.fcurves:
+        # Blender 5 uses layered actions and no longer exposes the legacy
+        # Action.fcurves collection in every context.
+        for curve in getattr(action, "fcurves", []):
             curve.modifiers.new("CYCLES")
     return True
 
