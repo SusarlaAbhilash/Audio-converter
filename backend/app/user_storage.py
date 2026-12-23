@@ -429,3 +429,47 @@ def list_characters(uid: str, project_id: str) -> list[dict[str, Any]]:
             if item.get("user_id") == _segment(uid, "user ID"):
                 results.append(item)
     return results
+
+
+def get_character(uid: str, project_id: str, character_id: str) -> dict[str, Any]:
+    key = f"{_project_root(uid, project_id)}/characters/{_segment(character_id, 'character ID')}/character.json"
+    try:
+        blob = _bucket().blob(key)
+        if not blob.exists():
+            raise UserStorageError("Character was not found.")
+        document = json.loads(blob.download_as_text())
+        if document.get("user_id") != _segment(uid, "user ID"):
+            raise UserStorageError("Character was not found.")
+        return document
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not read character: {exc}") from exc
+
+
+def stream_gcs_uri(uid: str, uri: str) -> tuple[Iterator[bytes], dict[str, Any]]:
+    """Stream only an object inside the caller's own project prefix."""
+    if not uri.startswith("gs://"):
+        raise UserStorageError("Invalid private media reference.")
+    _, _, bucket_name = _configuration()
+    try:
+        _, remainder = uri.split("gs://", 1)
+        uri_bucket, object_name = remainder.split("/", 1)
+        if uri_bucket != bucket_name or not object_name.startswith(f"{_user_root(uid)}/projects/"):
+            raise UserStorageError("Media reference is outside the signed-in user's storage.")
+        blob = _bucket().blob(object_name)
+        if not blob.exists():
+            raise UserStorageError("Media file was not found.")
+        details = {"content_type": blob.content_type or "application/octet-stream", "size": blob.size or 0}
+        def chunks() -> Iterator[bytes]:
+            with blob.open("rb", chunk_size=8 * 1024 * 1024) as stream:
+                while True:
+                    chunk = stream.read(8 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+        return chunks(), details
+    except UserStorageError:
+        raise
+    except Exception as exc:
+        raise UserStorageError(f"Could not stream private media: {exc}") from exc
