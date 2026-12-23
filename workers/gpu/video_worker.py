@@ -297,8 +297,10 @@ class WanVideoWorker:
             "worker": "wan2.2-gpu",
         })
         if not job.get("started_at"):
+            started_at = utc_now()
             project_database.update_job(job_id, {
-                "started_at": utc_now(),
+                "started_at": started_at,
+                "eta_updated_at": started_at,
                 "status": "processing",
                 "current_stage": "rendering",
                 "stage_detail": "Wan 2.2 AI Cinema worker started.",
