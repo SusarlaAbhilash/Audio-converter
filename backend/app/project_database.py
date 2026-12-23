@@ -338,8 +338,9 @@ def complete_shot_checkpoint(
     clip_uri: str,
     render_seconds: float,
     size_bytes: int,
+    worker_id: str | None = None,
 ) -> dict[str, Any]:
-    """Atomically commit a completed shot and increment durable progress counters."""
+    """Atomically commit a completed shot owned by this lease and increment counters."""
     from datetime import timedelta
 
     db = client()
@@ -360,6 +361,8 @@ def complete_shot_checkpoint(
         job = job_snapshot.to_dict() or {}
         if shot.get("status") == "completed":
             return {"newly_completed": False, "job": job}
+        if worker_id and shot.get("lease_owner") != worker_id:
+            return {"newly_completed": False, "job": job, "lease_lost": True}
         if job.get("cancel_requested"):
             return {"newly_completed": False, "job": job, "cancel_requested": True}
 
@@ -427,14 +430,19 @@ def complete_shot_checkpoint(
 
     outcome = apply(db.transaction())
     if outcome.get("newly_completed"):
-        _append_job_event(job_id, {
-            "type": "progress",
-            "status": outcome["job"].get("status"),
-            "progress": outcome["job"].get("progress", 0),
-            "stage": outcome["job"].get("current_stage", ""),
-            "message": outcome["job"].get("stage_detail", ""),
-            "created_at": now(),
-        })
+        try:
+            _append_job_event(job_id, {
+                "type": "progress",
+                "status": outcome["job"].get("status"),
+                "progress": outcome["job"].get("progress", 0),
+                "stage": outcome["job"].get("current_stage", ""),
+                "message": outcome["job"].get("stage_detail", ""),
+                "created_at": now(),
+            })
+        except Exception:
+            # The shot checkpoint and counters are already durable. Progress-event
+            # history is supplementary and must not cause the shot to be retried.
+            pass
     return outcome
 
 
