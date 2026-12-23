@@ -4,6 +4,14 @@ StudioVoice is a free, local-first screenplay-to-audio application. It parses a 
 
 The default speech engine is **Mithi v1 Edge**, a compact open model that explicitly supports CPU inference on laptops. It supports English and Telugu, has ten selectable voices (five male and five female), uses 39 MB of compressed weights (about 46 MB with tokenizer files), and is released under Apache-2.0. No cloud speech API, subscription, remote GPU or NVIDIA GPU is required. The first installation needs an internet connection to download software and model files; after that, speech generation runs locally.
 
+## GCP cinematic video direction
+
+The next product milestone is a GCP-hosted workflow with original realistic human character design, cinematic scene generation, talking-character animation and MP4 export. The laptop is only a browser client; AI generation is intended to run on private GCP workers.
+
+The target model stack is FLUX.1 [schnell] for original character artwork, Wan 2.2 TI2V-5B for cinematic scene clips, and EchoMimicV3-Flash for speech-driven character animation. English and Telugu audio must each pass an actual lip-sync acceptance test before the corresponding language is marked ready.
+
+**Important:** the current code still implements screenplay parsing, voice assignment and WAV rendering. The GCP deployment, AI character generation, scene video generation, talking-character animation and MP4 export are not implemented yet. See [the GCP video and character pipeline design](docs/GCP_VIDEO_CHARACTER_PIPELINE.md) for the target architecture, GPU topology, model references, licences and acceptance criteria.
+
 ## Features
 
 - FastAPI backend and browser UI.
