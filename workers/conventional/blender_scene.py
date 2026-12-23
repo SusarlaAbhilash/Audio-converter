@@ -388,6 +388,7 @@ def create_procedural_character(name, description, position, animation, duration
     animate_procedural_rig(
         arm, mouth, animation, duration_frames,
         dialogue_text=dialogue_text if animation in {"talk", "laugh", "cry"} else "",
+        shot_text=shot.get("visual_direction", "") + " " + shot.get("delivery", ""),
     )
     return arm
 
@@ -431,7 +432,7 @@ def _animate_text_visemes(mouth, dialogue_text, duration_frames):
         mouth.keyframe_insert(data_path="scale", frame=frame)
 
 
-def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text=""):
+def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text="", shot_text=""):
     action = bpy.data.actions.new(arm.name + " | " + animation)
     arm.animation_data_create()
     arm.animation_data.action = action
@@ -439,6 +440,18 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
         pb.rotation_mode = "XYZ"
 
     periodic = animation in {"walk", "run", "talk", "idle"}
+    base_location = arm.location.copy()
+    direction_text = (shot_text or "").casefold()
+    if "left to right" in direction_text or "to the right" in direction_text:
+        travel_x, travel_y = 2.0, 0.0
+    elif "right to left" in direction_text or "to the left" in direction_text:
+        travel_x, travel_y = -2.0, 0.0
+    elif "toward camera" in direction_text or "towards camera" in direction_text:
+        travel_x, travel_y = 0.0, -1.5
+    elif "away from camera" in direction_text or "away from the camera" in direction_text:
+        travel_x, travel_y = 0.0, 1.5
+    else:
+        travel_x, travel_y = 0.0, 0.8
     steps = sorted(set([1, max(2, duration_frames // 4), max(3, duration_frames // 2),
                         max(4, duration_frames * 3 // 4), duration_frames]))
     for frame in steps:
@@ -453,7 +466,10 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
             pb["shin.R"].rotation_euler.x = max(0.0, wave) * 0.6
             pb["upper_arm.L"].rotation_euler.x = -wave * 0.42
             pb["upper_arm.R"].rotation_euler.x = wave * 0.42
-            arm.location.z = 0.035 * abs(wave)
+            progress = (frame - 1) / max(1, duration_frames - 1)
+            arm.location.x = base_location.x + travel_x * progress
+            arm.location.y = base_location.y + travel_y * progress
+            arm.location.z = base_location.z + 0.035 * abs(wave)
             arm.keyframe_insert(data_path="location", frame=frame)
         elif animation == "talk":
             pb["spine"].rotation_euler.x = 0.025 * wave
