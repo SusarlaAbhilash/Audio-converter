@@ -61,6 +61,7 @@ def make_cinematic_plate(
     orientation: str,
     reference_image: str | None,
     destination: str | Path,
+    background_image: str | None = None,
 ) -> Path:
     width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
     title = str(scene.get("heading", "UNTITLED SCENE"))
@@ -83,24 +84,32 @@ def make_cinematic_plate(
     draw.text((width * .075, height * .07), title[:86], font=_font(max(14, int(width * .018)), True),
               fill=(247, 234, 212, 245))
 
-    if reference_image:
-        source = Image.open(reference_image).convert("RGB")
-        # A soft, enlarged background and framed character still give the user a
-        # deterministic 2.5D camera plate without pretending to perform AI animation.
-        bg = ImageOpsFit(source, (width, height), cover=True).filter(ImageFilter.GaussianBlur(24))
-        bg = ImageEnhance.Brightness(bg).enhance(.42)
+    background = Image.open(background_image).convert("RGB") if background_image else None
+    character = Image.open(reference_image).convert("RGB") if reference_image else None
+    if background:
+        # User-supplied environment artwork fills the shot; no generative image model is called.
+        bg = ImageOpsFit(background, (width, height), cover=True)
+        bg = ImageEnhance.Brightness(bg).enhance(.62)
         base.alpha_composite(bg.convert("RGBA"))
-        portrait_h = int(height * .72)
-        portrait_w = int(width * .60)
-        portrait = ImageOpsFit(source, (portrait_w, portrait_h), cover=True)
+    elif character:
+        bg = ImageOpsFit(character, (width, height), cover=True).filter(ImageFilter.GaussianBlur(28))
+        bg = ImageEnhance.Brightness(bg).enhance(.48)
+        base.alpha_composite(bg.convert("RGBA"))
+    if character:
+        # The character remains a 2D reference plate; this is an animatic, not facial/body rigging.
+        portrait_h = int(height * (.67 if shot.get("shot_type") == "establishing" else .74))
+        portrait_w = int(width * (.42 if shot.get("shot_type") == "establishing" else .54))
+        portrait = ImageOpsFit(character, (portrait_w, portrait_h), cover=True)
         portrait = ImageEnhance.Contrast(portrait).enhance(1.08)
-        px = (width - portrait_w) // 2
-        py = int(height * .12)
-        frame = Image.new("RGBA", (portrait_w + 10, portrait_h + 10), (5, 6, 10, 180))
-        frame.alpha_composite(portrait.convert("RGBA"), (5, 5))
-        base.alpha_composite(frame, (px - 5, py - 5))
+        px = int(width * (.54 if shot.get("shot_type") == "establishing" else .23))
+        px = min(max(18, px), width - portrait_w - 18)
+        py = int(height * .15)
+        frame = Image.new("RGBA", (portrait_w + 12, portrait_h + 12), (5, 6, 10, 205))
+        frame.alpha_composite(portrait.convert("RGBA"), (6, 6))
+        base.alpha_composite(frame, (px - 6, py - 6))
+    if background or character:
         draw = ImageDraw.Draw(base, "RGBA")
-        draw.rectangle((0, height * .82, width, height), fill=(0, 0, 0, 190))
+        draw.rectangle((0, height * .80, width, height), fill=(0, 0, 0, 190))
 
     # Keep the scene heading above any optional photographic reference plate.
     draw = ImageDraw.Draw(base, "RGBA")
@@ -181,11 +190,15 @@ def render_conventional_shot(
     duration_seconds: int,
     destination: str | Path,
     reference_image: str | None = None,
+    background_image: str | None = None,
 ) -> Path:
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     still = destination.with_suffix(".jpg")
-    make_cinematic_plate(scene, shot, visual_style, orientation, reference_image, still)
+    make_cinematic_plate(
+        scene, shot, visual_style, orientation, reference_image, still,
+        background_image=background_image,
+    )
     width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
     frames = duration_seconds * 24
     # Deterministic slow camera push with a slight horizontal drift.
