@@ -594,6 +594,15 @@ def release_shot_lease(job_id: str, scene_id: str, shot_id: str, worker_id: str)
         "updated_at": now(),
     })
 
-def list_active_productions() -> list[dict[str, Any]]:
-    values = [doc.to_dict() for doc in client().collection(_JOBS).stream()]
-    return [item for item in values if item.get("job_type") == "movie_production" and item.get("status") in {"queued", "processing"}]
+def list_active_productions(engine: str | None = None) -> list[dict[str, Any]]:
+    # Query the two active statuses using a single-field index. Do not read every
+    # historical or completed movie job during the periodic worker recovery scan.
+    collection = client().collection(_JOBS)
+    values: list[dict[str, Any]] = []
+    for status in ("queued", "processing"):
+        values.extend(doc.to_dict() for doc in collection.where("status", "==", status).stream())
+    return [
+        item for item in values
+        if item.get("job_type") == "movie_production"
+        and (engine is None or item.get("engine") == engine)
+    ]
