@@ -132,13 +132,18 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
     output = tmp_path / "dual-track.mp4"
     subtitles = tmp_path / "captions.srt"
     subtitles.write_text("1\\n00:00:00,000 --> 00:00:00,800\\nSample caption\\n", encoding="utf-8")
+    bus = make_wav(tmp_path / "bus.wav", seconds=1.0, frequency=330)
     subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
          "color=c=black:s=320x180:r=24", "-t", "1", "-an", "-c:v", "libx264",
          "-pix_fmt", "yuv420p", str(video)],
         check=True, capture_output=True,
     )
-    render_spatial_audio_mix([], 1.0, surround, stereo, tmp_path / "work")
+    render_spatial_audio_mix(
+        [{"source_path": str(bus), "mode": "point", "from_azimuth": -90,
+          "to_azimuth": 90, "gain_db": -3}],
+        1.0, surround, stereo, tmp_path / "work",
+    )
     subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(video),
          "-i", str(surround), "-i", str(stereo), "-i", str(subtitles),
@@ -162,3 +167,18 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
         ("ac3", 6, 640000), ("ac3", 2, 224000)
     ]
     assert all(track["sample_rate"] == "48000" for track in tracks)
+    decoded = tmp_path / "decoded-51.f32"
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(output),
+         "-map", "0:a:0", "-ar", "48000", "-ac", "6", "-f", "f32le", str(decoded)],
+        check=True, capture_output=True,
+    )
+    samples = np.fromfile(decoded, dtype="<f4").reshape(-1, 6)
+    start = samples[:SAMPLE_RATE // 10]
+    end = samples[-SAMPLE_RATE // 10:]
+    start_left = np.sqrt(np.mean(start[:, 0] ** 2 + start[:, 4] ** 2))
+    start_right = np.sqrt(np.mean(start[:, 1] ** 2 + start[:, 5] ** 2))
+    end_left = np.sqrt(np.mean(end[:, 0] ** 2 + end[:, 4] ** 2))
+    end_right = np.sqrt(np.mean(end[:, 1] ** 2 + end[:, 5] ** 2))
+    assert start_left > start_right * 4
+    assert end_right > end_left * 4
