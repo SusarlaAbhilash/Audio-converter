@@ -355,6 +355,7 @@ def complete_shot(
         "scenes_completed": completed_scenes,
         "elapsed_seconds": int(elapsed),
         "remaining_seconds": remaining,
+        "eta_updated_at": _now(),
         "estimated_total_seconds": int(elapsed + remaining),
         "stage_detail": f"Completed {completed_count} of {len(all_shots)} shots.",
     })
