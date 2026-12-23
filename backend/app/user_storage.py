@@ -263,7 +263,8 @@ def upload_media(
     try:
         file_obj.seek(0)
         media_blob.upload_from_file(file_obj, rewind=True, size=size, content_type=content_type, timeout=1800)
-        if script_object:
+        use_db = project_database.enabled()
+        if script_object and not use_db:
             bucket.blob(script_object).upload_from_string(script_text, content_type="text/plain; charset=utf-8")
         record = {
             "asset_id": asset_id,
@@ -276,22 +277,33 @@ def upload_media(
             "size_bytes": size,
             "object_name": object_name,
             "gs_uri": f"gs://{bucket.name}/{object_name}",
-            "script_object": script_object,
-            "has_script": bool(script_object),
+            "script_object": script_object if not use_db else None,
+            "script_text": script_text if use_db else "",
+            "has_script": bool(script_text),
             "created_at": now,
             "updated_at": now,
             "metadata": metadata or {},
         }
-        _media_manifest(uid, project_id, asset_id).upload_from_string(
-            json.dumps(record, ensure_ascii=False),
-            content_type="application/json",
-            if_generation_match=0,
-        )
+        if use_db:
+            project_database.record_asset_usage(uid, project_id, size)
+            project_database.create_media(uid, project_id, record)
+        else:
+            _media_manifest(uid, project_id, asset_id).upload_from_string(
+                json.dumps(record, ensure_ascii=False),
+                content_type="application/json",
+                if_generation_match=0,
+            )
         update_project(uid, project_id, {"name": project.get("name", "My Studio")})
         return record
     except Exception as exc:
         try:
             media_blob.delete()
+        except Exception:
+            pass
+        try:
+            if project_database.enabled():
+                project_database.delete_media(uid, project_id, asset_id)
+                project_database.record_asset_usage(uid, project_id, -int(size))
         except Exception:
             pass
         raise UserStorageError(f"Could not save media to the project library: {exc}") from exc
@@ -479,8 +491,11 @@ def save_character_reference(
         "created_at": _now(),
         "updated_at": _now(),
     }
-    blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
-    blob.upload_from_string(json.dumps(character, ensure_ascii=False), content_type="application/json")
+    if project_database.enabled():
+        project_database.save_character(uid, project_id, character)
+    else:
+        blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
+        blob.upload_from_string(json.dumps(character, ensure_ascii=False), content_type="application/json")
     return character
 
 
@@ -495,8 +510,11 @@ def save_generated_character(uid: str, project_id: str, canonical: dict[str, Any
         "asset_source": "generate",
         "updated_at": _now(),
     }
-    blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
-    blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
+    if project_database.enabled():
+        project_database.save_character(uid, project_id, document)
+    else:
+        blob = _bucket().blob(f"{_project_root(uid, project_id)}/characters/{character_id}/character.json")
+        blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
     return document
 
 
@@ -517,6 +535,16 @@ def list_characters(uid: str, project_id: str) -> list[dict[str, Any]]:
 
 
 def get_character(uid: str, project_id: str, character_id: str) -> dict[str, Any]:
+    if project_database.enabled():
+        try:
+            document = project_database.get_character(uid, project_id, character_id)
+            if not document or document.get("user_id") != _segment(uid, "user ID"):
+                raise UserStorageError("Character was not found.")
+            return document
+        except UserStorageError:
+            raise
+        except Exception as exc:
+            raise UserStorageError(f"Could not read character: {exc}") from exc
     key = f"{_project_root(uid, project_id)}/characters/{_segment(character_id, 'character ID')}/character.json"
     try:
         blob = _bucket().blob(key)
