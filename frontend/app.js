@@ -15,6 +15,25 @@ const sample = [
   "KARTHIK: Then tell me the truth."
 ].join("\n");
 
+
+function uploadToCloudStorage(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url, true);
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    });
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error("Cloud Storage upload failed (" + xhr.status + "): " + (xhr.responseText || "Upload not accepted.")));
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading directly to Cloud Storage."));
+    xhr.onabort = () => reject(new Error("Cloud Storage upload was cancelled."));
+    xhr.send(file);
+  });
+}
+
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
   if (window.SVAuth?.currentUser) {
@@ -469,14 +488,31 @@ async function pollVideoJob(jobId) {
 }
 async function uploadMedia(event,type) {
   const file=event.target.files?.[0];if(!file)return;
-  const form=new FormData();form.append("file",file);form.append("media_type",type);form.append("title",file.name);
-  if(type==="audio")form.append("script_text",$("audioScriptAttachment").value);
+  const scriptText=type==="audio"?$("audioScriptAttachment").value:"";
   const sid=type==="audio"?"audioUploadStatus":"videoUploadStatus";
-  status(sid,"Uploading to your private cloud library…");event.target.disabled=true;
+  status(sid,"Preparing a secure direct upload to Cloud Storage…");event.target.disabled=true;
   try{
-    await api("/api/projects/"+encodeURIComponent(projectId())+"/media",{method:"POST",body:form});
-    event.target.value="";if(type==="audio")$("audioScriptAttachment").value="";
-    status(sid,"Saved to your "+type+" library.");await loadLibrary(type);await loadCounters();
+    const session=await api("/api/projects/"+encodeURIComponent(projectId())+"/media/upload-session",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        filename:file.name,
+        content_type:file.type||"application/octet-stream",
+        size_bytes:file.size,
+        media_type:type,
+        title:file.name,
+        script_text:scriptText
+      })
+    });
+    await uploadToCloudStorage(session.upload_url,file,(fraction)=>{
+      status(sid,"Uploading directly to Cloud Storage · "+Math.round(fraction*100)+"%");
+    });
+    status(sid,"Upload complete. Saving the media record to your project…");
+    await api("/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(session.asset_id)+"/complete-upload",{method:"POST"});
+    event.target.value="";
+    if(type==="audio")$("audioScriptAttachment").value="";
+    status(sid,"Saved to your "+type+" library on the server.");
+    await loadLibrary(type);await loadCounters();
   }catch(e){status(sid,e.message,true);}finally{event.target.disabled=false;}
 }
 async function loadLibrary(type) {
