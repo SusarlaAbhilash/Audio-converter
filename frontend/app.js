@@ -148,7 +148,7 @@ async function openProject(id) {
     if (input.value.trim()) await parseScript(false);
   } catch (e) { status("projectSaveStatus", e.message, true); }
 }
-$("projectSelect").addEventListener("change", (e) => openProject(e.target.value));
+$("projectSelect").addEventListener("change", async (e) => { await saveProject(); await openProject(e.target.value); });
 $("newProjectBtn").addEventListener("click", async () => {
   const name = $("newProjectName").value.trim();
   if (!name) return showToast("Enter a project name.", true);
