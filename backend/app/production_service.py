@@ -1,0 +1,397 @@
+"""Durable long-form movie production orchestration.
+
+Each scene/shot is a separate Firestore checkpoint and Pub/Sub work item. Browser
+sessions are never involved in job execution; workers continue while users log out.
+"""
+from __future__ import annotations
+
+import os
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from . import project_database, user_storage
+from .media_jobs import MediaJobError
+from .storyboard import StoryboardError, build_storyboard
+
+
+class ProductionError(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _seconds_since(value: str | None) -> float:
+    if not value:
+        return 0.0
+    try:
+        return max(0.0, (datetime.now(timezone.utc) - datetime.fromisoformat(value)).total_seconds())
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _publisher():
+    from google.cloud import pubsub_v1
+    return pubsub_v1.PublisherClient()
+
+
+def _publish_event(event: dict[str, Any]) -> None:
+    project_id = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID")
+    topic = os.environ.get("STUDIOVOICE_MEDIA_TOPIC", "studiovoice-media-jobs")
+    if not project_id:
+        raise ProductionError("GOOGLE_CLOUD_PROJECT is not configured.")
+    publisher = _publisher()
+    publisher.publish(
+        publisher.topic_path(project_id, topic),
+        __import__("json").dumps(event, ensure_ascii=False).encode("utf-8"),
+        job_id=str(event["job_id"]),
+    ).result(timeout=30)
+
+
+def submit_production(
+    *,
+    owner_uid: str,
+    project_id: str,
+    script: str,
+    engine: str,
+    visual_style: str,
+    shot_duration: int = 8,
+    orientation: str = "landscape",
+    audio_asset_id: str | None = None,
+    character_id: str | None = None,
+) -> dict[str, Any]:
+    if not project_database.enabled():
+        raise ProductionError("Set STUDIOVOICE_DATABASE_BACKEND=firestore before starting production jobs.")
+    if engine not in {"conventional", "ai"}:
+        raise ProductionError("Choose Conventional Cinema or AI Cinema.")
+    if visual_style not in {"realistic", "3d", "2d"}:
+        raise ProductionError("Visual style must be realistic, 3D or 2D.")
+    if shot_duration not in {5, 8, 10}:
+        raise ProductionError("Choose a 5, 8 or 10 second shot duration.")
+    if orientation not in {"landscape", "portrait"}:
+        raise ProductionError("Choose landscape or portrait output.")
+    if not script.strip():
+        raise ProductionError("Provide a screenplay before starting a movie production.")
+    if len(script) > 500_000:
+        raise ProductionError("Screenplay exceeds the 500,000-character limit.")
+
+    project = user_storage.ensure_project(owner_uid, project_id)
+    project_id = project["project_id"]
+    audio_uri = None
+    if audio_asset_id:
+        audio = user_storage.get_media(owner_uid, project_id, audio_asset_id)
+        if audio.get("media_type") != "audio":
+            raise ProductionError("The selected soundtrack must be an audio-library item.")
+        audio_uri = audio["gs_uri"]
+    if character_id:
+        character = user_storage.get_character(owner_uid, project_id, character_id)
+        if engine == "conventional" and character.get("asset_source") != "upload":
+            raise ProductionError("Conventional Cinema uses uploaded character artwork/models, not AI-generated character designs.")
+        if character.get("visual_style") != visual_style:
+            raise ProductionError("The selected character uses a different visual style.")
+
+    storyboard = build_storyboard(
+        script,
+        shot_duration=shot_duration,
+        max_shots=int(os.environ.get("STUDIOVOICE_MAX_SHOTS", "1200")),
+    )
+    job_id = uuid.uuid4().hex
+    now = _now()
+    default_shot_seconds = (
+        float(os.environ.get("STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE", "240"))
+        if engine == "ai"
+        else float(os.environ.get("STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE", "45"))
+    )
+    assembly_estimate = max(60.0, storyboard["shot_count"] * 1.5)
+    estimated_total = storyboard["shot_count"] * default_shot_seconds + assembly_estimate
+    document = {
+        "job_id": job_id,
+        "job_type": "movie_production",
+        "owner_uid": owner_uid,
+        "project_id": project_id,
+        "engine": engine,
+        "visual_style": visual_style,
+        "status": "queued",
+        "progress": 0,
+        "current_stage": "queued",
+        "stage_detail": "Waiting for a production worker.",
+        "created_at": now,
+        "updated_at": now,
+        "scenes_total": storyboard["scene_count"],
+        "scenes_completed": 0,
+        "shots_total": storyboard["shot_count"],
+        "shots_completed": 0,
+        "estimated_total_seconds": int(estimated_total),
+        "elapsed_seconds": 0,
+        "remaining_seconds": int(estimated_total),
+        "shot_duration_seconds": shot_duration,
+        "orientation": orientation,
+        "audio_asset_id": audio_asset_id,
+        "audio_uri": audio_uri,
+        "character_id": character_id,
+        "storyboard_summary": {
+            "scene_count": storyboard["scene_count"],
+            "shot_count": storyboard["shot_count"],
+            "dialogue_count": storyboard["dialogue_count"],
+            "narration_count": storyboard["narration_count"],
+        },
+        "assets": [],
+        "error": None,
+        "cancel_requested": False,
+    }
+    try:
+        user_storage.update_project(owner_uid, project_id, {"script": script})
+        project_database.create_job(document)
+        for scene in storyboard["scenes"]:
+            scene_document = {
+                "scene_id": scene["scene_id"],
+                "scene_index": scene["scene_index"],
+                "heading": scene["heading"],
+                "scene_text": scene["scene_text"],
+                "shot_count": scene["shot_count"],
+                "status": "queued",
+                "created_at": now,
+                "updated_at": now,
+            }
+            project_database.create_scene(job_id, scene_document)
+            for shot in scene["shots"]:
+                shot_document = {
+                    **shot,
+                    "scene_id": scene["scene_id"],
+                    "scene_index": scene["scene_index"],
+                    "status": "queued",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                project_database.create_shot(job_id, scene["scene_id"], shot_document)
+        _publish_event({
+            "job_id": job_id,
+            "job_type": "production_shot",
+            "engine": engine,
+            "scene_id": storyboard["scenes"][0]["scene_id"],
+            "shot_id": storyboard["scenes"][0]["shots"][0]["shot_id"],
+        })
+        project_database.update_job(job_id, {
+            "queue_published_at": _now(),
+            "stage_detail": "Storyboard saved. First shot queued.",
+        })
+    except Exception as exc:
+        try:
+            project_database.update_job(job_id, {
+                "status": "failed",
+                "current_stage": "failed",
+                "error": str(exc)[:2000],
+                "stage_detail": "Could not initialise the production queue.",
+            })
+        except Exception:
+            pass
+        raise ProductionError(f"Could not start movie production: {exc}") from exc
+    return document
+
+
+def get_production(job_id: str, owner_uid: str) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    scenes = project_database.list_scenes(job_id)
+    for scene in scenes:
+        scene["shots"] = project_database.list_shots(job_id, scene["scene_id"])
+    events = project_database.list_job_events(job_id, owner_uid)
+    return {"job": job, "scenes": scenes, "events": events}
+
+
+def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    if job.get("status") in {"completed", "failed", "cancelled"}:
+        raise ProductionError("This production is already finished.")
+    return project_database.update_job(job_id, {
+        "cancel_requested": True,
+        "stage_detail": "Cancellation requested. The current shot will finish safely.",
+    }, owner_uid=owner_uid)
+
+
+def _all_shots(job_id: str) -> list[dict[str, Any]]:
+    return project_database.list_all_shots(job_id)
+
+
+def advance_production(job_id: str) -> dict[str, Any]:
+    """Queue the next pending shot, or queue final assembly when all are complete."""
+    job = project_database.get_job(job_id)
+    if not job:
+        raise ProductionError("Production job was not found.")
+    if job.get("cancel_requested"):
+        project_database.update_job(job_id, {
+            "status": "cancelled",
+            "current_stage": "cancelled",
+            "progress": min(95, int(job.get("progress", 0))),
+            "stage_detail": "Production cancelled at a safe shot boundary.",
+            "remaining_seconds": 0,
+        })
+        return {"status": "cancelled"}
+    if job.get("status") in {"completed", "failed", "cancelled"}:
+        return {"status": job["status"]}
+
+    shots = _all_shots(job_id)
+    pending = next((shot for shot in shots if shot.get("status") != "completed"), None)
+    if pending:
+        scene_id = pending["scene_id"]
+        shot_id = pending["shot_id"]
+        project_database.update_job(job_id, {
+            "status": "processing",
+            "current_stage": "rendering",
+            "stage_detail": (
+                f"Scene {pending['scene_index']} of {job['scenes_total']} · "
+                f"Shot {pending['shot_index']} · {pending['shot_type'].replace('_', ' ')}"
+            ),
+        })
+        _publish_event({
+            "job_id": job_id,
+            "job_type": "production_shot",
+            "engine": job["engine"],
+            "scene_id": scene_id,
+            "shot_id": shot_id,
+        })
+        return {"status": "processing", "scene_id": scene_id, "shot_id": shot_id}
+
+    project_database.update_job(job_id, {
+        "status": "processing",
+        "current_stage": "assembling",
+        "progress": 96,
+        "stage_detail": "All shots are rendered. Assembling the final movie.",
+        "remaining_seconds": max(15, int(job.get("remaining_seconds", 60) * 0.25)),
+    })
+    _publish_event({
+        "job_id": job_id,
+        "job_type": "production_assemble",
+        "engine": job["engine"],
+    })
+    return {"status": "assembling"}
+
+
+def complete_shot(
+    job_id: str,
+    scene_id: str,
+    shot_id: str,
+    clip_uri: str,
+    render_seconds: float,
+    size_bytes: int,
+) -> dict[str, Any]:
+    job = project_database.get_job(job_id)
+    if not job:
+        raise ProductionError("Production job was not found.")
+    shot = next(
+        (s for s in project_database.list_shots(job_id, scene_id) if s["shot_id"] == shot_id),
+        None,
+    )
+    if not shot:
+        raise ProductionError("Production shot was not found.")
+    if shot.get("status") != "completed":
+        project_database.update_shot(job_id, scene_id, shot_id, {
+            "status": "completed",
+            "output_uri": clip_uri,
+            "render_seconds": round(max(0.0, render_seconds), 2),
+            "size_bytes": int(size_bytes),
+            "completed_at": _now(),
+        })
+    all_shots = _all_shots(job_id)
+    completed = [s for s in all_shots if s.get("status") == "completed"]
+    completed_count = len(completed)
+    scenes = project_database.list_scenes(job_id)
+    completed_scenes = 0
+    for scene in scenes:
+        scene_shots = project_database.list_shots(job_id, scene["scene_id"])
+        if scene_shots and all(s.get("status") == "completed" for s in scene_shots):
+            completed_scenes += 1
+            project_database.update_scene(job_id, scene["scene_id"], {"status": "completed"})
+        else:
+            project_database.update_scene(job_id, scene["scene_id"], {"status": "processing"})
+    elapsed = _seconds_since(job.get("started_at") or job.get("created_at"))
+    default_avg = float(
+        os.environ.get(
+            "STUDIOVOICE_AI_SECONDS_PER_SHOT_ESTIMATE" if job["engine"] == "ai"
+            else "STUDIOVOICE_CONVENTIONAL_SECONDS_PER_SHOT_ESTIMATE",
+            "240" if job["engine"] == "ai" else "45",
+        )
+    )
+    samples = [float(s.get("render_seconds", 0)) for s in completed if s.get("render_seconds")]
+    average = sum(samples) / len(samples) if samples else default_avg
+    remaining_shots = max(0, len(all_shots) - completed_count)
+    remaining = int(remaining_shots * average + max(15, remaining_shots * 1.5))
+    progress = 5 + int(85 * completed_count / max(1, len(all_shots)))
+    project_database.update_job(job_id, {
+        "status": "processing",
+        "current_stage": "rendering",
+        "progress": min(94, progress),
+        "shots_completed": completed_count,
+        "shots_total": len(all_shots),
+        "scenes_completed": completed_scenes,
+        "elapsed_seconds": int(elapsed),
+        "remaining_seconds": remaining,
+        "estimated_total_seconds": int(elapsed + remaining),
+        "stage_detail": f"Completed {completed_count} of {len(all_shots)} shots.",
+    })
+    return advance_production(job_id)
+
+
+def fail_production(job_id: str, message: str, retryable: bool = True) -> None:
+    job = project_database.get_job(job_id)
+    if not job:
+        return
+    if retryable and int(job.get("attempt", 0)) < int(os.environ.get("STUDIOVOICE_MAX_SHOT_RETRIES", "3")):
+        project_database.update_job(job_id, {
+            "status": "queued",
+            "current_stage": "retrying",
+            "attempt": int(job.get("attempt", 0)) + 1,
+            "stage_detail": "A worker error occurred. The pending shot will be retried.",
+            "last_error": message[-2000:],
+        })
+        advance_production(job_id)
+    else:
+        project_database.update_job(job_id, {
+            "status": "failed",
+            "current_stage": "failed",
+            "error": message[-4000:],
+            "stage_detail": "Production failed. Completed scene checkpoints are preserved.",
+        })
+
+
+def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, Any]:
+    job = project_database.get_job(job_id)
+    if not job:
+        raise ProductionError("Production job was not found.")
+    elapsed = _seconds_since(job.get("created_at"))
+    project_database.update_job(job_id, {
+        "status": "completed",
+        "current_stage": "completed",
+        "progress": 100,
+        "elapsed_seconds": int(elapsed),
+        "remaining_seconds": 0,
+        "shots_completed": job.get("shots_total", 0),
+        "scenes_completed": job.get("scenes_total", 0),
+        "output_asset_id": media_record["asset_id"],
+        "assets": [{
+            "asset_id": media_record["asset_id"],
+            "project_id": media_record["project_id"],
+            "media_type": "video",
+            "title": media_record["title"],
+            "size_bytes": media_record["size_bytes"],
+            "gs_uri": media_record["gs_uri"],
+        }],
+        "stage_detail": "Movie completed and saved in the Video Library.",
+        "completed_at": _now(),
+    })
+    return project_database.get_job(job_id)
+
+
+def save_scene_clip(job_id: str, scene_id: str, shot_id: str, local_path: str, bucket) -> dict[str, Any]:
+    name = (
+        f"studiovoice-tmp/productions/{job_id}/{scene_id}/{shot_id}.mp4"
+    )
+    blob = bucket.blob(name)
+    blob.upload_from_filename(local_path, content_type="video/mp4")
+    return {"uri": f"gs://{bucket.name}/{name}", "size_bytes": int(blob.size or 0)}
