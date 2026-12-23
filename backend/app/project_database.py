@@ -267,7 +267,11 @@ def list_job_events(job_id: str, owner_uid: str) -> list[dict[str, Any]]:
     job = get_job(job_id, owner_uid)
     if not job:
         return []
-    return [doc.to_dict() for doc in job_ref(job_id).collection("events").order_by("created_at").stream()]
+    from google.cloud.firestore_v1 import Query
+    query = job_ref(job_id).collection("events").order_by(
+        "created_at", direction=Query.DESCENDING
+    ).limit(25)
+    return list(reversed([doc.to_dict() for doc in query.stream()]))
 
 
 def create_scene(job_id: str, scene: dict[str, Any]) -> None:
