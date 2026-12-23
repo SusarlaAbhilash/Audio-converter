@@ -19,7 +19,7 @@ def test_submit_production_persists_scenes_and_shots_before_queueing(monkeypatch
     monkeypatch.setattr(project_database, "update_job", lambda job_id, values: jobs[job_id].update(values) or jobs[job_id])
     monkeypatch.setattr(production_service, "_publish_event", lambda event: events.append(event))
 
-    script = "INT. CONTROL ROOM - NIGHT\\n\\nKARTHIK\\nThe signal is back.\\n\\nNILA\\nDo not touch the receiver."
+    script = "INT. CONTROL ROOM - NIGHT\n\nKARTHIK\nThe signal is back.\n\nNILA\nDo not touch the receiver."
     job = production_service.submit_production(
         owner_uid="firebase-user", project_id="project-one", script=script,
         engine="conventional", visual_style="realistic", shot_duration=8,
@@ -49,7 +49,7 @@ def test_ai_production_and_conventional_production_are_independent_modes(monkeyp
     monkeypatch.setattr(production_service, "_publish_event", lambda event: None)
     job = production_service.submit_production(
         owner_uid="firebase-user", project_id="project-two",
-        script="INT. ROOM - NIGHT\\n\\nA warning light flashes.",
+        script="INT. ROOM - NIGHT\n\nA warning light flashes.",
         engine="ai", visual_style="3d", shot_duration=5, orientation="portrait",
     )
     assert job["engine"] == "ai"
