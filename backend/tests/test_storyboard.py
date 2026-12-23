@@ -32,13 +32,13 @@ Rain sweeps across the empty shoreline.
 
 
 def test_storyboard_rejects_unbounded_shot_explosion():
-    script = "INT. ROOM - NIGHT\\n\\n" + "KARTHIK\\n" + ("word " * 300)
+    script = "INT. ROOM - NIGHT\n\n" + "KARTHIK\n" + ("word " * 300)
     with pytest.raises(StoryboardError, match="more than 1 shots"):
         build_storyboard(script, shot_duration=5, max_shots=1)
 
 
 def test_storyboard_supports_telugu_script_text():
-    script = "EXT. COAST - NIGHT\\n\\nకార్తిక్\\nసిగ్నల్ తిరిగి వస్తోంది.\\n"
+    script = "EXT. COAST - NIGHT\n\nకార్తిక్\nసిగ్నల్ తిరిగి వస్తోంది.\n"
     result = build_storyboard(script)
     assert result["scene_count"] == 1
     assert any("సిగ్నల్" in shot["dialogue_text"] for shot in result["scenes"][0]["shots"])
