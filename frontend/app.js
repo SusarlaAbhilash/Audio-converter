@@ -40,7 +40,6 @@ function uploadToCloudStorage(url, file, contentType, onProgress) {
 
   async function currentOffset() {
     const result = await request("PUT", new Blob([]), {
-      "Content-Length": "0",
       "Content-Range": "bytes */" + total
     });
     if (result.complete) return total;
