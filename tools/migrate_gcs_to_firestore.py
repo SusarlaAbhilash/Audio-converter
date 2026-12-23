@@ -93,6 +93,11 @@ def migrate_user(uid: str) -> dict[str, int]:
                 try:
                     record = json.loads(blob.download_as_text())
                     record["user_id"] = uid
+                    character_id = str(record.get("character_id") or blob.name.split("/characters/", 1)[1].split("/", 1)[0])
+                    if project_database.get_character(uid, project_id, character_id):
+                        skipped += 1
+                        continue
+                    record["character_id"] = character_id
                     project_database.save_character(uid, project_id, record)
                     characters += 1
                 except Exception as exc:
