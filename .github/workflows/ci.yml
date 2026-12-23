@@ -32,3 +32,9 @@ jobs:
         run: python tools/smoke_test_conventional_3d.py
       - run: node --check frontend/app.js
       - run: bash -n start-model.sh deploy/gcp/bootstrap.sh
+      - name: Set up Docker Buildx for AI Cinema image validation
+        if: matrix.python-version == '3.12'
+        uses: docker/setup-buildx-action@v3
+      - name: Validate AI Cinema GPU worker Dockerfile
+        if: matrix.python-version == '3.12'
+        run: docker buildx build --check --file workers/gpu/video.Dockerfile .
