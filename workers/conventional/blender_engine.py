@@ -123,6 +123,8 @@ def render_conventional_3d_shot(
             "--factory-startup",
             "--threads",
             str(max(1, min(32, int(os.environ.get("STUDIOVOICE_BLENDER_THREADS", str(os.cpu_count() or 2)))))),
+            "--python-exit-code",
+            "1",
             "--python",
             str(script),
         ]
