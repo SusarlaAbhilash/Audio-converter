@@ -92,3 +92,100 @@ def test_shot_retry_limit_fails_job_without_deleting_completed_shots(monkeypatch
     assert job["status"] == "failed"
     assert "retry limit" in job["stage_detail"]
     assert requeued == []
+
+
+def test_advance_production_uses_scene_pointer_without_scanning_all_shots(monkeypatch):
+    job = {
+        "job_id": "job-pointer",
+        "job_type": "movie_production",
+        "engine": "conventional",
+        "status": "processing",
+        "cancel_requested": False,
+        "shots_total": 3,
+        "shots_completed": 1,
+        "scenes_total": 1,
+        "progress": 30,
+    }
+    scene = {
+        "scene_id": "scene-0001",
+        "scene_index": 1,
+        "shot_count": 3,
+        "next_shot_index": 2,
+    }
+    pending = {
+        "shot_id": "scene-0001-shot-0002",
+        "scene_index": 1,
+        "shot_index": 2,
+        "shot_type": "dialogue_closeup",
+        "status": "queued",
+    }
+    events = []
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: job)
+    monkeypatch.setattr(project_database, "list_scenes", lambda job_id: [scene])
+    monkeypatch.setattr(project_database, "get_shot", lambda *args: pending)
+    monkeypatch.setattr(
+        project_database,
+        "list_shots",
+        lambda *args: (_ for _ in ()).throw(AssertionError("advance must not scan shot documents")),
+    )
+    monkeypatch.setattr(project_database, "update_job", lambda job_id, values: job.update(values) or job)
+    monkeypatch.setattr(production_service, "_publish_event", lambda event: events.append(event))
+
+    result = production_service.advance_production("job-pointer")
+
+    assert result == {
+        "status": "processing",
+        "scene_id": "scene-0001",
+        "shot_id": "scene-0001-shot-0002",
+    }
+    assert events == [{
+        "job_id": "job-pointer",
+        "job_type": "production_shot",
+        "engine": "conventional",
+        "scene_id": "scene-0001",
+        "shot_id": "scene-0001-shot-0002",
+    }]
+
+
+def test_complete_shot_commits_atomic_checkpoint_and_advances_once(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: {
+        "job_id": job_id, "status": "processing"
+    })
+    def fake_checkpoint(job_id, scene_id, shot_id, clip_uri, render_seconds, size_bytes):
+        captured.update({
+            "job_id": job_id, "scene_id": scene_id, "shot_id": shot_id,
+            "clip_uri": clip_uri, "render_seconds": render_seconds, "size_bytes": size_bytes,
+        })
+        return {"newly_completed": True, "job": {"shots_completed": 1}}
+    monkeypatch.setattr(project_database, "complete_shot_checkpoint", fake_checkpoint)
+    monkeypatch.setattr(production_service, "advance_production", lambda job_id: {"status": "processing"})
+
+    result = production_service.complete_shot(
+        "job-complete", "scene-0001", "scene-0001-shot-0001",
+        "gs://bucket/studiovoice-tmp/productions/job-complete/scene-0001/shot.mp4",
+        37.5, 1048576,
+    )
+
+    assert result == {"status": "processing"}
+    assert captured["shot_id"] == "scene-0001-shot-0001"
+    assert captured["render_seconds"] == 37.5
+    assert captured["size_bytes"] == 1048576
+
+
+def test_duplicate_shot_completion_does_not_increment_again(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: {
+        "job_id": job_id, "status": "processing"
+    })
+    monkeypatch.setattr(project_database, "complete_shot_checkpoint", lambda *args: {
+        "newly_completed": False, "job": {"shots_completed": 1}
+    })
+    monkeypatch.setattr(production_service, "advance_production", lambda job_id: captured.setdefault("advanced", job_id) or {"status": "processing"})
+
+    production_service.complete_shot(
+        "job-duplicate", "scene-0001", "scene-0001-shot-0001",
+        "gs://bucket/clip.mp4", 37.5, 1048576,
+    )
+
+    assert captured["advanced"] == "job-duplicate"
