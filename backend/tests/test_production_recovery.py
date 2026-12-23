@@ -71,7 +71,7 @@ def test_stale_production_recovery_only_requeues_old_jobs(monkeypatch):
         {"job_id": "ai-job", "job_type": "movie_production", "engine": "ai", "status": "processing", "heartbeat_at": stale},
     ]
     recovered = []
-    monkeypatch.setattr(project_database, "list_active_productions", lambda: jobs)
+    monkeypatch.setattr(project_database, "list_active_productions", lambda engine=None: jobs)
     monkeypatch.setattr(production_service, "advance_production", lambda job_id: recovered.append(job_id))
 
     count = production_service.recover_stale_productions("conventional", stale_after_seconds=90)
