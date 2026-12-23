@@ -267,6 +267,12 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected codec or channel count.")
             if int(stream.get("sample_rate", 0)) != 48000:
                 raise RuntimeError(f"Final MP4 audio track {index + 1} is not 48 kHz.")
+            expected_layout = "5.1(side)" if channels == 6 else "stereo"
+            if stream.get("channel_layout") != expected_layout:
+                raise RuntimeError(
+                    f"Final MP4 audio track {index + 1} has channel layout "
+                    f"{stream.get('channel_layout')!r}; expected {expected_layout!r}."
+                )
             actual_bitrate = int(stream.get("bit_rate", 0) or 0)
             if actual_bitrate and abs(actual_bitrate - bitrate) > 1000:
                 raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected bitrate.")
