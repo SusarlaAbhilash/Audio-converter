@@ -473,3 +473,17 @@ def stream_gcs_uri(uid: str, uri: str) -> tuple[Iterator[bytes], dict[str, Any]]
         raise
     except Exception as exc:
         raise UserStorageError(f"Could not stream private media: {exc}") from exc
+
+
+def find_media(uid: str, asset_id: str) -> tuple[str, dict[str, Any]]:
+    """Find one media item only within the signed-in user's project manifests."""
+    _segment(asset_id, "media ID")
+    for project in list_projects(uid):
+        try:
+            record = get_media(uid, project["project_id"], asset_id)
+            return project["project_id"], record
+        except UserStorageError as exc:
+            if "not found" in str(exc).lower():
+                continue
+            raise
+    raise UserStorageError("Media item was not found.")
