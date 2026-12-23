@@ -294,6 +294,8 @@ def upload_media(
                 if_generation_match=0,
             )
         update_project(uid, project_id, {"name": project.get("name", "My Studio")})
+        if use_db:
+            record.pop("script_text", None)
         return record
     except Exception as exc:
         try:
@@ -792,6 +794,7 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
             project_database.record_asset_usage(uid, project_id, int(record["size_bytes"]))
             project_database.create_media(uid, project_id, record)
             project_database.delete_upload_session(uid, project_id, asset_id)
+            record.pop("script_text", None)
         else:
             _media_manifest(uid, project_id, asset_id).upload_from_string(
                 json.dumps(record, ensure_ascii=False),
