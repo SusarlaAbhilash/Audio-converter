@@ -278,10 +278,10 @@ def write_split_stereo_wav(path: Path, seconds: float = 1.0) -> Path:
 
 
 def read_51_rms(path: Path) -> np.ndarray:
-    with wave.open(str(path), "rb") as rendered:
-        assert rendered.getnchannels() == 6
-        samples = np.frombuffer(rendered.readframes(rendered.getnframes()), dtype="<i2")
-    samples = samples.reshape(-1, 6).astype(np.float32)
+    # FFmpeg WAV output may use WAVE_FORMAT_EXTENSIBLE (65534), which the
+    # Python 3.11 wave reader does not support. Decode through FFmpeg so the
+    # same channel-level assertions run on Python 3.11 and 3.12.
+    samples = read_float_audio(path, 6)
     return np.sqrt(np.mean(samples ** 2, axis=0))
 
 
