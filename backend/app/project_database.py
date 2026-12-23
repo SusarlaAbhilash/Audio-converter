@@ -314,6 +314,8 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
         "scenes_total", "scenes_completed", "shots_total", "shots_completed",
         "heartbeat_at", "eta_updated_at", "attempt", "cancel_requested", "output_asset_id",
         "engine", "storyboard", "last_error", "queue_published_at",
+        "lease_owner", "lease_expires_at", "attempt_count",
+        "cancel_requested_at", "cancel_requested_by_user",
     }
     unknown = set(values) - allowed
     if unknown:
@@ -561,12 +563,16 @@ def add_shot_usage(job_id: str, delta_bytes: int) -> None:
         pass
 
 
-def list_jobs(owner_uid: str, project_id: str | None = None) -> list[dict[str, Any]]:
+def list_jobs(
+    owner_uid: str,
+    project_id: str | None = None,
+    job_type: str = "movie_production",
+) -> list[dict[str, Any]]:
     query = client().collection(_JOBS).where("owner_uid", "==", _uid(owner_uid))
     values = [doc.to_dict() for doc in query.stream()]
     values = [
         item for item in values
-        if item.get("job_type") == "movie_production"
+        if item.get("job_type") == job_type
         and (project_id is None or item.get("project_id") == _id(project_id, "project ID"))
     ]
     return sorted(values, key=lambda item: item.get("created_at", ""), reverse=True)
@@ -664,6 +670,101 @@ def list_active_productions(engine: str | None = None) -> list[dict[str, Any]]:
         if item.get("job_type") == "movie_production"
         and (engine is None or item.get("engine") == engine)
     ]
+
+
+def list_active_jobs(job_type: str) -> list[dict[str, Any]]:
+    """Return active durable tasks of one type for worker recovery scans."""
+    collection = client().collection(_JOBS)
+    values: list[dict[str, Any]] = []
+    for status in ("queued", "processing"):
+        values.extend(doc.to_dict() for doc in collection.where("status", "==", status).stream())
+    return [item for item in values if item.get("job_type") == job_type]
+
+
+def claim_audio_render_job(job_id: str, worker_id: str, lease_seconds: int = 180) -> str:
+    """Transactionally claim an Audio Studio render and reject duplicate deliveries."""
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            raise DatabaseError("Audio render job was not found.")
+        document = snapshot.to_dict() or {}
+        if document.get("job_type") != "audio_render":
+            raise DatabaseError("Job is not an Audio Studio render.")
+        if document.get("status") in {"completed", "failed", "cancelled"}:
+            return document.get("status")
+        if document.get("cancel_requested"):
+            return "cancelled"
+        expires_at = document.get("lease_expires_at")
+        if document.get("status") == "processing" and expires_at:
+            try:
+                if datetime.fromisoformat(expires_at) > current_time and document.get("lease_owner") != worker_id:
+                    return "busy"
+            except (TypeError, ValueError):
+                pass
+        attempts = int(document.get("attempt_count", 0)) + 1
+        transaction.update(ref, {
+            "status": "processing",
+            "current_stage": "rendering",
+            "stage_detail": "Private Audio Studio worker is synthesizing the screenplay.",
+            "lease_owner": worker_id,
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "attempt_count": attempts,
+            "started_at": document.get("started_at") or current_time.isoformat(),
+            "heartbeat_at": current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return "claimed"
+
+    return apply(db.transaction())
+
+
+def renew_audio_render_lease(job_id: str, worker_id: str, lease_seconds: int = 180) -> bool:
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        document = snapshot.to_dict() or {}
+        if document.get("job_type") != "audio_render" or document.get("status") != "processing":
+            return False
+        if document.get("lease_owner") != worker_id:
+            return False
+        transaction.update(ref, {
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "heartbeat_at": current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return True
+
+    return apply(db.transaction())
+
+
+def release_audio_render_lease(job_id: str, worker_id: str | None = None) -> None:
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return
+    document = snapshot.to_dict() or {}
+    if document.get("job_type") != "audio_render":
+        return
+    if worker_id and document.get("lease_owner") != worker_id:
+        return
+    ref.update({
+        "lease_owner": None,
+        "lease_expires_at": None,
+        "updated_at": now(),
+    })
 
 
 def claim_assembly(job_id: str, worker_id: str, lease_seconds: int = 3600) -> str:
