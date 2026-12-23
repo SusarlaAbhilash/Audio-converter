@@ -144,7 +144,7 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
           "to_azimuth": 90, "gain_db": -3}],
         1.0, surround, stereo, tmp_path / "work",
     )
-    subprocess.run(
+    mux_result = subprocess.run(
         ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(video),
          "-i", str(surround), "-i", str(stereo), "-i", str(subtitles),
          "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-map", "3:s:0",
@@ -154,8 +154,9 @@ def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path:
          "-c:a:1", "ac3", "-b:a:1", "224k", "-ar:a:1", "48000", "-ac:a:1", "2",
          "-tag:a:1", "ac-3", "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
          "-disposition:a:1", "0", "-movflags", "+faststart", str(output)],
-        check=True, capture_output=True,
+        capture_output=True, text=True,
     )
+    assert mux_result.returncode == 0, mux_result.stderr
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
          "stream=codec_name,channels,sample_rate,bit_rate", "-of", "json", str(output)],
