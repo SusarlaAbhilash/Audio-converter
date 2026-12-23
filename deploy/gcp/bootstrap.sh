@@ -7,11 +7,14 @@ set -euo pipefail
 GCP_REGION="${GCP_REGION:-asia-south1}"
 API_SA_NAME="${STUDIOVOICE_API_SA:-studiovoice-api}"
 GPU_SA_NAME="${STUDIOVOICE_GPU_SA:-studiovoice-gpu}"
+SPEECH_SA_NAME="${STUDIOVOICE_SPEECH_SA:-studiovoice-speech}"
+REGISTRY_NAME="studiovoice"
 TOPIC="${STUDIOVOICE_MEDIA_TOPIC:-studiovoice-media-jobs}"
 SUBSCRIPTION="${STUDIOVOICE_MEDIA_SUBSCRIPTION:-studiovoice-media-worker}"
 
 API_SA="${API_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 GPU_SA="${GPU_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
+SPEECH_SA="${SPEECH_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 
 gcloud config set project "$GCP_PROJECT_ID"
 gcloud services enable \
@@ -23,6 +26,12 @@ gcloud services enable \
   cloudbuild.googleapis.com \
   secretmanager.googleapis.com \
   iam.googleapis.com
+
+if ! gcloud artifacts repositories describe "$REGISTRY_NAME" --location="$GCP_REGION" >/dev/null 2>&1; then
+  gcloud artifacts repositories create "$REGISTRY_NAME" \
+    --repository-format=docker --location="$GCP_REGION" \
+    --description="StudioVoice service images"
+fi
 
 if ! gcloud storage buckets describe "gs://$STUDIOVOICE_GCS_BUCKET" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://$STUDIOVOICE_GCS_BUCKET" \
@@ -40,7 +49,7 @@ if ! gcloud pubsub subscriptions describe "$SUBSCRIPTION" >/dev/null 2>&1; then
     --ack-deadline=600 --expiration-period=never
 fi
 
-for sa in "$API_SA_NAME" "$GPU_SA_NAME"; do
+for sa in "$API_SA_NAME" "$GPU_SA_NAME" "$SPEECH_SA_NAME"; do
   if ! gcloud iam service-accounts describe "${sa}@${GCP_PROJECT_ID}.iam.gserviceaccount.com" >/dev/null 2>&1; then
     gcloud iam service-accounts create "$sa" --display-name="StudioVoice $sa"
   fi
@@ -56,6 +65,13 @@ gcloud pubsub topics add-iam-policy-binding "$TOPIC" \
 gcloud pubsub subscriptions add-iam-policy-binding "$SUBSCRIPTION" \
   --member="serviceAccount:$GPU_SA" --role="roles/pubsub.subscriber" --quiet
 
+gcloud artifacts repositories add-iam-policy-binding "$REGISTRY_NAME" \
+  --location="$GCP_REGION" --member="serviceAccount:$GPU_SA" \
+  --role="roles/artifactregistry.reader" --quiet
+gcloud artifacts repositories add-iam-policy-binding "$REGISTRY_NAME" \
+  --location="$GCP_REGION" --member="serviceAccount:$SPEECH_SA" \
+  --role="roles/artifactregistry.reader" --quiet
+
 echo
 echo "StudioVoice GCP foundation is ready."
 echo "Project: $GCP_PROJECT_ID"
@@ -65,6 +81,8 @@ echo "Pub/Sub topic: $TOPIC"
 echo "Pub/Sub subscription: $SUBSCRIPTION"
 echo "API service account: $API_SA"
 echo "GPU worker service account: $GPU_SA"
+echo "Speech worker service account: $SPEECH_SA"
+echo "Artifact Registry repository: $REGISTRY_NAME"
 echo
 echo "Next, build/deploy the API and speech containers, then provision a private GPU VM."
 echo "Do not grant allUsers access to the bucket, topic, subscription, or worker ports."
