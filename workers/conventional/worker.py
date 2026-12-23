@@ -101,7 +101,7 @@ class ConventionalCinemaWorker:
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
             reference_path = None
-            reference_uri = job.get("character_reference_uri") or job.get("background_uri")
+            reference_uri = (job.get("character_refs") or {}).get(str(shot.get("speaker") or "").strip().upper()) or job.get("character_reference_uri") or job.get("background_uri")
             if reference_uri:
                 reference_path = download_gcs_uri(reference_uri, Path(temp) / "reference-image")
             output = Path(temp) / f"{shot_id}.mp4"
