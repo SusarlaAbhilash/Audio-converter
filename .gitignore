@@ -5,6 +5,8 @@ __pycache__/
 *.py[cod]
 .env
 *.sqlite3
-/generated/*
+/models/
+.mithi-venv/
+generated/*
 !generated/.gitkeep
 .huggingface/

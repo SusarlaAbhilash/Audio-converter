@@ -1,0 +1,13 @@
+# Mithi v1 Edge CPU runtime dependencies.
+# Install CPU-only PyTorch separately with install-local-tts.bat.
+huggingface_hub>=0.30
+transformers>=5.0,<6
+safetensors>=0.4
+sentencepiece>=0.2
+numpy>=1.26,<3
+soundfile>=0.12
+misaki[en]>=0.9.4
+espeakng-loader>=0.2.4
+phonemizer-fork>=3.3.2
+spacy>=3.8,<4
+num2words>=0.5

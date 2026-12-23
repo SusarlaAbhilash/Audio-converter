@@ -15,14 +15,14 @@ from starlette.concurrency import run_in_threadpool
 from .parser import parse_screenplay
 from .voices import list_voices, get_voice
 from .lexicon import entries, upsert, delete, seed_lexicon
-from .speech.maya_http import MayaHTTP
+from .speech.maya_http import LocalTTSHTTP
 from .renderer import render_screenplay
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "frontend"
 GENERATED = ROOT / "generated"
 GENERATED.mkdir(exist_ok=True)
-engine = MayaHTTP()
+engine = LocalTTSHTTP()
 
 
 @asynccontextmanager
@@ -65,7 +65,7 @@ class VoicePreviewRequest(BaseModel):
 def health():
     tts = engine.health()
     return {"status": "ok", "app": "StudioVoice", "version": app.version,
-            "speech_engine": "maya2-native-http", "tts_available": tts["available"], "tts": tts}
+            "speech_engine": "mithi-v1-edge-local-cpu", "tts_available": tts["available"], "tts": tts}
 
 
 @app.post("/api/parse")

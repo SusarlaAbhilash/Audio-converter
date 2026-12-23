@@ -4,7 +4,7 @@ from backend.app.main import app
 client = TestClient(app)
 
 
-def test_health_endpoint_is_responsive_even_without_model_server():
+def test_health_endpoint_is_responsive_even_without_local_model_server():
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
@@ -17,12 +17,12 @@ def test_parse_endpoint_returns_character_map():
     assert set(response.json()["speakers"]) == {"KARTHIK", "NILA"}
 
 
-def test_telugu_voice_filter_exposes_only_telugu_trained_voices():
+def test_telugu_voice_filter_exposes_supported_local_female_voices():
     response = client.get("/api/voices?language=te&gender=female")
     assert response.status_code == 200
     voices = response.json()["voice_slots"]
-    assert voices
-    assert all(v["gender"] == "female" and "te" in v["trained_languages"] for v in voices)
+    assert {voice["id"] for voice in voices} == {"Charvi", "Ahana", "Vaidehi", "Malini", "Jahnavi"}
+    assert all(voice["gender"] == "female" and "te" in voice["trained_languages"] for voice in voices)
 
 
 def test_render_rejects_missing_voice_assignment_before_tts_call():
@@ -98,13 +98,12 @@ def test_render_rejects_male_voice_for_female_character():
 def test_render_requires_explicit_gender_for_each_character():
     response = client.post("/api/render", json={
         "script": "KARTHIK\nHello.",
-        "language": "en",
         "assignments": {"KARTHIK": {"voices": {"en": "Siddhant"}}}
     })
     assert response.status_code == 422
     assert "Choose male or female" in response.json()["detail"]
 
- 
+
 def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
     response = client.post("/api/render", json={
         "script": "A warning light flashes.\n\nKARTHIK\nThe signal is back.",
@@ -115,7 +114,7 @@ def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
     assert "Assign a en voice to KARTHIK" in response.json()["detail"]
 
 
-def test_telugu_cross_lingual_voice_is_allowed_and_reported(monkeypatch):
+def test_telugu_voice_is_supported_and_not_mislabelled_cross_lingual(monkeypatch):
     import io
     import wave
     import numpy as np
@@ -133,14 +132,14 @@ def test_telugu_cross_lingual_voice_is_allowed_and_reported(monkeypatch):
     response = client.post("/api/render", json={
         "script": "NILA\nనమస్కారం.",
         "language": "te",
-        "assignments": {"NILA": {"gender": "female", "voices": {"te": "Nivedita"}}},
+        "assignments": {"NILA": {"gender": "female", "voices": {"te": "Vaidehi"}}},
         "pause_ms": 0
     })
     assert response.status_code == 200, response.text
-    assert response.json()["cross_lingual_voices"] == [{"speaker": "NILA", "voice": "Nivedita"}]
+    assert response.json()["cross_lingual_voices"] == []
 
 
-def test_voice_preview_generates_audio_and_flags_cross_lingual_voice(monkeypatch):
+def test_voice_preview_generates_audio_for_local_voice(monkeypatch):
     import io
     import wave
     import numpy as np
@@ -159,10 +158,10 @@ def test_voice_preview_generates_audio_and_flags_cross_lingual_voice(monkeypatch
 
     fake = FakeEngine()
     monkeypatch.setattr(main_module, "engine", fake)
-    response = client.post("/api/voices/preview", json={"voice_id": "Nivedita", "language": "te", "text": "నమస్కారం, నేను నీలను."})
+    response = client.post("/api/voices/preview", json={"voice_id": "Vaidehi", "language": "te", "text": "నమస్కారం, నేను నీలను."})
     assert response.status_code == 200, response.text
-    assert response.json()["cross_lingual"] is True
-    assert fake.calls[0] == ("నమస్కారం, నేను నీలను.", "te", "Nivedita")
+    assert response.json()["cross_lingual"] is False
+    assert fake.calls[0] == ("నమస్కారం, నేను నీలను.", "te", "Vaidehi")
     audio = client.get(response.json()["file"])
     assert audio.status_code == 200
     assert audio.content[:4] == b"RIFF"
@@ -173,14 +172,12 @@ def test_voice_preview_rejects_unknown_voice():
     assert response.status_code == 422
 
 
-def test_voice_list_can_include_cross_lingual_voices_with_labels():
+def test_voice_list_contains_only_ten_documented_local_voices():
     response = client.get("/api/voices?language=te&gender=female&allow_cross_language=true")
     assert response.status_code == 200
     voices = response.json()["voice_slots"]
-    nivedita = next(voice for voice in voices if voice["id"] == "Nivedita")
-    vaidehi = next(voice for voice in voices if voice["id"] == "Vaidehi")
-    assert nivedita["language_match"] == "cross_lingual"
-    assert vaidehi["language_match"] == "trained"
+    assert len(voices) == 5
+    assert all(voice["language_match"] == "trained" for voice in voices)
 
 
 def test_import_txt_preserves_telugu_unicode():
