@@ -260,7 +260,7 @@ def animate_character(actor, shot, duration, fps=24, phase=0.0):
                 point.interpolation = "BEZIER"
 
 
-def add_environment(scene):
+def add_environment(scene, background_image=None):
     heading = str(scene.get("heading") or "").lower()
     narration = str(scene.get("scene_text") or "").lower()
     context = heading + " " + narration
@@ -276,7 +276,26 @@ def add_environment(scene):
     floor.name = "Environment_Ground"
     floor.data.materials.append(floor_mat)
 
-    if interior:
+    if background_image:
+        image = bpy.data.images.load(str(background_image), check_existing=True)
+        aspect = max(0.5, min(2.5, image.size[0] / max(1, image.size[1])))
+        backdrop_mat = bpy.data.materials.new("Uploaded_Scene_Backdrop")
+        backdrop_mat.use_nodes = True
+        nodes = backdrop_mat.node_tree.nodes
+        nodes.clear()
+        output = nodes.new("ShaderNodeOutputMaterial")
+        emission = nodes.new("ShaderNodeEmission")
+        texture = nodes.new("ShaderNodeTexImage")
+        texture.image = image
+        emission.inputs["Strength"].default_value = 0.9
+        backdrop_mat.node_tree.links.new(texture.outputs["Color"], emission.inputs["Color"])
+        backdrop_mat.node_tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
+        bpy.ops.mesh.primitive_plane_add(size=2, location=(0, 5.6, 4.2), rotation=(math.radians(90), 0, 0))
+        backdrop = bpy.context.object
+        backdrop.name = "Uploaded_3D_Scene_Backdrop"
+        backdrop.scale = (8.0, 8.0 / aspect, 1.0)
+        backdrop.data.materials.append(backdrop_mat)
+    if interior and not background_image:
         cube("BackWall", (0, 4.2, 3.2), (18, 0.35, 6.4), wall_mat, 0.08)
         for x in (-5.2, 5.2):
             cube("WindowFrame", (x, 3.98, 3.3), (2.4, 0.10, 2.8), trim_mat, 0.04)
@@ -291,7 +310,7 @@ def add_environment(scene):
             for x in (-1.0, 0.0, 1.0):
                 monitor_mat = material("MonitorScreen", (0.035, 0.25, 0.31), 0.25, metallic=0.1)
                 cube("Monitor", (x, 0.28, 1.35), (0.75, 0.08, 0.48), monitor_mat, 0.025)
-    else:
+    elif not interior and not background_image:
         if any(word in context for word in ("beach", "coast", "shore", "sea", "ocean", "lighthouse")):
             water_mat = material("Ocean", (0.015, 0.11, 0.16), 0.3, metallic=0.12)
             cube("OceanPlane", (0, 9, -0.07), (80, 28, 0.08), water_mat)
@@ -415,7 +434,7 @@ def render(config):
         scene.eevee.taa_render_samples = int(config.get("samples", 24))
 
     shot = config["shot"]
-    metadata = add_environment(config["scene"])
+    metadata = add_environment(config["scene"], config.get("background_image"))
     actor_names = config.get("actor_names") or []
     profiles = config.get("character_profiles") or {}
     if not actor_names and shot.get("speaker"):
