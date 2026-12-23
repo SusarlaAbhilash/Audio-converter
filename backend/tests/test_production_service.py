@@ -27,6 +27,7 @@ def test_submit_production_persists_scenes_and_shots_before_queueing(monkeypatch
     )
 
     assert job["status"] == "queued"
+    assert job["subtitle_languages"] == ["en-IN", "te-IN"]
     assert job["scenes_total"] == 1
     assert job["shots_total"] >= 3
     assert events[0]["job_type"] == "production_shot"
