@@ -51,6 +51,19 @@ class VideoRequest(BaseModel):
 
 
 
+class SpatialAudioCueRequest(BaseModel):
+    asset_id: str = Field(pattern=r"^[A-Fa-f0-9]{32}$")
+    start_seconds: float = Field(default=0, ge=0, le=43_200)
+    duration_seconds: float | None = Field(default=None, gt=0, le=43_200)
+    from_azimuth: float = Field(default=0, ge=-180, le=180)
+    to_azimuth: float = Field(default=0, ge=-180, le=180)
+    gain_db: float = Field(default=0, ge=-60, le=12)
+    fade_in_ms: int = Field(default=0, ge=0, le=30_000)
+    fade_out_ms: int = Field(default=0, ge=0, le=30_000)
+    lfe_send: float = Field(default=0, ge=0, le=1)
+    mode: str = Field(default="point", pattern=r"^(point|ambience|stereo_bed)$")
+
+
 class ProductionRequest(BaseModel):
     project_id: str = Field(default="default", min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     script: str = Field(default="", max_length=500_000)
@@ -59,6 +72,8 @@ class ProductionRequest(BaseModel):
     shot_duration: int = Field(default=8, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
+    audio_cues: list[SpatialAudioCueRequest] = Field(default_factory=list, max_length=80)
+    main_audio_azimuth: float = Field(default=0, ge=-180, le=180)
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     background_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
 
@@ -312,6 +327,8 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             shot_duration=request.shot_duration,
             orientation=request.orientation,
             audio_asset_id=request.audio_asset_id,
+            audio_cues=[cue.model_dump() for cue in request.audio_cues],
+            main_audio_azimuth=request.main_audio_azimuth,
             character_id=request.character_id,
             background_asset_id=request.background_asset_id,
         )
