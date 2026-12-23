@@ -35,4 +35,15 @@ The worker image installs headless Blender, FFmpeg, Pillow and Mesa software-ren
 - `STUDIOVOICE_3D_THREADS` (default 4; do not exceed available vCPUs).
 - `STUDIOVOICE_3D_SHOT_TIMEOUT` (default 3600 seconds).
 
+Before enabling 3D productions on a deployment, run a real Blender/EEVEE/H.264 smoke render from the repository root:
+
+```bash
+STUDIOVOICE_3D_RESOLUTION_PERCENT=25 \
+STUDIOVOICE_3D_EEVEE_SAMPLES=8 \
+STUDIOVOICE_3D_THREADS=2 \
+python tools/smoke_test_conventional_3d.py
+```
+
+The command creates a temporary 5-second 3D character shot and validates the MP4 with FFprobe. It does not access GCP or change project data. The same smoke test runs in the dedicated GitHub Actions Blender job.
+
 Run on a private CPU VM/container with the `studiovoice-conventional` service account, `GOOGLE_CLOUD_PROJECT`, `STUDIOVOICE_GCS_BUCKET`, `STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION`, Firestore/Pub/Sub access and a persistent scratch volume. No worker HTTP port is exposed.
