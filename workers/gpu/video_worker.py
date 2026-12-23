@@ -312,7 +312,7 @@ class WanVideoWorker:
         orientation = str(job.get("orientation", "landscape"))
         frames = frame_count(duration)
         size = video_size(orientation)
-        reference_uri = job.get("character_reference_uri") or job.get("background_uri")
+        reference_uri = (job.get("character_refs") or {}).get(str(shot.get("speaker") or "").strip().upper()) or job.get("character_reference_uri") or job.get("background_uri")
         seed = int.from_bytes(os.urandom(4), "big")
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-ai-shot-{job_id[:8]}-") as temp:
