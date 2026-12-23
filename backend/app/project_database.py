@@ -222,11 +222,10 @@ def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> 
         return {"deleted": True, "quota_bytes_released": size_bytes}
 
     result = apply(db.transaction())
-    if result["deleted"]:
-        # Script text lives in a Firestore subcollection, which is not removed
-        # automatically when its parent media document is deleted.
-        for chunk in media_document.collection("scriptChunks").stream():
-            chunk.reference.delete()
+    # Firestore does not cascade-delete subcollections. Run this cleanup even
+    # when the parent is already gone so a retry can finish any prior cleanup.
+    for chunk in media_document.collection("scriptChunks").stream():
+        chunk.reference.delete()
     return result
 def save_character(uid: str, project_id: str, character: dict[str, Any]) -> None:
     ref = project_ref(uid, project_id).collection("characters").document(_id(character["character_id"], "character ID"))
