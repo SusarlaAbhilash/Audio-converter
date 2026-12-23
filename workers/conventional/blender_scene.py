@@ -531,7 +531,19 @@ def main():
     add_camera_and_lighting(shot, width, height, frames)
 
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items.keys() else "BLENDER_EEVEE"
+    # Conventional workers may be CPU-only GCE VMs. Cycles CPU avoids relying on
+    # a display server or a CUDA/OpenGL device, unlike Eevee.
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = max(4, min(128, int(os.environ.get("STUDIOVOICE_3D_SAMPLES", "12"))))
+    scene.cycles.use_denoising = True
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 2
+    scene.cycles.glossy_bounces = 2
+    if hasattr(scene.cycles, "use_adaptive_sampling"):
+        scene.cycles.use_adaptive_sampling = True
+    if hasattr(scene.cycles, "adaptive_threshold"):
+        scene.cycles.adaptive_threshold = 0.08
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = int(os.environ.get("STUDIOVOICE_3D_RESOLUTION_PERCENT", "100"))
