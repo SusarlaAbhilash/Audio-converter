@@ -125,14 +125,14 @@ def render_conventional_3d_shot(
             str(max(1, min(32, int(os.environ.get("STUDIOVOICE_BLENDER_THREADS", str(os.cpu_count() or 2)))))),
             "--python",
             str(script),
-            "--",
-            "--config",
-            str(config),
         ]
         timeout = min(2700, max(900, duration_seconds * 240))
+        blender_env = os.environ.copy()
+        blender_env["STUDIOVOICE_BLENDER_CONFIG"] = str(config)
         try:
             result = subprocess.run(
-                command, capture_output=True, text=True, timeout=timeout, check=False
+                command, capture_output=True, text=True, timeout=timeout,
+                check=False, env=blender_env,
             )
         except subprocess.TimeoutExpired as exc:
             raise BlenderRenderError(
