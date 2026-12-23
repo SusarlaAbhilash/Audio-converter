@@ -1,11 +1,12 @@
 from __future__ import annotations
+import io
 import re
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -73,6 +74,37 @@ def parse(request: ParseRequest):
         return parse_screenplay(request.script)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/import-script")
+async def import_script(file: UploadFile = File(...)):
+    filename = Path(file.filename or "").name
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".txt", ".md", ".docx"}:
+        raise HTTPException(status_code=415, detail="Supported screenplay files are .txt, .md and .docx.")
+    data = await file.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="The screenplay file must be 20 MB or smaller.")
+    try:
+        if suffix == ".docx":
+            from docx import Document
+            document = Document(io.BytesIO(data))
+            parts = [paragraph.text for paragraph in document.paragraphs]
+            for table in document.tables:
+                for row in table.rows:
+                    parts.append("\t".join(cell.text for cell in row.cells))
+            script_text = "\n".join(parts)
+        else:
+            script_text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=400, detail="Text files must be UTF-8 encoded so Telugu characters are preserved.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read the DOCX file: {exc}") from exc
+    if not script_text.strip():
+        raise HTTPException(status_code=422, detail="The selected file contains no readable screenplay text.")
+    if len(script_text) > 250_000:
+        raise HTTPException(status_code=413, detail="The extracted screenplay exceeds the 250,000-character limit.")
+    return {"filename": filename, "characters": len(script_text), "text": script_text}
 
 
 @app.get("/api/voices")

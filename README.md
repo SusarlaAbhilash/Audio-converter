@@ -5,6 +5,7 @@ StudioVoice turns screenplay text into a stitched WAV narration track using a **
 ## What is implemented
 
 - FastAPI backend and responsive browser UI.
+- Screenplay import from UTF-8 TXT/Markdown and DOCX, preserving Telugu Unicode.
 - Screenplay parser for uppercase Latin cues, Telugu-script cues, inline `NAME: dialogue`, scene headings, voice-over cues, parentheticals and action narration.
 - Manual gender selection (the app does not guess a character's gender from a name).
 - 20 documented Maya 2 Native built-in voice profiles with gender filtering, language coverage labels and per-voice audio previews; voice selection is independent for English and Telugu.
@@ -48,7 +49,7 @@ The current integrated target is **Maya 2 Native** (`maya-research/maya2-native`
 2. Install Python 3.11 or 3.12.
 3. Double-click `start.bat`.
 4. Open http://127.0.0.1:8000.
-5. Load the sample script and parse it. Choose each character's gender and assign English/Telugu voices.
+5. Import a `.txt`, `.md` or `.docx` screenplay (or paste text), then parse it. Choose each character's gender and assign English/Telugu voices.
 6. Select the target language and click **Generate WAV** after the model server is ready.
 
 To use a remote/private model server, set `STUDIOVOICE_TTS_URL` before starting the backend, for example:
@@ -74,6 +75,7 @@ For WSL2, `127.0.0.1:8080` is usually reachable from Windows when WSL localhost 
 ## API
 
 - `GET /api/health` — app and model-server status.
+- `POST /api/import-script` — import TXT, Markdown or DOCX screenplay files.
 - `POST /api/parse` — parse screenplay text.
 - `GET /api/voices?language=en|te&gender=male|female&allow_cross_language=true` — list built-in voices and optionally include cross-lingual choices.
 - `POST /api/voices/preview` — generate a short WAV sample for a selected voice.

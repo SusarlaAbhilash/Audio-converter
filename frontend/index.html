@@ -19,7 +19,7 @@
     <section class="notice" id="engineNotice"><strong>Speech engine setup required.</strong> The StudioVoice interface can run without a GPU, but audio generation needs the local Maya 2 Native model server. Follow the local model setup instructions in README.md.</section>
     <section class="workspace">
       <div class="panel script-panel">
-        <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Your script</h2></div><button class="ghost" id="sampleBtn">Load sample</button></div>
+        <div class="panel-head"><div><span class="kicker">SCREENPLAY</span><h2>Your script</h2></div><div class="script-actions"><label class="ghost upload-script" for="scriptFile">Import .txt / .md / .docx<input id="scriptFile" type="file" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label><button class="ghost" id="sampleBtn">Load sample</button></div></div>
         <textarea id="scriptInput" spellcheck="false" placeholder="Paste screenplay here. Use standard screenplay cues (KARTHIK on its own line) or inline cues (KARTHIK: dialogue). Telugu character cues are supported too."></textarea>
         <div class="script-footer"><span id="charCount">0 characters</span><button class="primary" id="parseBtn">Parse screenplay <span>→</span></button></div>
       </div>

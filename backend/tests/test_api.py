@@ -181,3 +181,37 @@ def test_voice_list_can_include_cross_lingual_voices_with_labels():
     vaidehi = next(voice for voice in voices if voice["id"] == "Vaidehi")
     assert nivedita["language_match"] == "cross_lingual"
     assert vaidehi["language_match"] == "trained"
+
+
+def test_import_txt_preserves_telugu_unicode():
+    response = client.post(
+        "/api/import-script",
+        files={"file": ("sample.txt", "KARTHIK\nనమస్కారం.".encode("utf-8"), "text/plain")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == "KARTHIK\nనమస్కారం."
+
+
+def test_import_docx_preserves_telugu_paragraphs():
+    import io
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("KARTHIK")
+    document.add_paragraph("నమస్కారం.")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    response = client.post(
+        "/api/import-script",
+        files={"file": ("story.docx", buffer.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == "KARTHIK\nనమస్కారం."
+
+
+def test_import_rejects_unsupported_file_type():
+    response = client.post(
+        "/api/import-script",
+        files={"file": ("story.pdf", b"%PDF-1.0", "application/pdf")},
+    )
+    assert response.status_code == 415

@@ -25,6 +25,7 @@ KARTHIK: Then tell me the truth.`;
 
 input.addEventListener('input', () => { charCount.textContent = `${input.value.length.toLocaleString()} characters`; saveLocalState(); });
 document.getElementById('sampleBtn').addEventListener('click', () => { input.value = sample; input.dispatchEvent(new Event('input')); });
+document.getElementById('scriptFile').addEventListener('change', importScriptFile);
 document.getElementById('parseBtn').addEventListener('click', parseScript);
 document.getElementById('renderBtn').addEventListener('click', renderAudio);
 document.getElementById('lexiconForm').addEventListener('submit', savePronunciation);
@@ -49,6 +50,31 @@ async function checkHealth() {
   } catch (error) {
     document.getElementById('statusText').textContent = 'Backend unavailable';
   }
+}
+
+async function importScriptFile(event) {
+  const file=event.target.files?.[0];
+  if(!file) return;
+  const form=new FormData();
+  form.append('file',file);
+  showStatus(`Importing ${file.name}…`);
+  try{
+    const result=await api('/api/import-script',{method:'POST',body:form});
+    input.value=result.text;
+    input.dispatchEvent(new Event('input'));
+    parsed=null;
+    assignments={};
+    renderBtn.disabled=true;
+    speakerList.className='empty';
+    speakerList.innerHTML='<div class="empty-icon">♫</div><strong>Script imported</strong><p>Parse the screenplay to detect characters and assign voices.</p>';
+    segmentsEl.className='segments-empty';
+    segmentsEl.textContent='Parse the imported screenplay to inspect dialogue and narration.';
+    document.getElementById('speakerCount').textContent='Not parsed';
+    document.getElementById('segmentCount').textContent='0 segments';
+    document.getElementById('parsedCount').textContent='Not parsed';
+    showStatus(`Imported ${result.filename} · ${result.characters.toLocaleString()} characters. Review the script and select Parse screenplay.`);
+  }catch(error){showStatus(error.message,true);}
+  finally{event.target.value='';}
 }
 
 async function parseScript() {
