@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, Depends
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -18,6 +18,13 @@ from .voices import list_voices, get_voice
 from .lexicon import entries, upsert, delete, seed_lexicon
 from .speech.maya_http import LocalTTSHTTP
 from .renderer import render_screenplay
+from .audio_jobs import (
+    AudioJobError,
+    submit_audio_render,
+    get_audio_render,
+    list_audio_renders,
+    request_cancel_audio_render,
+)
 from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset, approve_character_design
 from .auth import get_current_user
 from . import user_storage
@@ -183,65 +190,52 @@ async def preview_voice(request: VoicePreviewRequest, user: dict = Depends(get_c
     }
 
 
-@app.post("/api/render")
-async def render(request: RenderRequest, user: dict = Depends(get_current_user)):
-    parsed = parse_screenplay(request.script)
-    active_segments = [segment for segment in parsed["segments"]
-                       if segment["kind"] in {"dialogue", "narration"}
-                       and (request.include_narration or segment["kind"] != "narration")]
-    if not active_segments:
-        raise HTTPException(status_code=422, detail="The screenplay contains no selected speech segments.")
-    active_speakers = list(dict.fromkeys(segment["speaker"] or "NARRATOR" for segment in active_segments))
-    for speaker in active_speakers:
-        config = request.assignments.get(speaker, {})
-        voice_id = config.get("voices", {}).get(request.language) or config.get("voice_id")
-        if not voice_id:
-            raise HTTPException(status_code=422, detail=f"Assign a {request.language} voice to {speaker} before rendering.")
-        voice = get_voice(str(voice_id))
-        if not voice:
-            raise HTTPException(status_code=422, detail=f"Unknown voice '{voice_id}' for {speaker}.")
-        configured_gender = config.get("gender")
-        if configured_gender not in {"male", "female"}:
-            raise HTTPException(status_code=422, detail=f"Choose male or female for {speaker} before assigning a voice.")
-        if voice["gender"] != configured_gender:
-            raise HTTPException(status_code=422, detail=f"The selected voice {voice_id} is {voice['gender']}, but {speaker} is configured as {configured_gender}.")
-        # Maya supports cross-lingual synthesis for every named voice. The response
-        # flags voices outside their trained languages for a quality warning.
+@app.post("/api/render", status_code=202)
+def render(request: RenderRequest, user: dict = Depends(get_current_user)):
+    """Queue a durable Audio Studio job; the browser never owns the synthesis work."""
     try:
-        audio = await run_in_threadpool(render_screenplay, parsed, request.assignments, request.language, engine,
-                                        request.pause_ms, request.include_narration)
-    except (RuntimeError, ValueError) as exc:
-        raise HTTPException(status_code=503 if isinstance(exc, RuntimeError) else 422, detail=str(exc)) from exc
+        job = submit_audio_render(
+            owner_uid=user["uid"],
+            project_id=request.project_id,
+            script=request.script,
+            assignments=request.assignments,
+            language=request.language,
+            pause_ms=request.pause_ms,
+            include_narration=request.include_narration,
+        )
+        return {
+            "job_id": job["job_id"],
+            "status": job["status"],
+            "project_id": job["project_id"],
+            "segments": job["segments_total"],
+            "status_url": f"/api/audio-jobs/{job['job_id']}",
+        }
+    except (AudioJobError, user_storage.UserStorageError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/audio-jobs")
+def audio_render_history(project_id: str, user: dict = Depends(get_current_user)):
     try:
-        record = await run_in_threadpool(
-            user_storage.upload_media,
-            user["uid"], request.project_id, io.BytesIO(audio),
-            f"studiovoice-{request.language}-{uuid.uuid4().hex[:8]}.wav",
-            "audio/wav", len(audio), "audio",
-            f"Screenplay narration ({request.language.upper()})",
-            request.script,
-            {"kind": "screenplay_narration", "language": request.language, "segments": len(active_segments)},
-        )
-        await run_in_threadpool(
-            user_storage.update_project,
-            user["uid"], request.project_id,
-            {"script": request.script, "assignments": request.assignments},
-        )
-    except user_storage.UserStorageError as exc:
+        return {"items": list_audio_renders(user["uid"], project_id)}
+    except AudioJobError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    cross_lingual = [
-        {"speaker": speaker, "voice": voice_id}
-        for speaker in active_speakers
-        for config in [request.assignments[speaker]]
-        for voice_id in [str(config.get("voices", {}).get(request.language) or config.get("voice_id"))]
-        if request.language not in get_voice(voice_id)["trained_languages"]
-    ]
-    return {"job_id": record["asset_id"], "asset_id": record["asset_id"],
-            "project_id": record["project_id"], "language": request.language,
-            "file": f"/api/projects/{record['project_id']}/media/{record['asset_id']}/content",
-            "download": f"/api/projects/{record['project_id']}/media/{record['asset_id']}/content?download=true",
-            "cross_lingual_voices": cross_lingual, "segments": len(active_segments),
-            "bytes": len(audio), "format": "wav", "sample_rate": 24000}
+
+
+@app.get("/api/audio-jobs/{job_id}")
+def audio_render_status(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return {"job": get_audio_render(job_id, user["uid"])}
+    except AudioJobError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/audio-jobs/{job_id}/cancel")
+def cancel_audio_render(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return request_cancel_audio_render(job_id, user["uid"])
+    except AudioJobError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/audio/{job_id}")
