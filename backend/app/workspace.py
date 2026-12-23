@@ -265,3 +265,17 @@ def create_video_job(request: VideoRequest, user: dict = Depends(get_current_use
         }
     except (MediaJobError, user_storage.UserStorageError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/media/{asset_id}/signed-url")
+def media_signed_url(
+    project_id: str,
+    asset_id: str,
+    download: bool = False,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        return user_storage.signed_media_url(user["uid"], project_id, asset_id, download)
+    except user_storage.UserStorageError as exc:
+        status = 404 if "not found" in str(exc).lower() else 503
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
