@@ -245,14 +245,19 @@ async def render(request: RenderRequest, user: dict = Depends(get_current_user))
 
 
 @app.get("/api/audio/{job_id}")
-def get_audio(job_id: str, download: bool = False):
-    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
-        raise HTTPException(status_code=404, detail="Audio file not found")
-    path = GENERATED / f"{job_id}.wav"
-    if not path.is_file():
-        raise HTTPException(status_code=404, detail="Audio file not found")
-    return FileResponse(path, media_type="audio/wav", filename=f"studiovoice-{job_id}.wav" if download else None)
-
+def get_audio(job_id: str, download: bool = False, user: dict = Depends(get_current_user)):
+    try:
+        project_id, record = user_storage.find_media(user["uid"], job_id)
+        if record["media_type"] != "audio":
+            raise HTTPException(status_code=404, detail="Audio file not found.")
+        stream, stored = user_storage.stream_media(user["uid"], project_id, job_id)
+        import urllib.parse
+        headers = {"Cache-Control": "private, no-store", "Content-Length": str(stored["size_bytes"])}
+        if download:
+            headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + urllib.parse.quote(stored["filename"])
+        return StreamingResponse(stream, media_type=stored["content_type"], headers=headers)
+    except user_storage.UserStorageError as exc:
+        raise HTTPException(status_code=404, detail="Audio file not found.") from exc
 
 
 @app.post("/api/characters/design", status_code=202)
