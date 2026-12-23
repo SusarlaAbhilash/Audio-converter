@@ -68,14 +68,23 @@ def submit_character_design(
     description: str,
     candidate_count: int = 4,
     project_id: str = "default",
+    owner_uid: str = "legacy",
+    visual_style: str = "realistic",
 ) -> dict[str, Any]:
     """Create durable job metadata, then publish a character-design request."""
     cloud_project, topic_name, bucket_name = _configuration()
+    if visual_style not in {"realistic", "3d", "2d"}:
+        raise MediaJobError("Visual style must be realistic, 3d or 2d.")
+    owner_uid = re.sub(r"[^A-Za-z0-9_-]", "", owner_uid)[:128]
+    if not owner_uid:
+        raise MediaJobError("A verified user ID is required for character design.")
     job_id = uuid.uuid4().hex
     now = _now()
     document: dict[str, Any] = {
         "job_id": job_id,
         "job_type": "character_design",
+        "owner_uid": owner_uid,
+        "visual_style": visual_style,
         "status": "queued",
         "progress": 0,
         "created_at": now,
@@ -99,6 +108,8 @@ def submit_character_design(
             "job_id": job_id,
             "job_type": "character_design",
             "project_id": project_id,
+            "owner_uid": owner_uid,
+            "visual_style": visual_style,
             "candidate_count": candidate_count,
             "character": document["character"],
         }
@@ -119,7 +130,7 @@ def submit_character_design(
     return document
 
 
-def get_media_job(job_id: str) -> dict[str, Any]:
+def get_media_job(job_id: str, owner_uid: str | None = None) -> dict[str, Any]:
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise MediaJobError("Invalid media job ID.")
     _, _, bucket_name = _configuration()
@@ -127,7 +138,10 @@ def get_media_job(job_id: str) -> dict[str, Any]:
         blob = _job_blob(_storage_client().bucket(bucket_name), job_id)
         if not blob.exists():
             raise MediaJobError("Media job was not found.")
-        return json.loads(blob.download_as_text())
+        document = json.loads(blob.download_as_text())
+        if owner_uid is not None and document.get("owner_uid") != owner_uid:
+            raise MediaJobError("Media job was not found.")
+        return document
     except MediaJobError:
         raise
     except Exception as exc:
@@ -177,9 +191,9 @@ def download_media_asset(asset_name: str) -> tuple[bytes, str]:
         raise MediaJobError(f"Could not download media asset: {exc}") from exc
 
 
-def approve_character_design(job_id: str, asset_index: int) -> dict[str, Any]:
+def approve_character_design(job_id: str, asset_index: int, owner_uid: str | None = None) -> dict[str, Any]:
     """Persist the selected portrait as the stable canonical character reference."""
-    job = get_media_job(job_id)
+    job = get_media_job(job_id, owner_uid=owner_uid)
     if job.get("job_type") != "character_design" or job.get("status") != "completed":
         raise MediaJobError("Only a completed character-design job can be approved.")
     assets = job.get("assets", [])
@@ -203,6 +217,8 @@ def approve_character_design(job_id: str, asset_index: int) -> dict[str, Any]:
         "approved_from_job": job_id,
         "approved_at": _now(),
         "design_model": job.get("model", "black-forest-labs/FLUX.1-schnell"),
+        "visual_style": job.get("visual_style", "realistic"),
+        "user_id": job.get("owner_uid", "legacy"),
     }
     _, _, bucket_name = _configuration()
     try:
@@ -213,6 +229,103 @@ def approve_character_design(job_id: str, asset_index: int) -> dict[str, Any]:
             json.dumps(canonical, ensure_ascii=False),
             content_type="application/json",
         )
+        if owner_uid:
+            from .user_storage import save_generated_character
+            save_generated_character(owner_uid, project_id, canonical)
         return canonical
     except Exception as exc:
         raise MediaJobError(f"Could not save the canonical character design: {exc}") from exc
+
+
+def submit_video_generation(
+    *,
+    owner_uid: str,
+    project_id: str,
+    prompt: str,
+    visual_style: str,
+    asset_source: str,
+    reference_image_uri: str | None = None,
+    character_id: str | None = None,
+    duration_seconds: int = 5,
+    orientation: str = "landscape",
+) -> dict[str, Any]:
+    """Persist and enqueue one Wan 2.2 TI2V-5B scene generation job."""
+    cloud_project, topic_name, bucket_name = _configuration()
+    if visual_style not in {"realistic", "3d", "2d"}:
+        raise MediaJobError("Visual style must be realistic, 3d or 2d.")
+    if asset_source not in {"upload", "generate"}:
+        raise MediaJobError("Choose uploaded reference images or original character generation.")
+    if asset_source == "upload" and not reference_image_uri:
+        raise MediaJobError("Upload a character reference image before generating an image-to-video scene.")
+    if orientation not in {"landscape", "portrait"}:
+        raise MediaJobError("Orientation must be landscape or portrait.")
+    if duration_seconds not in {5, 8, 10}:
+        raise MediaJobError("Choose a 5, 8 or 10 second video duration.")
+    prompt = (prompt or "").strip()
+    if len(prompt) < 20 or len(prompt) > 4000:
+        raise MediaJobError("Scene prompt must contain 20–4,000 characters.")
+    owner_uid = re.sub(r"[^A-Za-z0-9_-]", "", owner_uid)[:128]
+    if not owner_uid:
+        raise MediaJobError("A verified user ID is required for video generation.")
+    job_id = uuid.uuid4().hex
+    now = _now()
+    character = {
+        "id": character_id,
+        "style": visual_style,
+        "asset_source": asset_source,
+    }
+    document: dict[str, Any] = {
+        "job_id": job_id,
+        "job_type": "video_generation",
+        "owner_uid": owner_uid,
+        "project_id": project_id,
+        "status": "queued",
+        "progress": 0,
+        "created_at": now,
+        "updated_at": now,
+        "prompt": prompt,
+        "visual_style": visual_style,
+        "asset_source": asset_source,
+        "reference_image_uri": reference_image_uri,
+        "character": character,
+        "duration_seconds": duration_seconds,
+        "orientation": orientation,
+        "model": "Wan-AI/Wan2.2-TI2V-5B",
+        "assets": [],
+        "error": None,
+    }
+    blob = None
+    try:
+        blob = _storage_client().bucket(bucket_name).blob(f"{JOB_PREFIX}{job_id}.json")
+        blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json",
+                                if_generation_match=0)
+        event = {
+            "job_id": job_id,
+            "job_type": "video_generation",
+            "owner_uid": owner_uid,
+            "project_id": project_id,
+            "prompt": prompt,
+            "visual_style": visual_style,
+            "asset_source": asset_source,
+            "reference_image_uri": reference_image_uri,
+            "character": character,
+            "duration_seconds": duration_seconds,
+            "orientation": orientation,
+        }
+        publisher = _publisher()
+        publisher.publish(
+            publisher.topic_path(cloud_project, topic_name),
+            json.dumps(event, ensure_ascii=False).encode("utf-8"),
+            job_id=job_id,
+        ).result(timeout=15)
+    except Exception as exc:
+        document["status"] = "failed"
+        document["error"] = f"Could not submit video job: {exc}"
+        document["updated_at"] = _now()
+        try:
+            if blob is not None:
+                blob.upload_from_string(json.dumps(document, ensure_ascii=False), content_type="application/json")
+        except Exception:
+            pass
+        raise MediaJobError(document["error"]) from exc
+    return document
