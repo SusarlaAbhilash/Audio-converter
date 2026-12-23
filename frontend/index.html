@@ -157,6 +157,19 @@
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
           </label>
         </div>
+        <section id="conventional3DPanel" class="spatial-audio-panel" hidden aria-labelledby="conventional3DHeading">
+          <div class="spatial-audio-heading">
+            <div><span class="kicker">BLENDER · 3D CHARACTER STAGE</span><h3 id="conventional3DHeading">3D characters, rigs and performances</h3></div>
+            <span class="count">GLB · glTF · FBX</span>
+          </div>
+          <p class="helper">Conventional Cinema 3D renders real 3D scenes with Blender. It creates rigged procedural actors when you do not provide a model. Upload a compatible rigged model to preserve your own character design and embedded animation actions.</p>
+          <label class="upload-scene-art">Upload rigged 3D character model
+            <input id="characterModelUpload" type="file" accept=".glb,.gltf,.fbx,model/gltf-binary,model/gltf+json,application/octet-stream" />
+          </label>
+          <div id="characterModelUploadStatus" class="render-status" role="status" aria-live="polite"></div>
+          <div id="productionCharacterModelMap" class="character-model-map"></div>
+          <p class="audio-format-note">Procedural actors support idle, talk, walk, run, sit, point and turn actions. Dialogue mouth motion is a procedural timing animation, not phoneme-accurate lip-sync. Imported model quality depends on its rig, textures and animation clips.</p>
+        </section>
         <section class="spatial-audio-panel" aria-labelledby="spatialAudioHeading">
           <div class="spatial-audio-heading">
             <div>
