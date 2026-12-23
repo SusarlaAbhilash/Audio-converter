@@ -294,7 +294,7 @@ def add_weather_effects(shot_text, duration_frames, seed):
         rain.location.z = -3
         rain.keyframe_insert(data_path="location", frame=max(2, duration_frames))
         if rain.animation_data and rain.animation_data.action:
-            for curve in rain.animation_data.action.fcurves:
+            for curve in getattr(rain.animation_data.action, "fcurves", []):
                 curve.modifiers.new("CYCLES")
 
     if any(word in text for word in ("fire", "flames", "burning", "explosion")):
