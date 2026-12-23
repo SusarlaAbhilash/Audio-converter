@@ -141,7 +141,7 @@ def add_environment(heading, seed):
     if any(word in lower for word in ("beach", "coast", "sea", "ocean", "shore")):
         add_cube("Beach sand", (0, 5, -0.12), (80, 50, 0.2), sand)
         add_cube("Waterline", (0, 30, -0.10), (80, 34, 0.12), water)
-        for index in range(5):
+        for index in range(3):
             x = rng.uniform(-18, 18)
             z = rng.uniform(1.8, 5.5)
             add_cylinder("Palm trunk", (x, rng.uniform(4, 9), z / 2), 0.16, z, trunk, 12)
@@ -151,7 +151,7 @@ def add_environment(heading, seed):
                 add_between("Palm frond", (x, 5, z), tip, 0.12, foliage)
     elif any(word in lower for word in ("forest", "jungle", "wood", "garden", "park")):
         add_cube("Forest floor", (0, 5, -0.08), (80, 80, 0.16), foliage)
-        for index in range(32):
+        for index in range(12):
             x, y = rng.uniform(-22, 22), rng.uniform(1, 30)
             height = rng.uniform(3.5, 8.0)
             add_cylinder("Tree trunk", (x, y, height / 2), rng.uniform(0.12, 0.24), height, trunk, 10)
@@ -164,13 +164,13 @@ def add_environment(heading, seed):
         for y in range(-20, 34, 5):
             add_cube("Road centre marking", (0, y, 0.03), (0.12, 2.0, 0.025), marking)
         for side in (-1, 1):
-            for index in range(9):
+            for index in range(5):
                 x = side * rng.uniform(9, 16)
                 y = rng.uniform(-12, 30)
                 height = rng.uniform(5, 15)
                 facade = material("Building facade", (rng.uniform(0.13, 0.32), rng.uniform(0.15, 0.34), rng.uniform(0.18, 0.37)))
                 add_cube("City building", (x, y, height / 2), (rng.uniform(4, 8), rng.uniform(4, 9), height), facade, 0.08)
-                for floor_index in range(max(1, int(height // 2.8))):
+                for floor_index in range(min(3, max(1, int(height // 2.8)))):
                     for window_x in (-1.0, 1.0):
                         glass = material("Window glass", (0.055, 0.16, 0.21), 0.22, 0.18)
                         add_cube("Building window", (x + window_x, y - 2.0, floor_index * 2.8 + 1.8), (0.8, 0.05, 1.15), glass)
@@ -371,7 +371,69 @@ def classify_action(shot):
     return "idle"
 
 
-def import_rigged_model(path, name, position):
+def animate_imported_rig(armature, animation, duration_frames):
+    """Apply a conservative humanoid animation when an uploaded rig has no clips."""
+    bones = list(armature.pose.bones)
+    if not bones:
+        return False
+    action = bpy.data.actions.new(armature.name + " | StudioVoice " + animation)
+    armature.animation_data_create()
+    armature.animation_data.action = action
+    for bone in bones:
+        bone.rotation_mode = "XYZ"
+    frames = sorted(set([1, max(2, duration_frames // 4), max(3, duration_frames // 2),
+                         max(4, duration_frames * 3 // 4), duration_frames]))
+    periodic = animation in {"walk", "run", "talk", "idle"}
+    for frame in frames:
+        phase = (frame - 1) / max(1, duration_frames - 1) * math.tau
+        wave = math.sin(phase)
+        for bone in bones:
+            key = bone.name.lower().replace(" ", "_")
+            left = any(tag in key for tag in ("left", ".l", "_l", "-l"))
+            right = any(tag in key for tag in ("right", ".r", "_r", "-r"))
+            side = -1.0 if left else (1.0 if right else 0.0)
+            rotation = bone.rotation_euler
+            if animation in {"walk", "run"}:
+                amplitude = 0.48 if animation == "walk" else 0.78
+                if any(tag in key for tag in ("thigh", "upperleg", "upper_leg", "upleg")):
+                    rotation.x = wave * amplitude * (1 if left else -1 if right else 0)
+                elif any(tag in key for tag in ("shin", "calf", "lowerleg", "lower_leg")):
+                    rotation.x = max(0.0, -wave if left else wave) * 0.48
+                elif any(tag in key for tag in ("upperarm", "upper_arm", "arm")) and side:
+                    rotation.x = -wave * 0.32 * side
+            elif animation == "talk":
+                if "head" in key:
+                    rotation.z = 0.035 * math.sin(phase * 2)
+                elif any(tag in key for tag in ("spine", "chest")):
+                    rotation.x = 0.018 * wave
+                elif any(tag in key for tag in ("upperarm", "upper_arm")) and right:
+                    rotation.z = 0.12 + 0.12 * math.sin(phase * 2)
+            elif animation == "point":
+                if any(tag in key for tag in ("upperarm", "upper_arm")) and right:
+                    rotation.z = 0.72
+                elif any(tag in key for tag in ("forearm", "lowerarm")) and right:
+                    rotation.x = -0.12
+            elif animation == "turn":
+                if "head" in key or "spine" in key:
+                    rotation.z = 0.18 * math.sin(phase / 2)
+            elif animation == "sit":
+                if any(tag in key for tag in ("thigh", "upperleg", "upper_leg")):
+                    rotation.x = -0.62
+                elif any(tag in key for tag in ("shin", "calf", "lowerleg", "lower_leg")):
+                    rotation.x = 0.72
+            else:
+                if "head" in key:
+                    rotation.z = 0.025 * wave
+                elif "spine" in key:
+                    rotation.x = 0.012 * wave
+            bone.keyframe_insert(data_path="rotation_euler", frame=frame)
+    if periodic:
+        for curve in action.fcurves:
+            curve.modifiers.new("CYCLES")
+    return True
+
+
+def import_rigged_model(path, name, position, animation="idle", duration_frames=120):
     path = Path(path)
     before_objects = set(bpy.data.objects)
     before_actions = set(bpy.data.actions)
@@ -421,9 +483,13 @@ def import_rigged_model(path, name, position):
     for arm in armatures:
         if arm.animation_data is None:
             arm.animation_data_create()
-        if arm.animation_data.action is None and actions:
-            preferred = next((a for a in actions if any(k in a.name.lower() for k in ("walk", "talk", "idle"))), actions[0])
+        if actions:
+            preferred = next((a for a in actions if animation in a.name.lower()), None)
+            if preferred is None:
+                preferred = next((a for a in actions if "idle" in a.name.lower()), actions[0])
             arm.animation_data.action = preferred
+        else:
+            animate_imported_rig(arm, animation, duration_frames)
     return {"root": root, "armatures": armatures, "actions": actions}
 
 
@@ -432,7 +498,7 @@ def make_actor(config, index, position, animation, frames):
     description = config.get("description") or ""
     model_path = config.get("model_path") or ""
     if model_path:
-        imported = import_rigged_model(model_path, name, position)
+        imported = import_rigged_model(model_path, name, position, animation, duration_frames)
         if imported:
             return imported
     rig = create_procedural_character(name, description, position, animation, frames)
@@ -513,7 +579,10 @@ def main():
     if speaker:
         cast.sort(key=lambda item: 0 if (item.get("name") or "").strip().casefold() == speaker else 1)
     cast = cast[:4]
-    positions = [(-2.0, 0.4, 0.0), (1.8, 0.9, 0.0), (0.0, 2.2, 0.0), (3.5, 2.8, 0.0)]
+    if shot.get("shot_type") == "dialogue_closeup":
+        positions = [(0.0, 0.5, 0.0), (2.6, 1.2, 0.0), (-2.7, 1.4, 0.0), (4.0, 3.0, 0.0)]
+    else:
+        positions = [(-2.0, 0.4, 0.0), (1.8, 0.9, 0.0), (0.0, 2.2, 0.0), (3.5, 2.8, 0.0)]
     for index, character in enumerate(cast):
         actor_animation = animation if index == 0 else "idle"
         make_actor(character, index, positions[index], actor_animation, frames)
