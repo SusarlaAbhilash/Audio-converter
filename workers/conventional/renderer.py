@@ -1,8 +1,8 @@
-"""Conventional, non-generative 2D/2.5D cinematic shot renderer.
+"""Conventional non-generative cinematic shot renderers.
 
-Uses Pillow + FFmpeg only. It animates uploaded artwork/character references using
-deterministic pan/zoom, layered composition, grading and subtitles. It does not
-invent photographic characters or environments; those must be supplied as assets.
+The 3D visual style dispatches to headless Blender for procedural rigged actors,
+animation, environments, lighting and camera work. Realistic/2D styles retain
+the deterministic Pillow + FFmpeg 2D/2.5D artwork renderer.
 """
 from __future__ import annotations
 
