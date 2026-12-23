@@ -1268,6 +1268,7 @@ $("productionEngine").addEventListener("change", () => {
 $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
+  updateProductionEngineNote();
 });
 
 updateConventional3DPanel();
