@@ -55,3 +55,40 @@ def test_ai_production_and_conventional_production_are_independent_modes(monkeyp
     assert job["engine"] == "ai"
     assert job["visual_style"] == "3d"
     assert captured["engine"] == "ai"
+
+
+def test_failed_shot_retries_only_that_shot_and_preserves_other_checkpoints(monkeypatch):
+    job = {"job_id": "job-1", "attempt": 0, "status": "processing"}
+    shot = {"shot_id": "shot-2", "scene_index": 1, "shot_index": 2, "attempt_count": 1, "status": "processing"}
+    updates = []
+    requeued = []
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: job)
+    monkeypatch.setattr(project_database, "list_shots", lambda job_id, scene_id: [shot])
+    monkeypatch.setattr(project_database, "update_shot", lambda job_id, scene_id, shot_id, values: updates.append(dict(values)))
+    monkeypatch.setattr(project_database, "update_job", lambda job_id, values: job.update(values) or job)
+    monkeypatch.setattr(production_service, "advance_production", lambda job_id: requeued.append(job_id))
+
+    production_service.fail_production("job-1", "temporary worker failure", scene_id="scene-1", shot_id="shot-2")
+
+    assert updates[0]["status"] == "queued"
+    assert "retrying this shot" in updates[0]["stage_detail"]
+    assert requeued == ["job-1"]
+    assert job["status"] == "queued"
+
+
+def test_shot_retry_limit_fails_job_without_deleting_completed_shots(monkeypatch):
+    job = {"job_id": "job-2", "attempt": 0, "status": "processing"}
+    shot = {"shot_id": "shot-3", "attempt_count": 3, "status": "processing"}
+    updates = []
+    requeued = []
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: job)
+    monkeypatch.setattr(project_database, "list_shots", lambda job_id, scene_id: [shot])
+    monkeypatch.setattr(project_database, "update_shot", lambda *args: updates.append(args))
+    monkeypatch.setattr(project_database, "update_job", lambda job_id, values: job.update(values) or job)
+    monkeypatch.setattr(production_service, "advance_production", lambda job_id: requeued.append(job_id))
+
+    production_service.fail_production("job-2", "persistent render failure", scene_id="scene-1", shot_id="shot-3")
+
+    assert job["status"] == "failed"
+    assert "retry limit" in job["stage_detail"]
+    assert requeued == []
