@@ -322,7 +322,34 @@ function renderCharacterCandidates(job, target) {
     const meta = document.createElement('span');
     meta.textContent = `${asset.width || 1024} × ${asset.height || 1024} · Original cinematic portrait`;
     details.append(title, meta);
-    card.append(image, details);
+    const approve = document.createElement('button');
+    approve.type = 'button';
+    approve.className = 'secondary canonical-approve';
+    approve.textContent = 'Approve this character';
+    approve.addEventListener('click', async () => {
+      approve.disabled = true;
+      approve.textContent = 'Saving…';
+      try {
+        const saved = await api(`/api/characters/design/${encodeURIComponent(job.job_id)}/approve`, {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({asset_index:index})
+        });
+        document.querySelectorAll('.canonical-approve').forEach(button => {
+          button.disabled = true;
+          button.textContent = 'Not selected';
+        });
+        approve.textContent = 'Canonical design approved ✓';
+        document.getElementById('characterDesignStatus').textContent =
+          `${saved.name} is now saved as a canonical character reference for future scene generation.`;
+      } catch (error) {
+        approve.disabled = false;
+        approve.textContent = 'Approve this character';
+        document.getElementById('characterDesignStatus').textContent = error.message;
+        document.getElementById('characterDesignStatus').classList.add('error');
+      }
+    });
+    card.append(image, details, approve);
     target.append(card);
   });
 }
