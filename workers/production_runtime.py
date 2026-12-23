@@ -99,6 +99,110 @@ def _concat_group(clips: list[Path], destination: Path) -> None:
         listing.unlink(missing_ok=True)
 
 
+def _production_asset_index(job: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Index permanent source clips/audio already saved for an idempotent assembly retry."""
+    assets: dict[tuple[str, str], dict[str, Any]] = {}
+    for media_type in ("video", "audio"):
+        for item in user_storage.list_media(job["owner_uid"], job["project_id"], media_type):
+            metadata = item.get("metadata") or {}
+            if metadata.get("job_id") != job.get("job_id"):
+                continue
+            kind = str(metadata.get("kind") or "")
+            shot_id = str(metadata.get("shot_id") or "")
+            if shot_id and kind in {"production_shot_clip", "production_dialogue_audio"}:
+                assets[(kind, shot_id)] = item
+    return assets
+
+
+def _save_permanent_shot_clip(
+    job: dict[str, Any],
+    shot: dict[str, Any],
+    local_path: Path,
+    assets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    shot_id = str(shot["shot_id"])
+    key = ("production_shot_clip", shot_id)
+    if key in assets:
+        return
+    assets[key] = user_storage.save_generated_media(
+        job["owner_uid"], job["project_id"], local_path,
+        filename=f"{shot_id}.mp4",
+        content_type="video/mp4",
+        media_type="video",
+        title=f"Scene {shot['scene_index']} · Shot {shot['shot_index']} · {job['engine']} cinema",
+        metadata={
+            "kind": "production_shot_clip",
+            "job_id": job["job_id"],
+            "engine": job["engine"],
+            "scene_id": shot["scene_id"],
+            "shot_id": shot_id,
+            "scene_index": int(shot["scene_index"]),
+            "shot_index": int(shot["shot_index"]),
+        },
+    )
+
+
+def _save_permanent_dialogue_audio(
+    job: dict[str, Any],
+    shot: dict[str, Any],
+    cue: dict[str, Any],
+    local_path: Path,
+    assets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    shot_id = str(shot["shot_id"])
+    key = ("production_dialogue_audio", shot_id)
+    if key in assets:
+        return
+    speaker = str(cue.get("speaker") or shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+    language = str(cue.get("language") or shot.get("speech_language") or "unknown")
+    voice = str(cue.get("voice") or shot.get("speech_voice") or "")
+    script_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "")
+    assets[key] = user_storage.save_generated_media(
+        job["owner_uid"], job["project_id"], local_path,
+        filename=f"{shot_id}-{language}.wav",
+        content_type="audio/wav",
+        media_type="audio",
+        title=f"{speaker} · Scene {shot['scene_index']} · Shot {shot['shot_index']} dialogue",
+        metadata={
+            "kind": "production_dialogue_audio",
+            "job_id": job["job_id"],
+            "engine": job["engine"],
+            "scene_id": shot["scene_id"],
+            "shot_id": shot_id,
+            "scene_index": int(shot["scene_index"]),
+            "shot_index": int(shot["shot_index"]),
+            "speaker": speaker,
+            "language": language,
+            "voice": voice,
+            "timeline_start_seconds": float(cue.get("start_seconds", shot.get("timeline_start_seconds", 0))),
+            "duration_seconds": float(cue.get("duration_seconds", 0)),
+        },
+        script_text=script_text,
+    )
+
+
+def _persist_recoverable_source_assets(
+    job: dict[str, Any],
+    shots: list[dict[str, Any]],
+    assets: dict[tuple[str, str], dict[str, Any]],
+    work: Path,
+) -> None:
+    """Backfill Library copies before any temporary checkpoint can be deleted."""
+    for shot in shots:
+        shot_id = str(shot["shot_id"])
+        clip_key = ("production_shot_clip", shot_id)
+        if clip_key not in assets:
+            clip_path = work / f"recover-{shot_id}.mp4"
+            download_gcs_uri(shot["output_uri"], clip_path)
+            _save_permanent_shot_clip(job, shot, clip_path, assets)
+        cue = shot.get("dialogue_audio_cue") or {}
+        audio_key = ("production_dialogue_audio", shot_id)
+        if cue.get("gs_uri") and audio_key not in assets:
+            audio_path = work / f"recover-{shot_id}.wav"
+            download_gcs_uri(cue["gs_uri"], audio_path)
+            _save_permanent_dialogue_audio(job, shot, cue, audio_path, assets)
+
+
 def assemble_production(job_id: str) -> dict[str, Any]:
     job = project_database.get_job(job_id)
     if not job or job.get("job_type") != "movie_production":
@@ -117,6 +221,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         None,
     )
     if existing_output:
+        recovery_shots = project_database.list_all_shots(job_id)
+        asset_index = _production_asset_index(job)
+        with tempfile.TemporaryDirectory(prefix=f"studiovoice-asset-recovery-{job_id[:8]}-") as recovery_dir:
+            _persist_recoverable_source_assets(job, recovery_shots, asset_index, Path(recovery_dir))
         completed = finish_production(job_id, existing_output)
         for blob in _bucket().list_blobs(prefix=f"studiovoice-tmp/productions/{job_id}/"):
             try:
@@ -135,6 +243,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
     batch_size = int(os.environ.get("STUDIOVOICE_ASSEMBLY_BATCH_SHOTS", "8"))
     bucket = _bucket()
     temporary_prefix = f"studiovoice-tmp/productions/{job_id}/"
+    asset_index = _production_asset_index(job)
 
     with tempfile.TemporaryDirectory(prefix=f"studiovoice-assembly-{job_id[:8]}-") as temp:
         work = Path(temp)
@@ -147,6 +256,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             for clip_index, shot in enumerate(group):
                 local = work / f"clip-{group_index + clip_index:06d}.mp4"
                 download_gcs_uri(shot["output_uri"], local)
+                _save_permanent_shot_clip(job, shot, local, asset_index)
                 local_clips.append(local)
             batch = work / f"batch-{len(batch_files):05d}.mp4"
             _concat_group(local_clips, batch)
@@ -207,6 +317,8 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         for cue_index, (shot_index, cue) in enumerate(dialogue_cues):
             cue_path = work / f"dialogue-cue-{cue_index:05d}.wav"
             download_gcs_uri(cue["gs_uri"], cue_path)
+            shot = ordered[shot_index]
+            _save_permanent_dialogue_audio(job, shot, cue, cue_path, asset_index)
             spatial_cues.append({
                 **cue,
                 "source_path": str(cue_path),
@@ -340,6 +452,8 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 ],
                 "spatial_audio_cues": int(mix_summary["audio_cues"]),
                 "generated_dialogue_cues": len(dialogue_cues),
+                "saved_shot_clips": sum(1 for kind, _ in asset_index if kind == "production_shot_clip"),
+                "saved_dialogue_audio_files": sum(1 for kind, _ in asset_index if kind == "production_dialogue_audio"),
                 "spatial_audio_layout": "5.1 + stereo",
                 "subtitle_tracks": [
                     {"language": track["code"], "label": track["label"], "codec": "mov_text"}
@@ -352,8 +466,9 @@ def assemble_production(job_id: str) -> dict[str, Any]:
     # If this update fails, all intermediate shots remain available for a retry.
     completed = finish_production(job_id, media)
 
-    # Temporary shot clips are not library assets. Remove them only after the
-    # completed job and final media record are durable. Lifecycle expiry is fallback.
+    # Temporary shot and dialogue checkpoints are removed only after the final
+    # movie AND their permanent per-shot Library copies are durable. Library assets
+    # are user-owned and are never removed by this worker cleanup.
     for blob in bucket.list_blobs(prefix=temporary_prefix):
         try:
             blob.delete()

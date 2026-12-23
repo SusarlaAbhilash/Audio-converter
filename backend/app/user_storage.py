@@ -325,6 +325,7 @@ def save_generated_media(
     media_type: str,
     title: str,
     metadata: dict[str, Any] | None = None,
+    script_text: str = "",
 ) -> dict[str, Any]:
     path = Path(local_path)
     if not path.is_file():
@@ -332,7 +333,7 @@ def save_generated_media(
     with path.open("rb") as stream:
         return upload_media(
             uid, project_id, stream, filename, content_type, path.stat().st_size,
-            media_type, title=title, metadata=metadata,
+            media_type, title=title, script_text=script_text, metadata=metadata,
         )
 
 
