@@ -493,11 +493,11 @@ function renderMediaCard(item) {
   const meta=document.createElement("span");meta.textContent=formatBytes(item.size_bytes)+" · "+new Date(item.created_at).toLocaleString();
   head.append(title,meta);card.append(head);
   const player=document.createElement(item.media_type==="video"?"video":"audio");player.controls=true;player.preload="metadata";player.className="media-player";card.append(player);
-  const url="/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(item.asset_id)+"/content";
-  fetchBlob(url).then(blob=>player.src=URL.createObjectURL(blob)).catch(e=>{const t=document.createElement("p");t.className="error-text";t.textContent="Preview unavailable: "+e.message;card.append(t);});
+  const signedUrl="/api/projects/"+encodeURIComponent(projectId())+"/media/"+encodeURIComponent(item.asset_id)+"/signed-url";
+  api(signedUrl).then((result)=>{player.src=result.url;}).catch(e=>{const t=document.createElement("p");t.className="error-text";t.textContent="Preview unavailable: "+e.message;card.append(t);});
   const actions=document.createElement("div");actions.className="media-card-actions";
   const download=document.createElement("a");download.className="download";download.textContent="Download";
-  download.href=url+"?download=true";download.target="_blank";download.rel="noopener";
+  download.href="#";download.addEventListener("click",async(event)=>{event.preventDefault();try{const result=await api(signedUrl+"?download=true");window.open(result.url,"_blank","noopener");}catch(e){showToast(e.message,true);}});
   const del=document.createElement("button");del.className="danger-button";del.textContent="Delete from server";
   del.addEventListener("click",async()=>{
     if(!confirm("Delete this file and its attached screenplay from your server library?"))return;
