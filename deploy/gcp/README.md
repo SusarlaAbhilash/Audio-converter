@@ -60,6 +60,7 @@ Build and push the GPU character worker image:
 ```bash
 gcloud builds submit --tag "$REGISTRY/character-gpu:latest" --file workers/gpu/Dockerfile .
 gcloud builds submit --tag "$REGISTRY/video-gpu:latest" --file workers/gpu/video.Dockerfile .
+gcloud builds submit --tag "$REGISTRY/conventional:latest" --file workers/conventional/Dockerfile .
 ```
 
 The GPU image uses the PyTorch 2.15.0 CUDA 13.2 runtime (suitable for the current G2/G4 driver guidance) plus the FLUX inference dependencies. The model weights are downloaded by Diffusers when the worker starts, and cached on the VM disk. Keep the Hugging Face token in Secret Manager if the selected model revision requires authenticated download; never commit it to Git.
@@ -86,7 +87,7 @@ gcloud run deploy studiovoice-api \
   --region "$GCP_REGION" \
   --service-account "studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
   --allow-unauthenticated \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,FIREBASE_PROJECT_ID=$GCP_PROJECT_ID,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080,STUDIOVOICE_FIREBASE_API_KEY=$FIREBASE_WEB_API_KEY,STUDIOVOICE_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,STUDIOVOICE_FIREBASE_APP_ID=$FIREBASE_WEB_APP_ID" \
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,FIREBASE_PROJECT_ID=$GCP_PROJECT_ID,STUDIOVOICE_DATABASE_BACKEND=firestore,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080,STUDIOVOICE_FIREBASE_API_KEY=$FIREBASE_WEB_API_KEY,STUDIOVOICE_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,STUDIOVOICE_FIREBASE_APP_ID=$FIREBASE_WEB_APP_ID" \
   --set-secrets "STUDIOVOICE_TTS_TOKEN=studiovoice-tts-token:latest"
 ```
 
@@ -128,6 +129,7 @@ docker run -d --name studiovoice-character-worker --restart unless-stopped \
   --gpus all --ipc=host -v studiovoice-hf-cache:/models/huggingface \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_DATABASE_BACKEND=firestore \
   -e STUDIOVOICE_MEDIA_SUBSCRIPTION="$STUDIOVOICE_MEDIA_SUBSCRIPTION" \
   -e HF_TOKEN="$HF_TOKEN" \
   "$REGISTRY/character-gpu:latest"
@@ -183,12 +185,13 @@ docker run -d --name studiovoice-video-worker --restart unless-stopped \
   -v /mnt/disks/studiovoice-models:/models \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_DATABASE_BACKEND=firestore \
   -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
   -e HF_TOKEN="$HF_TOKEN" \
   "$REGISTRY/video-gpu:latest"
 ```
 
-The worker consumes from the dedicated video subscription, writes progress to the durable job manifest and stores the completed MP4 under the signed-in user's project prefix. It has no public HTTP port. Do not run the character and video jobs on a smaller GPU concurrently if doing so would exhaust VRAM.
+The worker consumes from the dedicated video subscription, writes progress/scene/shot state to Firestore and stores shot checkpoints/final MP4s in Cloud Storage. It has no public HTTP port. Do not run character and video jobs concurrently on one 24 GB GPU if that would exhaust VRAM. The separate persistent model disk prevents the Wan weights from filling the 24 GB boot disk.
 
 ## Cross-device media and deletion
 
