@@ -87,6 +87,17 @@ def delete_project(uid: str, project_id: str) -> None:
     for collection_name in ("media", "characters", "uploadSessions", "renderJobs"):
         for doc in ref.collection(collection_name).stream():
             doc.reference.delete()
+    for job_snapshot in client().collection(_JOBS).where("owner_uid", "==", _uid(uid)).where(
+        "project_id", "==", _id(project_id, "project ID")
+    ).stream():
+        job_ref_value = job_snapshot.reference
+        for scene_doc in job_ref_value.collection("scenes").stream():
+            for shot_doc in scene_doc.reference.collection("shots").stream():
+                shot_doc.reference.delete()
+            scene_doc.reference.delete()
+        for event_doc in job_ref_value.collection("events").stream():
+            event_doc.reference.delete()
+        job_ref_value.delete()
     ref.delete()
 
 
@@ -256,24 +267,38 @@ def record_asset_usage(uid: str, project_id: str, delta_bytes: int) -> dict[str,
     """Atomically track project storage usage and enforce configured quota."""
     db = client()
     ref = project_ref(uid, project_id)
-    quota = int(os.environ.get("STUDIOVOICE_PROJECT_QUOTA_BYTES", str(20 * 1024**3)))
+    project_quota = int(os.environ.get("STUDIOVOICE_PROJECT_QUOTA_BYTES", str(12 * 1024**3)))
+    user_quota = int(os.environ.get("STUDIOVOICE_USER_QUOTA_BYTES", str(18 * 1024**3)))
+    user_ref = _user(uid)
     @db.transactional
     def apply(transaction):
-        snap = ref.get(transaction=transaction)
-        if not snap.exists:
+        project_snap = ref.get(transaction=transaction)
+        user_snap = user_ref.get(transaction=transaction)
+        if not project_snap.exists:
             raise DatabaseError("Project was not found.")
-        doc = snap.to_dict() or {}
-        used = int(doc.get("storage_bytes", 0))
-        proposed = used + int(delta_bytes)
-        if proposed < 0:
-            proposed = 0
-        if delta_bytes > 0 and proposed > quota:
+        project_doc = project_snap.to_dict() or {}
+        user_doc = user_snap.to_dict() if user_snap.exists else {"user_id": uid, "storage_bytes": 0}
+        project_used = int(project_doc.get("storage_bytes", 0))
+        user_used = int(user_doc.get("storage_bytes", 0))
+        project_proposed = max(0, project_used + int(delta_bytes))
+        user_proposed = max(0, user_used + int(delta_bytes))
+        if delta_bytes > 0 and project_proposed > project_quota:
             raise DatabaseError(
-                f"Project storage quota exceeded ({used / 1024**3:.2f} GiB used of {quota / 1024**3:.2f} GiB). Delete old media or increase the configured quota."
+                f"Project storage quota exceeded ({project_used / 1024**3:.2f} GiB used of {project_quota / 1024**3:.2f} GiB). Delete old media or increase the configured quota."
             )
-        transaction.update(ref, {"storage_bytes": proposed, "updated_at": now()})
-        doc["storage_bytes"] = proposed
-        return doc
+        if delta_bytes > 0 and user_proposed > user_quota:
+            raise DatabaseError(
+                f"Your account storage quota is full ({user_used / 1024**3:.2f} GiB used of {user_quota / 1024**3:.2f} GiB across all projects). Delete older media to free space."
+            )
+        transaction.update(ref, {"storage_bytes": project_proposed, "updated_at": now()})
+        transaction.set(user_ref, {
+            "user_id": uid, "storage_bytes": user_proposed, "updated_at": now()
+        }, merge=True)
+        project_doc["storage_bytes"] = project_proposed
+        project_doc["user_storage_bytes"] = user_proposed
+        project_doc["project_quota_bytes"] = project_quota
+        project_doc["user_quota_bytes"] = user_quota
+        return project_doc
     return apply(db.transaction())
 
 
