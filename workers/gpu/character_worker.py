@@ -25,7 +25,7 @@ MODEL_ID = os.environ.get("STUDIOVOICE_CHARACTER_MODEL", "black-forest-labs/FLUX
 BUCKET_NAME = os.environ["STUDIOVOICE_GCS_BUCKET"]
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ["GCP_PROJECT_ID"]
 SUBSCRIPTION_NAME = os.environ.get("STUDIOVOICE_MEDIA_SUBSCRIPTION", "studiovoice-media-worker")
-ASSET_PREFIX = "studiovoice/characters/"
+ASSET_PREFIX = "studiovoice/users/"
 
 
 def utc_now() -> str:
@@ -117,7 +117,8 @@ class CharacterDesignWorker:
             "error": None,
         })
         assets: list[dict[str, Any]] = []
-        prompt = build_prompt(character)
+        visual_style = str(event.get("visual_style", document.get("visual_style", "realistic")))
+        prompt = build_prompt(character, visual_style)
         with self._lock:
             for index in range(count):
                 seed = int.from_bytes(os.urandom(4), "big")
@@ -133,9 +134,12 @@ class CharacterDesignWorker:
                 image = result.images[0]
                 buffer = BytesIO()
                 image.save(buffer, format="PNG", optimize=True)
+                owner_uid = str(event.get("owner_uid", document.get("owner_uid", "")))
+                if not owner_uid or not owner_uid.replace("-", "").replace("_", "").isalnum():
+                    raise ValueError("Character job has no valid owner UID.")
                 object_name = (
-                    f"{ASSET_PREFIX}{event.get('project_id', 'default')}/"
-                    f"{character.get('id', job_id)}/{job_id}/candidate-{index + 1:02d}.png"
+                    f"{ASSET_PREFIX}{owner_uid}/projects/{event.get('project_id', 'default')}/"
+                    f"characters/{character.get('id', job_id)}/generation/{job_id}/candidate-{index + 1:02d}.png"
                 )
                 blob = self.bucket.blob(object_name)
                 blob.upload_from_string(buffer.getvalue(), content_type="image/png")
@@ -165,6 +169,9 @@ class CharacterDesignWorker:
     def callback(self, message) -> None:
         try:
             event = json.loads(message.data.decode("utf-8"))
+            if event.get("job_type") != "character_design":
+                message.ack()
+                return
             self.process(event)
             message.ack()
         except Exception:
