@@ -587,6 +587,12 @@ def import_rigged_model(path, name, position, animation="idle", duration_frames=
     before_actions = set(bpy.data.actions)
     suffix = path.suffix.lower()
     try:
+        # Import operators are bundled add-ons in standard Blender distributions.
+        for addon_name in ("io_scene_gltf2", "io_scene_fbx"):
+            try:
+                bpy.ops.preferences.addon_enable(module=addon_name)
+            except Exception:
+                pass
         if suffix in {".glb", ".gltf"}:
             bpy.ops.import_scene.gltf(filepath=str(path))
         elif suffix == ".fbx":
