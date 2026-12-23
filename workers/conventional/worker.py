@@ -90,8 +90,10 @@ class ConventionalCinemaWorker:
             "worker": "conventional-cpu",
         })
         if not job.get("started_at"):
+            started_at = datetime.now(timezone.utc).isoformat()
             project_database.update_job(job_id, {
-                "started_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                "started_at": started_at,
+                "eta_updated_at": started_at,
                 "status": "processing",
                 "current_stage": "rendering",
                 "stage_detail": "Conventional Cinema CPU renderer started.",
