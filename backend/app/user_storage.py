@@ -745,6 +745,7 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
     root = _project_root(uid, project_id)
     bucket = _bucket()
     pending_blob = bucket.blob(f"{root}/{MEDIA_PREFIX}/upload_sessions/{asset_id}.json")
+    usage_reserved = False
     try:
         if project_database.enabled():
             pending = project_database.get_upload_session(uid, project_id, asset_id)
@@ -792,6 +793,7 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
         }
         if use_db:
             project_database.record_asset_usage(uid, project_id, int(record["size_bytes"]))
+            usage_reserved = True
             project_database.create_media(uid, project_id, record)
             project_database.delete_upload_session(uid, project_id, asset_id)
             record.pop("script_text", None)
@@ -810,10 +812,9 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
             if "script_object" in locals() and script_object:
                 bucket.blob(script_object).delete()
             if project_database.enabled():
-                existing = project_database.get_media(uid, project_id, asset_id)
-                if existing:
-                    project_database.delete_media(uid, project_id, asset_id)
-                    project_database.record_asset_usage(uid, project_id, -int(existing.get("size_bytes", 0)))
+                project_database.delete_media(uid, project_id, asset_id)
+                if usage_reserved:
+                    project_database.record_asset_usage(uid, project_id, -int(pending.get("size_bytes", 0)))
                 project_database.delete_upload_session(uid, project_id, asset_id)
             elif pending_blob.exists():
                 pending_blob.delete()
@@ -826,10 +827,9 @@ def complete_resumable_upload(uid: str, project_id: str, asset_id: str) -> dict[
             if "script_object" in locals() and script_object:
                 bucket.blob(script_object).delete()
             if project_database.enabled():
-                existing = project_database.get_media(uid, project_id, asset_id)
-                if existing:
-                    project_database.delete_media(uid, project_id, asset_id)
-                    project_database.record_asset_usage(uid, project_id, -int(existing.get("size_bytes", 0)))
+                project_database.delete_media(uid, project_id, asset_id)
+                if usage_reserved:
+                    project_database.record_asset_usage(uid, project_id, -int(pending.get("size_bytes", 0)))
                 project_database.delete_upload_session(uid, project_id, asset_id)
             elif pending_blob.exists():
                 pending_blob.delete()
