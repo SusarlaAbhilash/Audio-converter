@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from workers.conventional.spatial_audio import (
+    SAMPLE_RATE,
+    SpatialAudioError,
+    _speaker_gains,
+    render_spatial_audio_mix,
+)
+
+
+def make_wav(path: Path, seconds: float = 2.0, channels: int = 1, frequency: float = 440.0) -> Path:
+    count = int(SAMPLE_RATE * seconds)
+    time = np.arange(count, dtype=np.float32) / SAMPLE_RATE
+    tone = (0.15 * np.sin(2 * math.pi * frequency * time)).astype(np.float32)
+    samples = np.stack([tone] * channels, axis=1) if channels > 1 else tone[:, None]
+    pcm = np.clip(samples * 32767, -32768, 32767).astype("<i2")
+    with wave.open(str(path), "wb") as output:
+        output.setnchannels(channels)
+        output.setsampwidth(2)
+        output.setframerate(SAMPLE_RATE)
+        output.writeframes(pcm.tobytes())
+    return path
+
+
+def probe_audio(path: Path) -> dict:
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "stream=channels,channel_layout,sample_rate", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)["streams"][0]
+
+
+def test_equal_power_pan_places_left_and_right_sources():
+    left_idx, left_gain = _speaker_gains(np.array([-30.0], dtype=np.float32))
+    right_idx, right_gain = _speaker_gains(np.array([30.0], dtype=np.float32))
+    assert left_idx.tolist() == [[0, 2]]  # Front-left then centre.
+    assert left_gain[0, 0] == pytest.approx(1.0)
+    assert left_gain[0, 1] == pytest.approx(0.0, abs=1e-6)
+    assert right_idx.tolist() == [[1, 5]]  # Front-right then surround-right.
+    assert right_gain[0, 0] == pytest.approx(1.0)
+    assert right_gain[0, 1] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_mixes_multiple_cues_to_six_and_two_channels(tmp_path: Path):
+    voice = make_wav(tmp_path / "voice.wav", frequency=220)
+    bus = make_wav(tmp_path / "bus.wav", frequency=330)
+    rain = make_wav(tmp_path / "rain.wav", channels=2, frequency=550)
+    out_51 = tmp_path / "mix-51.wav"
+    out_stereo = tmp_path / "mix-stereo.wav"
+
+    result = render_spatial_audio_mix(
+        [
+            {"source_path": str(voice), "mode": "point", "from_azimuth": 180,
+             "to_azimuth": 180, "gain_db": -3},
+            {"source_path": str(bus), "mode": "point", "from_azimuth": -90,
+             "to_azimuth": 90, "gain_db": -6, "lfe_send": 0.25},
+            {"source_path": str(rain), "mode": "ambience", "gain_db": -12},
+        ],
+        2.0, out_51, out_stereo, tmp_path / "work", chunk_seconds=1,
+    )
+
+    assert result["audio_cues"] == 3
+    assert probe_audio(out_51)["channels"] == 6
+    assert probe_audio(out_stereo)["channels"] == 2
+    assert probe_audio(out_51)["sample_rate"] == "48000"
+    assert probe_audio(out_stereo)["sample_rate"] == "48000"
+    assert out_51.stat().st_size > 100_000
+    assert out_stereo.stat().st_size > 50_000
+
+
+def test_rejects_cue_with_out_of_range_azimuth(tmp_path: Path):
+    source = make_wav(tmp_path / "voice.wav")
+    with pytest.raises(SpatialAudioError, match="azimuth"):
+        render_spatial_audio_mix(
+            [{"source_path": str(source), "from_azimuth": 181}],
+            2.0, tmp_path / "51.wav", tmp_path / "2.wav", tmp_path / "work",
+        )
