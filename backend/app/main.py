@@ -56,7 +56,11 @@ class CharacterDesignRequest(BaseModel):
     project_id: str = Field(default="default", min_length=1, max_length=80, pattern="^[A-Za-z0-9_-]+$")
 
 
-class CharacterApprovalRequest(BaseModel):\n    asset_index: int = Field(ge=0, le=3)\n\n\nclass PronunciationRequest(BaseModel):
+class CharacterApprovalRequest(BaseModel):
+    asset_index: int = Field(ge=0, le=3)
+
+
+class PronunciationRequest(BaseModel):
     term: str = Field(min_length=1, max_length=160)
     language: str = Field(pattern="^(en|te)$")
     spoken_form: str = Field(min_length=1, max_length=240)
