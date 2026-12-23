@@ -148,7 +148,7 @@ def submit_production(
         matching = next((item for item in saved_characters if str(item.get("name", "")).strip().upper() == normalized_name and item.get("visual_style") == "3d"), None)
         if not matching:
             raise ProductionError(f"No saved 3D character named {character_name!r} exists in this project.")
-        model = user_storage.get_media(owner_uid, project_id, str(asset_id))
+        model = user_storage.get_media(owner_uid, project_id, str(asset_id)) or {}
         if model.get("media_type") != "model":
             raise ProductionError(f"The model assigned to {character_name!r} is not a 3D model-library asset.")
         extension = __import__("pathlib").Path(str(model.get("filename") or "")).suffix.lower()
