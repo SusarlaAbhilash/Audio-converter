@@ -106,8 +106,8 @@ def submit_production(
     character_reference_uri = None
     if character_id:
         character = user_storage.get_character(owner_uid, project_id, character_id)
-        if engine == "conventional" and character.get("asset_source") != "upload":
-            raise ProductionError("Conventional Cinema uses uploaded character artwork, not AI-generated designs.")
+        if engine == "conventional" and visual_style != "3d" and character.get("asset_source") != "upload":
+            raise ProductionError("Conventional Cinema 2D/2.5D uses uploaded character artwork; 3D mode can use saved character profiles.")
         if character.get("visual_style") != visual_style:
             raise ProductionError("The selected character uses a different visual style.")
         character_reference_uri = character.get("canonical_image_uri")
