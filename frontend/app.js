@@ -791,11 +791,18 @@ function makeSpatialAudioCueRow(saved = {}) {
   gain.min = "-60"; gain.max = "12"; gain.step = "1";
   gain.value = saved.gain_db ?? 0; gainLabel.append(gain);
 
+  const lfeLabel = document.createElement("label");
+  lfeLabel.textContent = "LFE send (0–1)";
+  const lfe = document.createElement("input");
+  lfe.type = "number"; lfe.className = "cue-lfe";
+  lfe.min = "0"; lfe.max = "1"; lfe.step = "0.1";
+  lfe.value = saved.lfe_send ?? 0; lfeLabel.append(lfe);
+
   const remove = document.createElement("button");
   remove.type = "button"; remove.className = "danger-button";
   remove.textContent = "Remove";
   remove.addEventListener("click", () => row.remove());
-  row.append(sourceLabel, presetLabel, startLabel, durationLabel, gainLabel, remove);
+  row.append(sourceLabel, presetLabel, startLabel, durationLabel, gainLabel, lfeLabel, remove);
   return row;
 }
 
@@ -807,7 +814,8 @@ function renderSpatialAudioCueRows() {
     preset: row.querySelector(".cue-preset")?.value || "front_center",
     start_seconds: row.querySelector(".cue-start")?.value || 0,
     duration_seconds: row.querySelector(".cue-duration")?.value || "",
-    gain_db: row.querySelector(".cue-gain")?.value || 0
+    gain_db: row.querySelector(".cue-gain")?.value || 0,
+    lfe_send: row.querySelector(".cue-lfe")?.value || 0
   }));
   container.replaceChildren();
   saved.forEach((cue) => container.append(makeSpatialAudioCueRow(cue)));
@@ -826,7 +834,7 @@ function readSpatialAudioCues() {
         start_seconds: Number(row.querySelector(".cue-start").value || 0),
         duration_seconds: durationValue ? Number(durationValue) : null,
         gain_db: Number(row.querySelector(".cue-gain").value || 0),
-        lfe_send: 0
+        lfe_send: Number(row.querySelector(".cue-lfe").value || 0)
       };
     })
     .filter(Boolean);
