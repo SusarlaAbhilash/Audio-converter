@@ -38,4 +38,4 @@ Each shot has a bounded Blender process timeout. The shared worker heartbeat and
 
 The procedural humanoid is a stylized base actor, not a photorealistic digital human. Grapheme-timed mouth poses are not phoneme/audio-aligned lip-sync. Bone-name retargeting assumes a roughly humanoid skeleton; unusual/custom rigs need authored compatible animation clips. Storyboard action classification is rule-based; it does not yet understand arbitrary complex choreography, object contact, collision, crowd behavior or physically simulated stunts.
 
-CI tests exercise payload validation, missing-Blender handling, frame sequence verification and FFmpeg orchestration with mocked subprocesses. A real Blender render and a GCP VM sample production must still be acceptance-tested before production-scale use.
+CI tests exercise payload validation, missing-Blender handling, frame sequence verification and FFmpeg orchestration with mocked subprocesses, plus a real low-resolution three-frame Blender Cycles CPU render. A complete 5–10-second GCP shot, imported-model render and full MP4 acceptance sample must still be checked on the deployed worker before production-scale use.
