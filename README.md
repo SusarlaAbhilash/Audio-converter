@@ -1,160 +1,160 @@
-# StudioVoice — GCP screenplay, video and audio studio
+# StudioVoice — GCP screenplay, Conventional Cinema and AI Cinema
 
-StudioVoice is a browser-based creative workspace for screenplay narration and AI-generated cinematic scenes. The production runtime is Google Cloud Platform: your laptop and phone are browser clients. Projects, scripts, reference images, audio files, generated videos and job records are stored server-side in a private Cloud Storage bucket.
+StudioVoice is a browser-based film-previsualization and narration workspace. Production jobs run on GCP; the browser is only the client. The product has two production engines:
 
-## What is implemented
+1. **Conventional Cinema** — no generative image/video AI. A CPU worker creates deterministic image-based 2D/2.5D animatic shots from uploaded project artwork and assembles them into an MP4.
+2. **AI Cinema** — FLUX character artwork and Wan 2.2 text/image-to-video shots rendered by a private GCP GPU worker, followed by the same final movie assembler.
 
-### User accounts and cross-device projects
-- Firebase Authentication with Google sign-in and email/password sign-in.
-- Backend verification of Firebase ID tokens; the server derives the user ID from the verified token.
-- Cloud-backed project list, create, open, update and delete operations.
-- Screenplay text and per-character English/Telugu voice assignments auto-save to the active project.
-- Project and media records are scoped beneath the signed-in Firebase UID in Cloud Storage. Signing in with the same account on another device opens the same projects and files.
+Both engines share the screenplay, characters, project media library, storyboard/job database and production progress UI.
 
-### Separate Video and Audio areas
-- Video Studio and Audio Studio are separate tabs.
-- Video Library and Audio Library show assets from the current project.
-- Audio uploads can include the corresponding screenplay/dialogue text as a stored attachment.
-- Generated narration WAVs are saved automatically to the Audio Library with the exact screenplay text used for that render.
-- Uploaded and generated MP4s are saved to the Video Library.
-- Large browser uploads use authenticated GCS resumable sessions; video/audio bytes go directly from the browser to Cloud Storage instead of passing through the Cloud Run API.
-- Media playback/download uses short-lived signed Cloud Storage URLs issued only after ownership verification.
-- Users can delete audio/video files from the library. The API deletes the object, attached script sidecar (if any) and manifest from the project bucket prefix. If Cloud Storage soft-delete retention is enabled, an administrator may retain recoverable data until its retention expiry.
+## Accounts, projects and cross-device persistence
 
-### Character design
-All six combinations are available in the UI:
+- Firebase Authentication supports Google and email/password login.
+- FastAPI verifies Firebase ID tokens and derives the user ID from the verified token.
+- Firestore is the database of record when STUDIOVOICE_DATABASE_BACKEND=firestore.
+- Projects, screenplay text, voice assignments, characters, media manifests, storage counters, production jobs, scene/shot checkpoints, progress events and output IDs are stored in Firestore.
+- Long screenplay and attached text are split into ordered Firestore chunks.
+- Audio, video and image bytes are stored in private Cloud Storage; Firestore stores their object references and metadata.
+- Signing in with the same account on another device retrieves the same projects, production jobs and media.
+- Large uploads use authenticated Cloud Storage resumable sessions.
+- Playback/download uses short-lived signed GCS URLs issued after server-side ownership verification.
+- Users can delete media from Audio Library or Video Library. The API deletes the object, its object generations, attached text and Firestore metadata, then frees the storage quota.
 
-| Character style | Reference image source |
+Default Firestore-mode quotas:
+- 12 GiB per project.
+- 18 GiB per Firebase account across projects.
+- 8 GiB maximum final MP4 output.
+
+Override with STUDIOVOICE_PROJECT_QUOTA_BYTES, STUDIOVOICE_USER_QUOTA_BYTES and STUDIOVOICE_MAX_OUTPUT_BYTES. These are media-library quotas, not VM boot-disk capacity.
+
+## Separate workspaces
+
+- **Video Studio:** scene prompts, character references, engine selector, full-movie production, scene/shot progress and job history.
+- **Audio Studio:** screenplay parsing, per-character English/Telugu voices, pronunciation dictionary and WAV narration.
+- **Video Library:** uploaded/generated MP4s, playback, download and deletion.
+- **Audio Library:** uploaded/generated audio, attached script text, playback, download and deletion.
+
+Generated screenplay WAVs are automatically saved to the Audio Library with the screenplay text used for the render. The movie production panel can select an Audio Library WAV as its soundtrack. Spoken dialogue is not automatically synthesized and aligned per shot by the movie pipeline yet; select a rendered/uploaded WAV to add speech/audio to the final MP4.
+
+## Character visual choices
+
+All six UI combinations are available:
+
+| Character appearance | Image source |
 |---|---|
-| Realistic human characters | Upload a reference image or generate original character designs |
-| 3D animated characters | Upload a reference image or generate original character designs |
-| 2D illustrated characters | Upload a reference image or generate original character designs |
+| Realistic human | Upload reference or generate original design |
+| 3D animated | Upload reference or generate original design |
+| 2D illustrated | Upload reference or generate original design |
 
-- Upload an image and save it as a project character reference.
-- Or generate 2–4 original character candidates with FLUX.1 schnell, review them and approve one canonical design.
-- The approved design, prompt, seed, model and character metadata are stored with the project.
-- Character references can be selected as image-to-video starting frames.
+- Uploaded character images are saved with the project.
+- AI-generated 2–4 candidate designs use FLUX.1 schnell; the user can approve a canonical reference and retain prompt/seed metadata.
+- Saved character references are matched to screenplay speaker names for dialogue shots.
 
-### First video-generation path
-- Wan 2.2 TI2V-5B worker on a private GCP GPU VM.
-- Text-to-video from a scene prompt.
-- Image-to-video from an uploaded or approved character reference.
-- 5, 8 or 10-second individual shots, 24 fps, landscape or portrait framing.
-- Pub/Sub job queue and durable progress/failure records in Cloud Storage.
-- Completed MP4s are stored under the owning user's project prefix and appear in Video Library.
+The 3D and 2D choices select artwork styles; they do not automatically create rigged 3D models or full-body animation rigs.
 
-### Existing audio workflow
-- FastAPI backend and browser UI.
-- TXT/Markdown/DOCX screenplay import with Telugu Unicode.
-- Screenplay parser for scene headings, uppercase and Telugu speaker cues, inline `NAME: dialogue`, V.O./O.S., parentheticals and action narration.
-- Ten Mithi v1 Edge voices (five male, five female) for English and Telugu.
-- Per-character voice assignment and voice previews.
-- Pronunciation dictionary and stitched WAV narration.
-- Generated audio and optional script attachment persist in the signed-in user's Cloud Storage project.
+## Long-form movie pipeline
 
-## Current video scope and remaining work
+1. The API saves the screenplay and creates a durable Firestore production job.
+2. The storyboard planner separates the screenplay into scenes and individual shots, retaining speaker names, dialogue text and scene order.
+3. Each shot is stored as a Firestore checkpoint and queued independently through Pub/Sub.
+4. The selected worker renders one shot and saves its intermediate MP4 to a temporary Cloud Storage prefix.
+5. Firestore records shot status, completed counts, percentage, current stage, elapsed time, ETA and worker heartbeat.
+6. After all shots finish, a shared FFmpeg assembler concatenates the clips, embeds dialogue subtitles and optionally muxes the selected Audio Library soundtrack WAV.
+7. The final MP4 is saved as a normal user-owned Video Library item. Intermediate shot clips are removed after the completed job and final asset are committed.
 
-The Wan worker renders individual scene shots from prompts or reference images. The following are not yet implemented:
-- Full screenplay-to-storyboard planning and shot breakdown.
-- Multi-shot scene/timeline editor, shot ordering, camera controls and continuity tools.
-- EchoMimicV3 talking-character facial/body animation.
-- Verified Telugu phoneme/lip-sync path. Telugu narration works, but Telugu talking-character animation is not claimed ready.
-- Transitions, subtitles, ambience, Foley and music tracks.
-- FFmpeg assembly of multiple generated shots into a final H.264/AAC screenplay-length MP4.
-- Production-grade project revision history and render cancellation/recovery UI.
+The browser only observes job status; it does not own the work. Logging out, closing the browser or switching devices does not cancel a production. GCP workers continue while running. If a worker VM stops, processing pauses until it is started again; Pub/Sub retains messages for the configured seven-day period. Shot-level Firestore leases prevent duplicate concurrent rendering, and stale-job recovery can requeue abandoned checkpoints after a worker restart.
 
-Do not treat this first Wan implementation as a fully automated feature-film renderer. It is an individual-shot generation and review workflow.
+The ETA starts with a configurable per-shot estimate and improves using completed-shot timings. It is an estimate, not a guaranteed finish time. The default storyboard limit is 1,200 shots and can be raised after reviewing storage, time and cost.
 
-## GCP architecture
+## Conventional Cinema — no generative AI
 
-- **API/UI:** FastAPI on Cloud Run.
-- **Authentication:** Firebase Authentication in the browser and Firebase Admin ID-token verification in FastAPI.
-- **Speech:** private CPU Mithi v1 Edge service reached through `STUDIOVOICE_TTS_URL`.
-- **Character design:** private GPU Compute Engine worker using FLUX.1 schnell.
-- **Video generation:** private GPU Compute Engine worker using Wan 2.2 TI2V-5B.
-- **Queues:** Pub/Sub media topic with separate character and video worker subscriptions.
-- **Storage:** private Cloud Storage for projects, jobs, scripts, references, audio and MP4 assets.
-- **IAM:** separate API, speech and GPU worker service accounts; application-level ownership checks on all user project and media endpoints.
+- Runs on a private CPU VM; it does not load FLUX, Wan or other generative video models.
+- Uses uploaded character/scene artwork, scripted shot compositions, deterministic 2D/2.5D camera pan/zoom, image treatment, speaker labels/dialogue cards and FFmpeg encoding.
+- Reuses saved character reference images for matching dialogue speakers.
+- Saves shot checkpoints to temporary GCS storage and uses the shared final assembler.
 
-Wan's documented single-GPU TI2V-5B path requires at least 24 GB VRAM, making an NVIDIA L4 (24 GB) the minimum target. A larger G4 RTX PRO 6000 offers more memory headroom. Check current quota and machine availability in your project. GPU VMs are billed while they run and are not an always-free resource. Refer to [Google Compute Engine GPU documentation](https://cloud.google.com/compute/docs/gpus) and the [Wan 2.2 model card](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B).
+**Important limitation:** the current Conventional Cinema worker is an asset-based 2D/2.5D animatic renderer. It can assemble a screenplay into a review MP4, but it is not yet a rigged photorealistic 3D actor/scene production system. Realistic 3D performances require supplied rigged character models, environments and authored animation clips or a separately authored Blender asset pipeline. It cannot invent new realistic actors/locations from text without generative AI or prepared assets.
 
-## Deploy / update in your GCP project
+## AI Cinema
 
-The project includes a bootstrap script and complete guide:
+- FLUX.1 schnell worker for original character artwork.
+- Wan 2.2 TI2V-5B worker for text-to-video and image-to-video storyboard shots.
+- 5/8/10-second shots, 24 fps, landscape or portrait.
+- Per-shot prompts, seeds and output checkpoints are retained in the production records.
+- Shared subtitle/audio muxing and final MP4 assembly.
 
-- [GCP deployment guide](deploy/gcp/README.md)
-- [GCP video and character architecture](docs/GCP_VIDEO_CHARACTER_PIPELINE.md)
+Wan's documented single-GPU TI2V-5B path needs roughly 24 GB VRAM; an NVIDIA L4 is one possible minimum. GPU VRAM is different from VM disk storage. The Wan checkpoint snapshot is about 34 GB, so it cannot be stored on a 24 GB boot disk. Use a separate persistent model disk (the deployment guide recommends 100–150 GB), plus separate scratch space for final assembly. A 24 GB disk does not provide 24 GB VRAM. Confirm GCP GPU quota/capacity and model access before enabling AI Cinema. GPU instances incur charges while running.
 
-The bootstrap script creates:
-- Private Cloud Storage bucket with uniform access and public access prevention.
-- Pub/Sub topic, character-worker subscription and video-worker subscription.
-- Artifact Registry repository.
-- API, speech and GPU service accounts.
-- Required Storage/Pub/Sub/Artifact Registry IAM roles and API self-signing permission for short-lived media URLs.
+## Important feature boundaries
 
-Run from the repository root:
+- The movie pipeline creates storyboard shots and assembles them into one MP4. It is a scene/shot production and review system, not a guaranteed cinema-release renderer.
+- Conventional Cinema currently makes image-based 2D/2.5D animatic shots, not rigged photorealistic 3D performances.
+- AI Cinema depends on the private Wan GPU worker and sufficient GPU VRAM/model storage.
+- Dialogue text is captioned from the screenplay. For spoken movie dialogue, render/upload a soundtrack WAV in Audio Studio and select it in production. Per-line audio alignment/lip-sync inside each shot is not yet implemented.
+- EchoMimic talking-character facial/body animation and validated Telugu phoneme-level lip-sync remain future milestones. Telugu narration is supported; Telugu talking-character lip-sync is not yet claimed supported.
+- GitHub CI mocks cloud services/model inference; it does not provision the user's GCP resources or run real Wan inference. End-to-end GCP acceptance testing is required.
 
-```bash
+## GCP deployment
+
+See the full GCP deployment guide and cinema architecture:
+- deploy/gcp/README.md
+- docs/GCP_VIDEO_CHARACTER_PIPELINE.md
+
+The bootstrap provisions private Cloud Storage, Firestore Native, a Pub/Sub topic and character/AI-video/conventional subscriptions, Artifact Registry, separate API/speech/GPU/conventional service accounts and scoped IAM permissions.
+
+Set names and run the bootstrap:
+
+~~~bash
 export GCP_PROJECT_ID="your-project-id"
 export GCP_REGION="asia-south1"
 export STUDIOVOICE_GCS_BUCKET="studiovoice-media-unique-suffix"
 export STUDIOVOICE_MEDIA_TOPIC="studiovoice-media-jobs"
 export STUDIOVOICE_MEDIA_SUBSCRIPTION="studiovoice-media-worker"
 export STUDIOVOICE_VIDEO_SUBSCRIPTION="studiovoice-video-worker"
+export STUDIOVOICE_CONVENTIONAL_SUBSCRIPTION="studiovoice-conventional-worker"
 
 gcloud auth login
 gcloud config set project "$GCP_PROJECT_ID"
 bash deploy/gcp/bootstrap.sh
-```
+~~~
 
-Then follow the deployment guide to configure Firebase providers/web app settings, build containers, deploy the API and speech worker, and run the character/video GPU workers. GitHub commits do not create or modify resources in your GCP project.
+Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore. Configure Firebase sign-in and migrate existing GCS project metadata using tools/migrate_gcs_to_firestore.py --uid FIREBASE_UID. Then build/deploy the speech, Conventional Cinema and AI Cinema workers according to the deployment guide.
 
-### Containers
+### Container images
 
-- Root `Dockerfile`: API and browser UI.
-- `workers/speech/Dockerfile`: Mithi v1 Edge CPU speech worker.
-- `workers/gpu/Dockerfile`: FLUX.1 schnell character worker.
-- `workers/gpu/video.Dockerfile`: Wan 2.2 video worker.
+- Root Dockerfile: FastAPI API/browser app.
+- workers/speech/Dockerfile: private Mithi v1 Edge CPU speech worker.
+- workers/gpu/Dockerfile: FLUX.1 schnell character-design GPU worker.
+- workers/gpu/video.Dockerfile: Wan 2.2 AI Cinema GPU worker.
+- workers/conventional/Dockerfile: CPU-only Conventional Cinema worker.
 
-Firebase Authentication must be configured in Firebase Console:
-- Enable Google and Email/Password sign-in providers.
-- Add the Cloud Run/custom domain to Firebase authorized domains.
-- Set `FIREBASE_PROJECT_ID`, `STUDIOVOICE_FIREBASE_API_KEY`, `STUDIOVOICE_FIREBASE_AUTH_DOMAIN`, and `STUDIOVOICE_FIREBASE_APP_ID` on the API service.
-- Do not set `STUDIOVOICE_AUTH_DISABLED=true` in production.
+Do not expose worker ports or the Cloud Storage bucket publicly. Cloud Run must allow users to load the sign-in UI; protected data endpoints verify Firebase ID tokens. Keep STUDIOVOICE_AUTH_DISABLED unset/false in production.
 
-Do not expose worker ports or make the Cloud Storage bucket public. The Cloud Run web app must be browser-accessible for login; user data APIs require a valid Firebase ID token.
-
-## Key API routes
+## Main production API routes
 
 | Route | Purpose |
 |---|---|
-| `GET /api/config` | Public Firebase web config |
-| `GET /api/projects` | List the signed-in user's projects |
-| `POST /api/projects` | Create a project |
-| `GET/PUT/DELETE /api/projects/{project_id}` | Read/update/delete a project |
-| `POST /api/projects/{project_id}/media/upload-session` | Create a user-scoped Cloud Storage resumable upload |
-| `POST /api/projects/{project_id}/media/{asset_id}/complete-upload` | Verify and register completed direct uploads |
-| `POST /api/projects/{project_id}/media` | Small multipart media upload |
-| `GET /api/projects/{project_id}/media` | List project assets by media type |
-| `DELETE /api/projects/{project_id}/media/{asset_id}` | Delete the asset and its sidecar text |
-| `POST /api/projects/{project_id}/characters/reference` | Upload and save a character reference |
-| `POST /api/characters/design` | Queue original character candidates |
-| `POST /api/video/generate` | Queue Wan 2.2 video generation |
-| `GET /api/media-jobs/{job_id}` | Check character/video job progress |
-| `POST /api/render` | Generate and persist a screenplay narration WAV |
+| POST /api/productions | Save screenplay, create scene/shot storyboard and start production |
+| GET /api/productions?project_id=... | List project production jobs |
+| GET /api/productions/{job_id} | Retrieve job, scene/shot progress, events and ETA |
+| POST /api/productions/{job_id}/cancel | Request cancellation at a safe shot boundary |
+| POST /api/video/generate | Queue a standalone Wan video shot |
+| GET /api/projects/{project_id}/media | List cloud media by type |
+| DELETE /api/projects/{project_id}/media/{asset_id} | Delete media and free quota |
+| POST /api/render | Generate and save a screenplay narration WAV |
 
 ## Tests
 
-```bash
+~~~bash
 python -m pip install -r backend/requirements.txt
 python -m pytest -q
 python -m compileall -q backend tools workers
 node --check frontend/app.js
 bash -n deploy/gcp/bootstrap.sh
-```
+~~~
 
-CI runs the automated suite on Python 3.11 and 3.12. Cloud services and model inference are mocked in ordinary CI; actual GCP IAM/networking, GPU inference speed, visual quality, and lip-sync must be validated in the target GCP project.
+CI runs on Python 3.11 and 3.12. GCP services and model inference are mocked in CI; actual IAM, queue delivery, Wan inference, FFmpeg assembly, cross-device access and restart recovery must be acceptance-tested in the target GCP project.
 
 ## Local development
 
-Windows local TTS scripts are retained for development and regression testing. GCP is the intended runtime for the deployed project; the browser does not need to run the AI models locally.
+Windows local TTS scripts remain for development/regression. GCP is the intended production runtime; the browser does not execute the AI models.
