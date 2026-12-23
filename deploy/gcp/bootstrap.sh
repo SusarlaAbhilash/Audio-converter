@@ -11,6 +11,7 @@ SPEECH_SA_NAME="${STUDIOVOICE_SPEECH_SA:-studiovoice-speech}"
 REGISTRY_NAME="studiovoice"
 TOPIC="${STUDIOVOICE_MEDIA_TOPIC:-studiovoice-media-jobs}"
 SUBSCRIPTION="${STUDIOVOICE_MEDIA_SUBSCRIPTION:-studiovoice-media-worker}"
+VIDEO_SUBSCRIPTION="${STUDIOVOICE_VIDEO_SUBSCRIPTION:-studiovoice-video-worker}"
 
 API_SA="${API_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
 GPU_SA="${GPU_SA_NAME}@${GCP_PROJECT_ID}.iam.gserviceaccount.com"
@@ -25,7 +26,9 @@ gcloud services enable \
   artifactregistry.googleapis.com \
   cloudbuild.googleapis.com \
   secretmanager.googleapis.com \
-  iam.googleapis.com
+  iam.googleapis.com \
+  identitytoolkit.googleapis.com \
+  firebase.googleapis.com
 
 if ! gcloud artifacts repositories describe "$REGISTRY_NAME" --location="$GCP_REGION" >/dev/null 2>&1; then
   gcloud artifacts repositories create "$REGISTRY_NAME" \
@@ -46,6 +49,11 @@ fi
 if ! gcloud pubsub subscriptions describe "$SUBSCRIPTION" >/dev/null 2>&1; then
   gcloud pubsub subscriptions create "$SUBSCRIPTION" \
     --topic="$TOPIC" --message-retention-duration=7d \
+    --ack-deadline=600 --expiration-period=never
+fi
+if ! gcloud pubsub subscriptions describe "$VIDEO_SUBSCRIPTION" >/dev/null 2>&1; then
+  gcloud pubsub subscriptions create "$VIDEO_SUBSCRIPTION" \\
+    --topic="$TOPIC" --message-retention-duration=7d \\
     --ack-deadline=600 --expiration-period=never
 fi
 
@@ -78,7 +86,8 @@ echo "Project: $GCP_PROJECT_ID"
 echo "Region: $GCP_REGION"
 echo "Private bucket: gs://$STUDIOVOICE_GCS_BUCKET"
 echo "Pub/Sub topic: $TOPIC"
-echo "Pub/Sub subscription: $SUBSCRIPTION"
+echo "Character worker subscription: $SUBSCRIPTION"
+echo "Video worker subscription: $VIDEO_SUBSCRIPTION"
 echo "API service account: $API_SA"
 echo "GPU worker service account: $GPU_SA"
 echo "Speech worker service account: $SPEECH_SA"
