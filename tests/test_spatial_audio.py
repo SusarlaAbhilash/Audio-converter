@@ -123,3 +123,42 @@ def test_optional_lfe_send_routes_filtered_low_frequency_effects(tmp_path: Path)
         samples = samples.reshape(-1, 6).astype(np.float32)
     lfe_rms = np.sqrt(np.mean(samples[:, 3] ** 2))
     assert lfe_rms > 0
+
+
+def test_silent_movie_exports_two_selectable_ac3_tracks_with_subtitles(tmp_path: Path):
+    video = tmp_path / "silent-video.mp4"
+    surround = tmp_path / "surround.wav"
+    stereo = tmp_path / "stereo.wav"
+    output = tmp_path / "dual-track.mp4"
+    subtitles = tmp_path / "captions.srt"
+    subtitles.write_text("1\\n00:00:00,000 --> 00:00:00,800\\nSample caption\\n", encoding="utf-8")
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
+         "color=c=black:s=320x180:r=24", "-t", "1", "-an", "-c:v", "libx264",
+         "-pix_fmt", "yuv420p", str(video)],
+        check=True, capture_output=True,
+    )
+    render_spatial_audio_mix([], 1.0, surround, stereo, tmp_path / "work")
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(video),
+         "-i", str(surround), "-i", str(stereo), "-i", str(subtitles),
+         "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0", "-map", "3:s:0",
+         "-c:v", "copy", "-c:s", "mov_text", "-c:a:0", "ac3", "-b:a:0", "640k",
+         "-ar:a:0", "48000", "-ac:a:0", "6", "-tag:a:0", "ac-3",
+         "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps", "-disposition:a:0", "default",
+         "-c:a:1", "ac3", "-b:a:1", "224k", "-ar:a:1", "48000", "-ac:a:1", "2",
+         "-tag:a:1", "ac-3", "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
+         "-disposition:a:1", "0", "-movflags", "+faststart", str(output)],
+        check=True, capture_output=True,
+    )
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+         "stream=codec_name,channels,sample_rate,bit_rate", "-of", "json", str(output)],
+        check=True, capture_output=True, text=True,
+    )
+    tracks = json.loads(probe.stdout)["streams"]
+    assert len(tracks) == 2
+    assert [(track["codec_name"], track["channels"], int(track["bit_rate"])) for track in tracks] == [
+        ("ac3", 6, 640000), ("ac3", 2, 224000)
+    ]
+    assert all(track["sample_rate"] == "48000" for track in tracks)
