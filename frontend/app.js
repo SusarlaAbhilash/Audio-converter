@@ -17,23 +17,89 @@ const sample = [
 
 
 function uploadToCloudStorage(url, file, contentType, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url, true);
-    xhr.setRequestHeader("Content-Type", contentType || file.type || "application/octet-stream");
-    xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-    });
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error("Cloud Storage upload failed (" + xhr.status + "): " + (xhr.responseText || "Upload not accepted.")));
-    };
-    xhr.onerror = () => reject(new Error("Network error while uploading directly to Cloud Storage."));
-    xhr.onabort = () => reject(new Error("Cloud Storage upload was cancelled."));
-    xhr.send(file);
-  });
-}
+  const CHUNK_BYTES = 8 * 1024 * 1024;
+  const total = file.size;
 
+  function request(method, body, headers = {}) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url, true);
+      xhr.setRequestHeader("Content-Type", contentType || file.type || "application/octet-stream");
+      Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
+      xhr.onload = () => {
+        const range = xhr.getResponseHeader("Range") || "";
+        if (xhr.status === 308) resolve({ complete: false, range });
+        else if (xhr.status === 200 || xhr.status === 201) resolve({ complete: true, range });
+        else reject(new Error("Cloud Storage upload failed (" + xhr.status + "): " + (xhr.responseText || "Upload not accepted.")));
+      };
+      xhr.onerror = () => reject(new Error("Network error while uploading to Cloud Storage."));
+      xhr.onabort = () => reject(new Error("Cloud Storage upload was cancelled."));
+      xhr.send(body);
+    });
+  }
+
+  async function currentOffset() {
+    const result = await request("PUT", new Blob([]), {
+      "Content-Length": "0",
+      "Content-Range": "bytes */" + total
+    });
+    if (result.complete) return total;
+    const match = result.range.match(/bytes=0-(\d+)/);
+    return match ? Number(match[1]) + 1 : 0;
+  }
+
+  return (async () => {
+    if (!total) throw new Error("Cannot upload an empty file.");
+    let offset = 0;
+    let lastReported = 0;
+
+    while (offset < total) {
+      const end = Math.min(total, offset + CHUNK_BYTES);
+      const chunk = file.slice(offset, end);
+      let response;
+      try {
+        response = await request("PUT", chunk, {
+          "Content-Range": "bytes " + offset + "-" + (end - 1) + "/" + total
+        });
+      } catch (error) {
+        // Query the server's persisted byte range before retrying; never assume
+        // how many bytes were accepted before a network interruption.
+        response = null;
+        try { offset = await currentOffset(); }
+        catch (probeError) {
+          throw new Error(error.message + " Could not resume the session: " + probeError.message);
+        }
+        if (offset >= total) {
+          if (onProgress) onProgress(1);
+          return;
+        }
+        continue;
+      }
+
+      if (response.complete) {
+        offset = total;
+      } else {
+        const match = response.range.match(/bytes=0-(\d+)/);
+        const accepted = match ? Number(match[1]) + 1 : 0;
+        if (accepted <= offset && end > offset) {
+          // A 308 with no new committed byte can be safely retried after a
+          // status query, but avoid a tight retry loop on a broken session.
+          const resumed = await currentOffset();
+          if (resumed <= offset) throw new Error("Cloud Storage did not acknowledge the next upload chunk.");
+          offset = resumed;
+        } else {
+          offset = accepted;
+        }
+      }
+
+      if (offset > lastReported) {
+        lastReported = offset;
+        if (onProgress) onProgress(Math.min(1, offset / total));
+      }
+    }
+    if (onProgress) onProgress(1);
+  })();
+}
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
   if (window.SVAuth?.currentUser) {
