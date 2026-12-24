@@ -100,13 +100,20 @@ function uploadToCloudStorage(url, file, contentType, onProgress) {
     if (onProgress) onProgress(1);
   })();
 }
+function readCookie(name) {
+  const prefix = name + "=";
+  const item = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  return item ? decodeURIComponent(item.slice(prefix.length)) : "";
+}
+
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
-  if (window.SVAuth?.currentUser) {
-    const token = await window.SVAuth.getIdToken();
-    if (token) headers.set("Authorization", "Bearer " + token);
+  const method = String(options.method || "GET").toUpperCase();
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrf = readCookie("sv_csrf");
+    if (csrf) headers.set("X-CSRF-Token", csrf);
   }
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   const type = response.headers.get("content-type") || "";
   const body = type.includes("application/json")
     ? await response.json().catch(() => ({}))
@@ -119,12 +126,7 @@ async function api(url, options = {}) {
 }
 
 async function fetchBlob(url) {
-  const headers = {};
-  if (window.SVAuth?.currentUser) {
-    const token = await window.SVAuth.getIdToken();
-    if (token) headers.Authorization = "Bearer " + token;
-  }
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) throw new Error("File request failed (" + response.status + ").");
   return response.blob();
 }
@@ -132,6 +134,7 @@ function status(id, message, error = false) {
   const el = $(id);
   if (!el) return;
   el.textContent = message || "";
+  el.hidden = !message;
   el.classList.toggle("error", Boolean(error));
 }
 function showToast(message, error = false) {
@@ -166,30 +169,24 @@ async function onAuthReady(event) {
   await loadSubtitleTranslationSettings();
 }
 
-$("googleSignInBtn").addEventListener("click", async () => {
-  status("authError", "");
-  try { await window.SVAuth.signInGoogle(); } catch (e) { status("authError", e.message, true); }
-});
-let registerMode = false;
-$("toggleRegisterBtn").addEventListener("click", () => {
-  registerMode = !registerMode;
-  $("emailAuthBtn").textContent = registerMode ? "Create account" : "Sign in";
-  $("toggleRegisterBtn").textContent = registerMode ? "I already have an account" : "Create an account";
-  $("authPassword").autocomplete = registerMode ? "new-password" : "current-password";
-});
 $("emailAuthForm").addEventListener("submit", async (event) => {
-  event.preventDefault(); status("authError", "");
-  try {
-    const email = $("authEmail").value.trim(), password = $("authPassword").value;
-    if (registerMode) await window.SVAuth.registerEmail(email, password);
-    else await window.SVAuth.signInEmail(email, password);
-  } catch (e) { status("authError", e.message, true); }
-});
-$("forgotPasswordBtn").addEventListener("click", async () => {
+  event.preventDefault();
+  status("authError", "");
+  const button = $("emailAuthBtn");
   const email = $("authEmail").value.trim();
-  if (!email) return status("authError", "Enter your email address first.", true);
-  try { await window.SVAuth.resetPassword(email); status("authError", "Password reset email sent. Check your inbox."); }
-  catch (e) { status("authError", e.message, true); }
+  const password = $("authPassword").value;
+  button.disabled = true;
+  button.textContent = "Signing in…";
+  try {
+    if (!window.SVAuth) throw new Error("The sign-in service is still loading. Refresh and try again.");
+    await window.SVAuth.signInEmail(email, password);
+    $("authPassword").value = "";
+  } catch (error) {
+    status("authError", error?.message || "Could not sign in. Please try again.", true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Sign in";
+  }
 });
 $("signOutBtn").addEventListener("click", async () => {
   try { await window.SVAuth.signOut(); $("appShell").hidden = true; $("authPanel").hidden = false; }
