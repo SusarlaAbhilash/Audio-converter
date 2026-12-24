@@ -127,3 +127,40 @@ def resolve_voice_assignment(
             f"{language.upper()} voice in Audio Studio before starting AI Cinema."
         )
     return language, str(voice)
+
+
+def build_ai_standard_frame_prompt(
+    job: dict[str, Any], scene: dict[str, Any], shot: dict[str, Any]
+) -> str:
+    """Describe the 16:9 base composition before any large-format expansion."""
+    standard_job = dict(job)
+    profile = dict(job.get("export_profile") or {})
+    profile["aspect_ratio"] = "16:9"
+    standard_job["export_profile"] = profile
+    return (
+        build_ai_shot_prompt(standard_job, scene, shot)
+        + " Establish one coherent 16:9 standard-screen source frame. Compose the complete "
+          "central action and all characters inside this 16:9 view; avoid clipping heads, "
+          "hands or story-critical objects. This is the protected source composition for "
+          "a later large-format expansion."
+    )
+
+
+def build_ai_expansion_prompt(
+    job: dict[str, Any], scene: dict[str, Any], shot: dict[str, Any], aspect_ratio: str
+) -> str:
+    """Instruct the outpainting model to extend only the canvas outside the 16:9 source."""
+    if aspect_ratio == "1.43":
+        direction = "vertically above and below the 16:9 source frame"
+    elif aspect_ratio == "1.90":
+        direction = "horizontally to the left and right of the 16:9 source frame"
+    else:
+        raise ValueError("Large-format expansion must be 1.43:1 or 1.90:1.")
+    return (
+        build_ai_standard_frame_prompt(job, scene, shot)
+        + " Extend the exact same scene " + direction + ". Add plausible new scenery and "
+          "environmental details that continue the original location, lighting, weather, "
+          "perspective and color grade. Keep the source frame's characters, objects and "
+          "camera instant unchanged. Do not stretch, duplicate subjects, add borders or "
+          "introduce captions, titles or text."
+    )

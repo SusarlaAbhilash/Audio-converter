@@ -14,6 +14,27 @@ from backend.app import project_database, user_storage
 from backend.app.production_service import finish_production
 from workers.conventional.spatial_audio import render_spatial_audio_mix
 from backend.app.subtitles import DEFAULT_SUBTITLE_LANGUAGES, build_srt_content, subtitle_language
+
+
+def save_intermediate_image(
+    job_id: str, scene_id: str, shot_id: str, variant: str, local_path: str | Path
+) -> dict[str, Any]:
+    """Persist a recoverable 16:9 or outpainted scene-frame checkpoint."""
+    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90"}:
+        raise ValueError("Unknown production scene-frame variant.")
+    path = Path(local_path)
+    if not path.is_file():
+        raise ValueError("Scene-frame generation did not produce a PNG.")
+    object_name = (
+        f"studiovoice-tmp/productions/{job_id}/{scene_id}/{shot_id}-{variant}.png"
+    )
+    blob = _bucket().blob(object_name)
+    blob.upload_from_filename(str(path), content_type="image/png", timeout=900)
+    return {
+        "uri": f"gs://{blob.bucket.name}/{object_name}",
+        "size_bytes": int(blob.size or path.stat().st_size),
+        "variant": variant,
+    }
 from backend.app.cinema_export import normalize_export_profile, build_video_filter, video_encoder_args
 
 
