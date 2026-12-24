@@ -14,6 +14,7 @@ _RESOLUTIONS = {
 _ASPECTS = {
     "1.43": {"label": "Large-format 1.43:1", "ratio": 1.43},
     "1.90": {"label": "Digital large-format 1.90:1", "ratio": 1.90},
+    "2.39": {"label": "CinemaScope widescreen 2.39:1", "ratio": 2.39},
     "16:9": {"label": "Widescreen 16:9", "ratio": 16 / 9},
     "9:16": {"label": "Legacy portrait 9:16", "ratio": 9 / 16},
 }
@@ -54,7 +55,7 @@ def normalize_export_profile(
     if frame_rate not in (24, 60):
         raise ValueError("Frame rate must be 24 or 60 FPS.")
     if aspect_ratio not in _ASPECTS:
-        raise ValueError("Choose 1.43:1, 1.90:1 or 16:9.")
+        raise ValueError("Choose 1.43:1, 1.90:1, 2.39:1 or 16:9.")
     if fit_mode not in {"fit", "fill"}:
         raise ValueError("Aspect handling must be Fit or Fill/Crop.")
     if video_codec not in {"h264", "hevc"}:
@@ -113,9 +114,9 @@ def normalize_export_profile(
         "audio_master": "separate 24-bit PCM 5.1 WAV" if audio_profile == "wav_master" else None,
         "audio_sample_rate": 48000,
         "pixel_format": "yuv420p",
-        "paired_standard_view": aspect_ratio in {"1.43", "1.90"},
+        "paired_standard_view": aspect_ratio in {"1.43", "1.90", "2.39"},
         "source_frame_ratio": "16:9",
-        "expansion_direction": "vertical" if aspect_ratio == "1.43" else ("horizontal" if aspect_ratio == "1.90" else "none"),
+        "expansion_direction": "vertical" if aspect_ratio == "1.43" else ("horizontal" if aspect_ratio in {"1.90", "2.39"} else "none"),
     }
 
 

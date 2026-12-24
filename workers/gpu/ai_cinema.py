@@ -152,10 +152,10 @@ def build_ai_expansion_prompt(
     """Instruct the outpainting model to extend only the canvas outside the 16:9 source."""
     if aspect_ratio == "1.43":
         direction = "vertically above and below the 16:9 source frame"
-    elif aspect_ratio == "1.90":
+    elif aspect_ratio in {"1.90", "2.39"}:
         direction = "horizontally to the left and right of the 16:9 source frame"
     else:
-        raise ValueError("Large-format expansion must be 1.43:1 or 1.90:1.")
+        raise ValueError("Expanded cinema framing must be 1.43:1, 1.90:1 or 2.39:1.")
     return (
         build_ai_standard_frame_prompt(job, scene, shot)
         + " Extend the exact same scene " + direction + ". Add plausible new scenery and "

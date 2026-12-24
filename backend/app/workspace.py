@@ -76,7 +76,7 @@ class ProductionRequest(BaseModel):
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
     resolution: str = Field(default="720p", pattern=r"^(720p|1080p|2k_dci|qhd|4k_uhd|4k_dci)$")
     frame_rate: int = Field(default=24, ge=24, le=60)
-    aspect_ratio: str = Field(default="16:9", pattern=r"^(1\.43|1\.90|16:9)$")
+    aspect_ratio: str = Field(default="16:9", pattern=r"^(1\.43|1\.90|2\.39|16:9)$")
     fit_mode: str = Field(default="fit", pattern=r"^(fit|fill)$")
     video_codec: str = Field(default="h264", pattern=r"^(h264|hevc)$")
     audio_profile: str = Field(default="stereo_aac", pattern=r"^(dual_ac3|stereo_aac|surround_ac3|wav_master)$")

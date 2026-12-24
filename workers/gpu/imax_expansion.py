@@ -26,7 +26,9 @@ def target_canvas_size(aspect_ratio: str) -> tuple[int, int]:
         return 1008, 704
     if aspect_ratio == "1.90":
         return 1096, 576
-    raise ValueError("Expanded scene frames support 1.43:1 or 1.90:1.")
+    if aspect_ratio == "2.39":
+        return 1376, 576
+    raise ValueError("Expanded scene frames support 1.43:1, 1.90:1 or 2.39:1.")
 
 
 def standard_16x9_canvas(source: Image.Image | None = None) -> Image.Image:
@@ -143,7 +145,7 @@ def generate_scene_frame_variants(
     source_image: str | Path | None = None,
 ) -> dict[str, Any]:
     """Generate a 16:9 source frame plus its separately outpainted IMAX composition."""
-    if aspect_ratio not in {"1.43", "1.90"}:
+    if aspect_ratio not in {"1.43", "1.90", "2.39"}:
         raise ValueError("Scene expansion requires a 1.43:1 or 1.90:1 target.")
     import torch
 
