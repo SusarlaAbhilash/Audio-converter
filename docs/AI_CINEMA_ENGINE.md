@@ -35,6 +35,12 @@ Accepted movie jobs are durable server-side jobs. The browser only submits and o
 - Subtitles: English and Telugu selected by default, plus optional selection of any of India's 22 scheduled languages. Each selected language gets its own translated, switchable MP4 `mov_text` track, timed to dialogue/narration cues.
 - Recovery: shot lease, stable seed, saved WAV, video checkpoint, bounded retry and stale-job recovery.
 
+## Sarvam subtitle translation credentials
+
+The signed-in user adds the Sarvam Translate API key in **Video Studio → Multilingual Subtitles**. The API saves it in that user's private Firestore privateSettings document. The settings API returns only whether a key is configured; it never returns the stored value. The browser clears the password field after saving and does not place the key in project data, local storage or movie-job payloads.
+
+The trusted production worker retrieves the key directly from Firestore during final assembly and passes it to the subtitle translator in memory. The existing STUDIOVOICE_SUBTITLE_TRANSLATION_API_KEY environment variable remains a backwards-compatible fallback for local/self-hosted runs; the account-level UI key takes precedence. Firestore must be enabled for account-level key storage, as it already is for durable movie production jobs.
+
 ## GPU and storage requirements
 
 Wan 2.2 TI2V-5B is a GPU workload. The worker fails before downloading model weights if CUDA is unavailable or the configured minimum VRAM is not met. The default minimum is 24 decimal GB; this is compared against CUDA's reported bytes using decimal GB so an advertised 24 GB accelerator is not incorrectly rejected as having less than 24 GiB.
