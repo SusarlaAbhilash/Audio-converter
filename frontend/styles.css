@@ -51,3 +51,6 @@
 
 
 .subtitle-key-settings{margin-top:16px;padding:14px;border:1px solid var(--line);border-radius:10px;background:#191b21}.subtitle-key-form{display:grid;gap:8px}.subtitle-key-controls{display:flex;gap:8px;align-items:center}.subtitle-key-controls input{flex:1;min-width:0;background:#23242a;color:#e7e4df;border:1px solid #3b3c44;border-radius:8px;padding:10px;font-size:12px}.subtitle-key-controls button{white-space:nowrap}@media(max-width:640px){.subtitle-key-controls{flex-wrap:wrap}.subtitle-key-controls input{flex-basis:100%}.subtitle-key-controls button{flex:1}}
+
+
+.password-field{display:flex;align-items:center;gap:8px}.password-field input{flex:1;min-width:0}.password-toggle{flex:0 0 auto;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
