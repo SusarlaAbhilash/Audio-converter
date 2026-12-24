@@ -95,6 +95,11 @@ def submit_production(
         )
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
+    if engine == "conventional" and visual_style != "3d" and aspect_ratio != "16:9":
+        raise ProductionError(
+            "True expanded 1.43:1 or 1.90:1 scene coverage requires AI Cinema outpainting or Conventional 3D camera rendering. "
+            "Conventional 2D/2.5D image plates currently support standard 16:9 only; they will not be cropped and labelled as IMAX."
+        )
     try:
         selected_subtitle_languages = normalize_subtitle_languages(
             subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES

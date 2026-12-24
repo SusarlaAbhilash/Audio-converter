@@ -18,7 +18,8 @@ RUN git clone --depth 1 https://github.com/Wan-Video/Wan2.2.git /opt/Wan2.2 \
     && pip install -r /tmp/wan-requirements.txt
 
 COPY backend/requirements.txt /app/backend-requirements.txt
-RUN pip install -r /app/backend-requirements.txt
+COPY workers/gpu/requirements.txt /app/gpu-requirements.txt
+RUN pip install -r /app/backend-requirements.txt -r /app/gpu-requirements.txt
 
 COPY backend /app/backend
 COPY workers /app/workers

@@ -1459,9 +1459,15 @@ function updateCinemaExportPreview() {
   const codec = $("productionVideoCodec").value.toUpperCase();
   const audio = $("productionAudioProfile").selectedOptions[0].text;
   summary.textContent = resolutionLabel + " · " + fps + " FPS · " + aspect + " · " + codec + " · " + audio;
-  note.textContent = $("productionFitMode").value === "fit"
-    ? "Fit preserves the complete shot and adds black bars where required."
-    : "Fill crops the centre of the source shot to fill the selected screen; edge content may be lost.";
+  if (aspect === "1.43" || aspect === "1.90") {
+    note.textContent = aspect === "1.43"
+      ? "Paired output: preserve a 16:9 source frame, generate extra scene area above/below for the 1.43:1 master, and save a matching 16:9 movie."
+      : "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 1.90:1 master, and save a matching 16:9 movie.";
+  } else {
+    note.textContent = $("productionFitMode").value === "fit"
+      ? "16:9 standard output. Fit preserves the complete source image."
+      : "16:9 standard output. Fill crops the centre of the source image.";
+  }
 }
 
 function selectedSubtitleLanguages() {

@@ -77,3 +77,9 @@ def test_default_profile_is_economical_720p_24fps_stereo():
     assert profile["audio_profile"] == "stereo_aac"
     assert profile["audio_tracks"][0]["codec"] == "aac"
     assert profile["audio_tracks"][0]["channels"] == 2
+
+
+def test_large_format_profiles_request_paired_standard_view():
+    assert normalize_export_profile(aspect_ratio="1.43")["paired_standard_view"] is True
+    assert normalize_export_profile(aspect_ratio="1.90")["paired_standard_view"] is True
+    assert normalize_export_profile()["paired_standard_view"] is False
