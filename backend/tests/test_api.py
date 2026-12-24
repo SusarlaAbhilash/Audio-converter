@@ -200,3 +200,42 @@ def test_import_rejects_unsupported_file_type():
         files={"file": ("story.pdf", b"%PDF-1.0", "application/pdf")},
     )
     assert response.status_code == 415
+
+
+def test_sarvam_translation_key_settings_never_return_secret(monkeypatch):
+    import backend.app.workspace as workspace
+
+    saved = {}
+    monkeypatch.setattr(workspace.project_database, "enabled", lambda: True)
+    monkeypatch.setattr(
+        workspace.project_database,
+        "get_subtitle_translation_api_key",
+        lambda uid: saved.get(uid),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "set_subtitle_translation_api_key",
+        lambda uid, value: saved.__setitem__(uid, value),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "delete_subtitle_translation_api_key",
+        lambda uid: saved.pop(uid, None),
+    )
+
+    secret = "manual-sarvam-test-key"
+    saved_response = client.put(
+        "/api/settings/subtitle-translation", json={"api_key": secret}
+    )
+    assert saved_response.status_code == 200, saved_response.text
+    assert saved["studiovoice-test-user"] == secret
+    assert secret not in saved_response.text
+
+    status_response = client.get("/api/settings/subtitle-translation")
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json() == {"configured": True}
+    assert secret not in status_response.text
+
+    removed_response = client.delete("/api/settings/subtitle-translation")
+    assert removed_response.status_code == 200, removed_response.text
+    assert removed_response.json() == {"configured": False}
