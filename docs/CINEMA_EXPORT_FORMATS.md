@@ -40,4 +40,4 @@ The existing spatial mixer creates channel-based 5.1 and stereo masters. This is
 
 ## Cost controls
 
-Only the selected final profile is rendered. Default: 720p, 24 FPS, 16:9, H.264 and dual AC-3. This feature does not provision GPU resources or start the stopped renderer VM.
+Only the selected final profile is rendered. Default: 720p, 24 FPS, 16:9, H.264 and stereo AAC 2.0. Dual AC-3 remains selectable. This feature does not provision GPU resources or start the stopped renderer VM.

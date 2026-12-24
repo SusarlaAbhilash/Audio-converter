@@ -63,3 +63,14 @@ def test_video_codec_selects_real_encoder():
 def test_invalid_export_selection_is_rejected(kwargs):
     with pytest.raises(ValueError):
         normalize_export_profile(**kwargs)
+
+
+def test_default_profile_is_economical_720p_24fps_stereo():
+    profile = normalize_export_profile()
+    assert (profile["width"], profile["height"]) == (1280, 720)
+    assert profile["frame_rate"] == 24
+    assert profile["aspect_ratio"] == "16:9"
+    assert profile["video_codec"] == "h264"
+    assert profile["audio_profile"] == "stereo_aac"
+    assert profile["audio_tracks"][0]["codec"] == "aac"
+    assert profile["audio_tracks"][0]["channels"] == 2

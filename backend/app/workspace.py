@@ -79,7 +79,7 @@ class ProductionRequest(BaseModel):
     aspect_ratio: str = Field(default="16:9", pattern=r"^(1\.43|1\.90|16:9)$")
     fit_mode: str = Field(default="fit", pattern=r"^(fit|fill)$")
     video_codec: str = Field(default="h264", pattern=r"^(h264|hevc)$")
-    audio_profile: str = Field(default="dual_ac3", pattern=r"^(dual_ac3|stereo_aac|surround_ac3|wav_master)$")
+    audio_profile: str = Field(default="stereo_aac", pattern=r"^(dual_ac3|stereo_aac|surround_ac3|wav_master)$")
     subtitle_languages: list[str] = Field(default_factory=lambda: ["en-IN", "te-IN"], min_length=1, max_length=23)
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     audio_cues: list[SpatialAudioCueRequest] = Field(default_factory=list, max_length=80)

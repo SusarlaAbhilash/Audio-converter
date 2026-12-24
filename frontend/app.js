@@ -1224,7 +1224,7 @@ function productionCard(job) {
     exportMeta.className = "production-export-meta";
     exportMeta.textContent = String(profile.width) + " × " + String(profile.height) + " · " +
       String(profile.frame_rate || 24) + " FPS · " + String(profile.aspect_ratio || "16:9") + " · " +
-      String(profile.video_codec || "h264").toUpperCase() + " · " + String(profile.audio_profile || "dual_ac3").replaceAll("_", " ");
+      String(profile.video_codec || "h264").toUpperCase() + " · " + String(profile.audio_profile || "stereo_aac").replaceAll("_", " ");
     card.append(exportMeta);
   }
   if (job.error) {

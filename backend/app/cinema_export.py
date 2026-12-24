@@ -46,7 +46,7 @@ def normalize_export_profile(
     aspect_ratio: str = "16:9",
     fit_mode: str = "fit",
     video_codec: str = "h264",
-    audio_profile: str = "dual_ac3",
+    audio_profile: str = "stereo_aac",
 ) -> dict[str, Any]:
     """Validate selections and resolve the exact final output dimensions."""
     if resolution not in _RESOLUTIONS:

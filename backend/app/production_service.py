@@ -69,7 +69,7 @@ def submit_production(
     aspect_ratio: str = "16:9",
     fit_mode: str = "fit",
     video_codec: str = "h264",
-    audio_profile: str = "dual_ac3",
+    audio_profile: str = "stereo_aac",
     subtitle_languages: list[str] | None = None,
     audio_asset_id: str | None = None,
     audio_cues: list[dict[str, Any]] | None = None,
