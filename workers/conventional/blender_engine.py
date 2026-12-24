@@ -37,7 +37,7 @@ def build_scene_payload(
         raise ValueError("The Blender renderer is only used for 3D Conventional Cinema.")
     if orientation not in {"landscape", "portrait"}:
         raise ValueError("Orientation must be landscape or portrait.")
-    if aspect_ratio not in {"1.43", "1.90", "16:9", "9:16"}:
+    if aspect_ratio not in {"1.43", "1.90", "2.39", "16:9", "9:16"}:
         raise ValueError("Unsupported Conventional Cinema aspect ratio.")
     if duration_seconds not in {5, 8, 10}:
         raise ValueError("Shot duration must be 5, 8 or 10 seconds.")

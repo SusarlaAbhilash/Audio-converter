@@ -20,7 +20,7 @@ def save_intermediate_image(
     job_id: str, scene_id: str, shot_id: str, variant: str, local_path: str | Path
 ) -> dict[str, Any]:
     """Persist a recoverable 16:9 or outpainted scene-frame checkpoint."""
-    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90"}:
+    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90", "expanded-2.39"}:
         raise ValueError("Unknown production scene-frame variant.")
     path = Path(local_path)
     if not path.is_file():
@@ -176,7 +176,7 @@ def _save_permanent_scene_frame(
     variant: str,
     assets: dict[tuple[str, str], dict[str, Any]],
 ) -> None:
-    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90"}:
+    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90", "expanded-2.39"}:
         raise ValueError("Unknown saved production scene-frame variant.")
     shot_id = str(shot["shot_id"])
     key = ("production_scene_frame:" + variant, shot_id)

@@ -368,9 +368,9 @@ class WanVideoWorker:
             output_path = temp_dir / f"{shot_id}.mp4"
             scene_image_path = None
 
-            if aspect_ratio in {"1.43", "1.90"}:
-                # Generate a protected standard frame first, then genuinely
-                # outpaint the missing top/bottom (1.43) or side (1.90) content.
+            if aspect_ratio in {"1.43", "1.90", "2.39"}:
+                # Generate a protected standard frame first, then outpaint the missing
+                # top/bottom (1.43) or side (1.90 / 2.39) scene content.
                 standard_frame_path = temp_dir / f"{shot_id}-standard-16x9.png"
                 expanded_frame_path = temp_dir / f"{shot_id}-expanded-{aspect_ratio}.png"
                 background_path = None

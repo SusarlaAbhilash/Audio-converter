@@ -862,7 +862,7 @@ def add_camera_and_lighting(shot, width, height, frame_count, aspect_ratio="16:9
     # Digital 1.90 preserves the vertical view and reveals additional side coverage.
     if aspect_ratio == "1.43":
         camera.data.sensor_fit = "HORIZONTAL"
-    elif aspect_ratio == "1.90":
+    elif aspect_ratio in {"1.90", "2.39"}:
         camera.data.sensor_fit = "VERTICAL"
     else:
         camera.data.sensor_fit = "AUTO"
