@@ -24,7 +24,7 @@ def enabled() -> bool:
 def client():
     try:
         from google.cloud import firestore
-        project = os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID")
+        project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID")
         return firestore.Client(project=project)
     except Exception as exc:
         raise DatabaseError(f"Firestore database is unavailable: {exc}") from exc
@@ -37,7 +37,7 @@ def now() -> str:
 def _uid(uid: str) -> str:
     value = str(uid or "")
     if not value or len(value) > 128 or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in value):
-        raise DatabaseError("Invalid Firebase user ID.")
+        raise DatabaseError("Invalid owner ID.")
     return value
 
 
