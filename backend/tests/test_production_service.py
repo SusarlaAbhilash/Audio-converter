@@ -441,3 +441,56 @@ def test_complete_shot_finalizes_cancellation_without_advancing_to_another_shot(
     assert result["status"] == "cancelled"
     assert calls[0][0] == "cancel-after-shot"
     assert calls[0][1]["worker_id"] == "worker-a"
+
+
+def test_list_productions_finalizes_stuck_never_started_cancellation(monkeypatch):
+    finalized = []
+    stuck_job = {
+        "job_id": "stuck-queued-job",
+        "job_type": "movie_production",
+        "owner_uid": "studiovoice-owner",
+        "status": "queued",
+        "current_stage": "queued",
+        "started_at": None,
+        "cancel_requested": True,
+    }
+    monkeypatch.setattr(project_database, "list_jobs", lambda uid, pid: [dict(stuck_job)])
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda job_id, **kwargs: finalized.append((job_id, kwargs.get("owner_uid"))) or {
+            **stuck_job,
+            "status": "cancelled",
+            "current_stage": "cancelled",
+        },
+    )
+
+    items = production_service.list_productions("studiovoice-owner", "proj-1")
+
+    assert len(items) == 1
+    assert items[0]["status"] == "cancelled"
+    assert finalized == [("stuck-queued-job", "studiovoice-owner")]
+
+
+def test_request_cancel_finalizes_already_flagged_never_started_job(monkeypatch):
+    finalized = []
+    stuck_job = {
+        "job_id": "already-flagged",
+        "job_type": "movie_production",
+        "owner_uid": "studiovoice-owner",
+        "status": "queued",
+        "current_stage": "queued",
+        "started_at": None,
+        "cancel_requested": True,
+    }
+    monkeypatch.setattr(project_database, "get_job", lambda job_id, owner_uid=None: dict(stuck_job))
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda job_id, **kwargs: finalized.append(job_id) or {**stuck_job, "status": "cancelled"},
+    )
+
+    result = production_service.request_cancel("already-flagged", "studiovoice-owner")
+
+    assert result["status"] == "cancelled"
+    assert finalized == ["already-flagged"]

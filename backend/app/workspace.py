@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, SecretStr
 from .auth import get_current_user
 from . import user_storage
 from .media_jobs import MediaJobError, submit_video_generation
-from .production_service import ProductionError, submit_production, get_production, request_cancel
+from .production_service import ProductionError, submit_production, get_production, list_productions, request_cancel
 from . import project_database
 
 router = APIRouter(prefix="/api", tags=["workspace"])
@@ -418,7 +418,7 @@ def list_movie_productions(project_id: str, user: dict = Depends(get_current_use
     try:
         if not project_database.enabled():
             return {"items": []}
-        return {"items": project_database.list_jobs(user["uid"], project_id)}
+        return {"items": list_productions(user["uid"], project_id)}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not list production jobs: {exc}") from exc
 

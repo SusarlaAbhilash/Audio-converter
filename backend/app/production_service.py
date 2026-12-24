@@ -337,10 +337,39 @@ def submit_production(
     return document
 
 
+def _finalize_if_never_started_cancelled(
+    job: dict[str, Any],
+    owner_uid: str | None = None,
+) -> dict[str, Any]:
+    """Finalize a queued job whose cancellation was requested before any shot ran."""
+    if (
+        job.get("job_type") == "movie_production"
+        and job.get("cancel_requested")
+        and job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    ):
+        return project_database.finalize_production_cancellation(
+            job["job_id"],
+            owner_uid=owner_uid,
+            stage_detail=(
+                "Queued production cancelled before rendering started. "
+                "The worker will skip this task and continue with the next queued production."
+            ),
+        )
+    return job
+
+
+def list_productions(owner_uid: str, project_id: str) -> list[dict[str, Any]]:
+    jobs = project_database.list_jobs(owner_uid, project_id)
+    return [_finalize_if_never_started_cancelled(job, owner_uid=owner_uid) for job in jobs]
+
+
 def get_production(job_id: str, owner_uid: str, include_shots: bool = False) -> dict[str, Any]:
     job = project_database.get_job(job_id, owner_uid=owner_uid)
     if not job or job.get("job_type") != "movie_production":
         raise ProductionError("Production job was not found.")
+    job = _finalize_if_never_started_cancelled(job, owner_uid=owner_uid)
     scenes = project_database.list_scenes(job_id)
     if include_shots:
         for scene in scenes:
@@ -358,7 +387,7 @@ def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
     if job.get("current_stage") == "assembling":
         raise ProductionError("Final movie assembly has already started and cannot be cancelled safely.")
     if job.get("cancel_requested"):
-        return job
+        return _finalize_if_never_started_cancelled(job, owner_uid=owner_uid)
 
     project_database.update_job(job_id, {
         "cancel_requested": True,
