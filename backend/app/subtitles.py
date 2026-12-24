@@ -102,16 +102,20 @@ def _translate_piece(text: str, source_code: str, target_code: str, api_key: str
         time.sleep(min(2 ** attempt, 8))
     raise RuntimeError(f"Subtitle translation failed ({last_error}).") from last_error
 
-def translate_subtitle_text(text: str, source_code: str, target_code: str) -> str:
+def translate_subtitle_text(
+    text: str, source_code: str, target_code: str, api_key: str | None = None
+) -> str:
     source = source_code if source_code.endswith("-IN") else f"{source_code}-IN"
     target = subtitle_language(target_code)["code"]
     if source == target:
         return text.strip()
-    api_key = os.environ.get("STUDIOVOICE_SUBTITLE_TRANSLATION_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError("Set STUDIOVOICE_SUBTITLE_TRANSLATION_API_KEY on both private production workers.")
+    resolved_key = str(api_key or os.environ.get("STUDIOVOICE_SUBTITLE_TRANSLATION_API_KEY", "")).strip()
+    if not resolved_key:
+        raise RuntimeError(
+            "Add your Sarvam Translate API key in StudioVoice → Video Studio → Multilingual Subtitles."
+        )
     return " ".join(
-        _translate_piece(part, source, target, api_key)
+        _translate_piece(part, source, target, resolved_key)
         for part in _split_for_translation(text)
     )
 
@@ -122,10 +126,19 @@ def _stamp(seconds: float) -> str:
     secs, millis = divmod(remain, 1000)
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
-def build_srt_content(shots: list[dict], target_code: str,
-                      translator: Callable[[str, str, str], str] | None = None) -> str:
+def build_srt_content(
+    shots: list[dict],
+    target_code: str,
+    translator: Callable[[str, str, str], str] | None = None,
+    *,
+    api_key: str | None = None,
+) -> str:
     language = subtitle_language(target_code)
-    translate = translator or translate_subtitle_text
+    if translator is None:
+        def translate(text: str, source: str, target: str) -> str:
+            return translate_subtitle_text(text, source, target, api_key=api_key)
+    else:
+        translate = translator
     cues: list[dict[str, object]] = []
     clock = 0.0
     for shot in shots:
