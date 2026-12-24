@@ -50,6 +50,18 @@
       <span id="projectSaveStatus" class="save-status">Cloud project not loaded</span><span id="projectStorageStatus" class="storage-status"></span>
     </section>
 
+    <section class="renderer-toolbar" id="rendererToolbar" hidden>
+      <div class="renderer-info">
+        <span class="kicker">RENDERER SERVER</span>
+        <strong id="rendererStatusText">Checking server…</strong>
+        <small class="renderer-hint">On-demand e2-standard-4 (max 4 hrs/day). Stop after rendering.</small>
+      </div>
+      <div class="renderer-actions">
+        <button id="startRendererBtn" class="secondary" type="button">Start server</button>
+        <button id="stopRendererBtn" class="danger-button" type="button">Stop server</button>
+      </div>
+    </section>
+
     <nav class="studio-nav" aria-label="Studio sections">
       <button class="nav-tab active" data-page="video-studio" type="button">🎬 Video Studio</button>
       <button class="nav-tab" data-page="audio-studio" type="button">♫ Audio Studio</button>

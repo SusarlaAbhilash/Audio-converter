@@ -165,6 +165,7 @@ async function onAuthReady(event) {
   $("statusText").textContent = "Signed in · cloud workspace"; $("statusDot").classList.add("ready");
   status("authError", "");
   await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
+  await loadRendererStatus();
   await loadProductionHistory();
   await loadSubtitleTranslationSettings();
 }
@@ -200,6 +201,72 @@ $("signOutBtn").addEventListener("click", async () => {
   try { await window.SVAuth.signOut(); $("appShell").hidden = true; $("authPanel").hidden = false; }
   catch (e) { showToast(e.message, true); }
 });
+
+let rendererPollTimer = null;
+function applyRendererState(info) {
+  const bar = $("rendererToolbar");
+  if (!bar) return;
+  if (!info || info.configured === false) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const st = String(info.status || "UNKNOWN").toUpperCase();
+  const labels = {
+    RUNNING: "Running (" + (info.instance || "renderer") + ")",
+    TERMINATED: "Stopped (off-duty)",
+    STOPPED: "Stopped (off-duty)",
+    PROVISIONING: "Starting…",
+    STAGING: "Starting…",
+    STOPPING: "Stopping…",
+    SUSPENDING: "Stopping…",
+  };
+  $("rendererStatusText").textContent = labels[st] || st;
+  const startBtn = $("startRendererBtn");
+  const stopBtn = $("stopRendererBtn");
+  const isTransition = ["PROVISIONING", "STAGING", "STOPPING", "SUSPENDING"].includes(st);
+  if (startBtn) startBtn.disabled = isTransition || st === "RUNNING";
+  if (stopBtn) stopBtn.disabled = isTransition || st === "TERMINATED" || st === "STOPPED";
+  clearTimeout(rendererPollTimer);
+  if (isTransition) {
+    rendererPollTimer = setTimeout(async () => {
+      await loadRendererStatus();
+      await checkHealth();
+      await loadProductionHistory();
+    }, 5000);
+  }
+}
+
+async function loadRendererStatus() {
+  if (!authUser) return;
+  try {
+    const info = await api("/api/renderer/status");
+    applyRendererState(info);
+  } catch (e) {
+    const bar = $("rendererToolbar");
+    if (bar) bar.hidden = false;
+    if ($("rendererStatusText")) $("rendererStatusText").textContent = e.message || "Status unavailable";
+  }
+}
+
+async function controlRendererServer(action) {
+  if (action === "stop" && !window.confirm("Stop the renderer server? Make sure no shot is actively rendering.")) return;
+  const startBtn = $("startRendererBtn");
+  const stopBtn = $("stopRendererBtn");
+  if (startBtn) startBtn.disabled = true;
+  if (stopBtn) stopBtn.disabled = true;
+  try {
+    const info = await api("/api/renderer/" + action, { method: "POST" });
+    applyRendererState(info);
+    showToast(action === "start" ? "Renderer server starting. Queued jobs will begin shortly." : "Renderer server stopping.");
+  } catch (e) {
+    showToast(e.message, true);
+    await loadRendererStatus();
+  }
+}
+
+$("startRendererBtn")?.addEventListener("click", () => controlRendererServer("start"));
+$("stopRendererBtn")?.addEventListener("click", () => controlRendererServer("stop"));
 
 function setPage(page) {
   const views = {

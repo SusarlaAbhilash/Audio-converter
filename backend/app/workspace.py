@@ -11,6 +11,7 @@ from . import user_storage
 from .media_jobs import MediaJobError, submit_video_generation
 from .production_service import ProductionError, submit_production, get_production, list_productions, request_cancel
 from . import project_database
+from . import renderer_control
 
 router = APIRouter(prefix="/api", tags=["workspace"])
 
@@ -498,3 +499,27 @@ def media_signed_url(
     except user_storage.UserStorageError as exc:
         status = 404 if "not found" in str(exc).lower() else 503
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.get("/renderer/status")
+def renderer_status(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.get_renderer_status()
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/renderer/start")
+def start_renderer(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.control_renderer("start")
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/renderer/stop")
+def stop_renderer(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.control_renderer("stop")
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
