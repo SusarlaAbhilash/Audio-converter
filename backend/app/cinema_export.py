@@ -64,7 +64,13 @@ def normalize_export_profile(
 
     base_height = int(_RESOLUTIONS[resolution]["height"])
     ratio = float(_ASPECTS[aspect_ratio]["ratio"])
-    if aspect_ratio == "9:16":
+    if resolution == "2k_dci":
+        width = 2048
+        height = 1080 if aspect_ratio == "1.90" else int(round((width / ratio) / 2.0) * 2)
+    elif resolution == "4k_dci":
+        width = 4096
+        height = 2160 if aspect_ratio == "1.90" else int(round((width / ratio) / 2.0) * 2)
+    elif aspect_ratio == "9:16":
         width = base_height
         height = int(round((base_height / ratio) / 2.0) * 2)
     else:
@@ -73,9 +79,13 @@ def normalize_export_profile(
 
     raster_standard = "custom aspect-ratio raster"
     if resolution == "2k_dci" and aspect_ratio == "1.90":
-        width, height, raster_standard = 2048, 1080, "DCI 2K scope raster"
+        raster_standard = "DCI 2K scope raster"
     elif resolution == "4k_dci" and aspect_ratio == "1.90":
-        width, height, raster_standard = 4096, 2160, "DCI 4K scope raster"
+        raster_standard = "DCI 4K scope raster"
+    elif resolution == "2k_dci":
+        raster_standard = "2K 2048px width · custom aspect raster"
+    elif resolution == "4k_dci":
+        raster_standard = "4K 4096px width · custom aspect raster"
     elif resolution == "720p" and aspect_ratio == "16:9":
         raster_standard = "HD 720p"
     elif resolution == "1080p" and aspect_ratio == "16:9":

@@ -5,15 +5,21 @@ import pytest
 from backend.app.cinema_export import build_video_filter, normalize_export_profile, video_encoder_args
 
 
-@pytest.mark.parametrize("resolution,height", [
-    ("720p", 720), ("1080p", 1080), ("2k_dci", 1080),
-    ("qhd", 1440), ("4k_uhd", 2160), ("4k_dci", 2160),
-])
+@pytest.mark.parametrize("resolution", ["720p", "1080p", "2k_dci", "qhd", "4k_uhd", "4k_dci"])
 @pytest.mark.parametrize("aspect", ["1.43", "1.90", "16:9"])
-def test_canvas_dimensions_are_even_and_match_aspect(resolution, height, aspect):
+def test_canvas_dimensions_are_even_and_match_aspect(resolution, aspect):
     profile = normalize_export_profile(resolution=resolution, aspect_ratio=aspect)
     expected_ratio = {"1.43": 1.43, "1.90": 1.90, "16:9": 16 / 9}[aspect]
-    assert profile["height"] == height
+    if resolution == "2k_dci":
+        expected_width = 2048
+        expected_height = 1080 if aspect == "1.90" else int(round((2048 / expected_ratio) / 2) * 2)
+    elif resolution == "4k_dci":
+        expected_width = 4096
+        expected_height = 2160 if aspect == "1.90" else int(round((4096 / expected_ratio) / 2) * 2)
+    else:
+        expected_height = {"720p": 720, "1080p": 1080, "qhd": 1440, "4k_uhd": 2160}[resolution]
+        expected_width = int(round((expected_height * expected_ratio) / 2) * 2)
+    assert (profile["width"], profile["height"]) == (expected_width, expected_height)
     assert profile["width"] > 0 and profile["width"] % 2 == 0
     assert profile["height"] % 2 == 0
     assert abs(profile["actual_aspect_ratio"] - expected_ratio) < 0.01

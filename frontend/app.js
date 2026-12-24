@@ -1428,11 +1428,19 @@ function cinemaExportDimensions() {
   const heights = { "720p": 720, "1080p": 1080, "2k_dci": 1080, "qhd": 1440, "4k_uhd": 2160, "4k_dci": 2160 };
   const ratios = { "1.43": 1.43, "1.90": 1.90, "16:9": 16 / 9 };
   const height = heights[resolution] || 720;
+  const ratio = ratios[aspect] || (16 / 9);
   let width;
-  if (resolution === "2k_dci" && aspect === "1.90") width = 2048;
-  else if (resolution === "4k_dci" && aspect === "1.90") width = 4096;
-  else width = Math.max(2, Math.round((height * (ratios[aspect] || (16 / 9))) / 2) * 2);
-  return { width: width, height: height };
+  let outputHeight = height;
+  if (resolution === "2k_dci") {
+    width = 2048;
+    outputHeight = aspect === "1.90" ? 1080 : Math.round((width / ratio) / 2) * 2;
+  } else if (resolution === "4k_dci") {
+    width = 4096;
+    outputHeight = aspect === "1.90" ? 2160 : Math.round((width / ratio) / 2) * 2;
+  } else {
+    width = Math.max(2, Math.round((height * ratio) / 2) * 2);
+  }
+  return { width: width, height: outputHeight };
 }
 
 function updateCinemaExportPreview() {

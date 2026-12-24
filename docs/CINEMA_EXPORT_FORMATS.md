@@ -6,10 +6,10 @@ StudioVoice saves one export profile per long-form production. Final assembly ap
 
 - 720p HD: 720-pixel vertical tier; 16:9 is 1280 × 720.
 - 1080p Full HD: 1080-pixel vertical tier; 16:9 is 1920 × 1080.
-- 2K DCI tier: the 1.90:1 selection is the DCI 2K scope raster, 2048 × 1080. Other ratios use a custom raster at the same vertical tier.
+- 2K DCI tier: keeps a 2048-pixel width. At 1.90:1 it uses the DCI 2K scope raster, 2048 × 1080; other ratios calculate an even-pixel custom height.
 - QHD: 1440-pixel vertical tier; 16:9 is 2560 × 1440.
 - 4K UHD: 2160-pixel vertical tier; 16:9 is 3840 × 2160.
-- 4K DCI tier: the 1.90:1 selection is the DCI 4K scope raster, 4096 × 2160. Other ratios use a custom raster at the same vertical tier.
+- 4K DCI tier: keeps a 4096-pixel width. At 1.90:1 it uses the DCI 4K scope raster, 4096 × 2160; other ratios calculate an even-pixel custom height.
 
 1.43:1 and 1.90:1 describe framing ratios. They do not imply IMAX camera capture, IMAX mastering or certification.
 
