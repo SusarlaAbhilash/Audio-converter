@@ -4,6 +4,7 @@ from PIL import Image
 
 from workers.gpu.imax_expansion import (
     compose_outpaint_canvas,
+    compose_standard_16x9_canvas,
     standard_16x9_canvas,
     target_canvas_size,
 )
@@ -35,3 +36,14 @@ def test_uploaded_image_is_fitted_to_16x9_without_stretching():
     assert frame.size == (1024, 576)
     assert frame.getpixel((0, 0)) != (180, 40, 20)
     assert frame.getpixel((512, 288)) == (180, 40, 20)
+
+
+def test_non_16x9_upload_preserves_image_and_masks_only_canvas_bands():
+    portrait = Image.new("RGB", (700, 1000), (180, 40, 20))
+    canvas, mask, source_box = compose_standard_16x9_canvas(portrait)
+    assert canvas.size == (1024, 576)
+    assert source_box[0] == source_box[2] - (source_box[2] - source_box[0])
+    assert source_box[2] - source_box[0] < canvas.width
+    assert mask.getpixel((0, 288)) > 0
+    assert mask.getpixel((512, 288)) == 0
+    assert canvas.getpixel((512, 288)) == (180, 40, 20)

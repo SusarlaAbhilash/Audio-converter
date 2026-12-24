@@ -42,6 +42,34 @@ def standard_16x9_canvas(source: Image.Image | None = None) -> Image.Image:
     return canvas
 
 
+def compose_standard_16x9_canvas(
+    source: Image.Image,
+) -> tuple[Image.Image, Image.Image, tuple[int, int, int, int]]:
+    """Fit the complete upload into 16:9 and mask only the unused canvas bands.
+
+    The source picture is not cropped or stretched. Empty canvas bands can be
+    generatively filled so portrait or ultra-wide uploads do not leave bars.
+    """
+    source = source.convert("RGB")
+    contained = ImageOps.contain(source, STANDARD_SIZE, method=Image.Resampling.LANCZOS)
+    left = (STANDARD_SIZE[0] - contained.width) // 2
+    top = (STANDARD_SIZE[1] - contained.height) // 2
+    box = (left, top, left + contained.width, top + contained.height)
+    canvas = Image.new("RGB", STANDARD_SIZE, (18, 23, 29))
+    canvas.paste(contained, (left, top))
+    mask = Image.new("L", STANDARD_SIZE, 255)
+    ImageDraw.Draw(mask).rectangle(box, fill=0)
+    # Keep a small unmasked overlap to protect the exact source pixels.
+    overlap = 8
+    protected_box = (
+        max(0, box[0] - overlap), max(0, box[1] - overlap),
+        min(STANDARD_SIZE[0], box[2] + overlap),
+        min(STANDARD_SIZE[1], box[3] + overlap),
+    )
+    ImageDraw.Draw(mask).rectangle(protected_box, fill=0)
+    return canvas, mask.filter(ImageFilter.GaussianBlur(radius=2)), box
+
+
 def compose_outpaint_canvas(
     standard_frame: Image.Image,
     aspect_ratio: str,
@@ -127,7 +155,31 @@ def generate_scene_frame_variants(
     pipeline = _load_pipeline()
     if source_image:
         with Image.open(source_image) as uploaded:
-            standard = standard_16x9_canvas(uploaded)
+            standard, standard_mask, source_box = compose_standard_16x9_canvas(uploaded)
+            source_copy = standard.crop(source_box)
+        if standard_mask.getbbox():
+            standard_result = pipeline(
+                prompt=(
+                    prompt
+                    + " Complete this standard 16:9 frame by extending the same scene only "
+                      "into the blank canvas bands. Preserve all existing image content, "
+                      "camera perspective, lighting and color. Do not place bars or text."
+                ),
+                image=standard,
+                mask_image=standard_mask,
+                width=STANDARD_SIZE[0],
+                height=STANDARD_SIZE[1],
+                strength=0.88,
+                num_inference_steps=int(os.environ.get("STUDIOVOICE_IMAX_BASE_STEPS", "18")),
+                guidance_scale=6.5,
+                generator=torch.Generator(device="cpu").manual_seed(int(seed)),
+            )
+            standard = standard_result.images[0].convert("RGB")
+            del standard_result
+            # Restore the uploaded pixels exactly; only the surrounding 16:9 bands
+            # are model-generated.
+            standard.paste(source_copy, (source_box[0], source_box[1]))
+            torch.cuda.empty_cache()
     else:
         blank = standard_16x9_canvas()
         full_mask = Image.new("L", STANDARD_SIZE, 255)
