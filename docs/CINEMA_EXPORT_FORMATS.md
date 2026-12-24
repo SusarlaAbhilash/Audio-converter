@@ -11,7 +11,7 @@ StudioVoice saves one export profile per long-form production. Final assembly ap
 - 4K UHD: 2160-pixel vertical tier; 16:9 is 3840 × 2160.
 - 4K DCI tier: keeps a 4096-pixel width. At 1.90:1 it uses the DCI 4K scope raster, 4096 × 2160; other ratios calculate an even-pixel custom height.
 
-1.43:1 and 1.90:1 describe framing ratios. They do not imply IMAX camera capture, IMAX mastering or certification.
+1.43:1 and 1.90:1 describe large-format framing ratios; 2.39:1 is CinemaScope widescreen. These ratios do not imply IMAX camera capture, IMAX mastering or certification.
 
 ## Frame rate
 
@@ -25,9 +25,9 @@ StudioVoice saves one export profile per long-form production. Final assembly ap
 
 ## Paired standard and expanded large-format views
 
-When 1.43:1 or 1.90:1 is selected, StudioVoice retains a separate 16:9 source scene frame. AI Cinema uses the SDXL Inpainting 0.1 pipeline to extend that frame: new content is generated above/below for 1.43:1 and to the left/right for 1.90:1. Wan image-to-video then animates the expanded frame, and final assembly saves both the selected expanded master and a separate matching 16:9 companion video from the same generated footage. The 16:9 source image and expanded still are also retained as project media.
+When 1.43:1, 1.90:1 or 2.39:1 is selected, StudioVoice derives and retains a protected 16:9 source scene frame. AI Cinema uses the SDXL Inpainting 0.1 pipeline to extend that frame: new content is generated above/below for 1.43:1 and to the left/right for 1.90:1 or 2.39:1. Wan image-to-video then animates the expanded frame, and final assembly saves both the selected expanded master and a separate matching 16:9 companion video from the same generated footage. The 16:9 source image and expanded still are also retained as project media.
 
-Conventional 3D renders the same Blender scene with a camera gate that exposes vertical coverage for 1.43:1 or horizontal coverage for 1.90:1; final assembly also saves the 16:9 companion. Conventional 2D/2.5D image plates do not generate missing scene area, so non-16:9 production requests are rejected rather than falsely presenting a crop as extra IMAX picture information.
+Conventional 3D renders the same Blender scene with a camera gate that exposes vertical coverage for 1.43:1 or horizontal coverage for 1.90:1 and 2.39:1; final assembly also saves the 16:9 companion. Conventional 2D/2.5D image plates do not generate missing scene area, so non-16:9 production requests are rejected rather than falsely presenting a crop as extra IMAX picture information.
 
 Generative outpainting can introduce inconsistencies at the boundary and cannot guarantee exact reconstruction of unseen real-world details. Review the result before mastering. AI large-format generation adds an SDXL inpainting model (about 20.8 GB on disk) and an additional image-generation stage; it is not executed on the current CPU-only deployment. Verify model-disk headroom and deploy the GPU worker only after separate quota and budget approval.
 

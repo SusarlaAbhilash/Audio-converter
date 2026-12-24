@@ -6,10 +6,10 @@ from backend.app.cinema_export import build_video_filter, normalize_export_profi
 
 
 @pytest.mark.parametrize("resolution", ["720p", "1080p", "2k_dci", "qhd", "4k_uhd", "4k_dci"])
-@pytest.mark.parametrize("aspect", ["1.43", "1.90", "16:9"])
+@pytest.mark.parametrize("aspect", ["1.43", "1.90", "2.39", "16:9"])
 def test_canvas_dimensions_are_even_and_match_aspect(resolution, aspect):
     profile = normalize_export_profile(resolution=resolution, aspect_ratio=aspect)
-    expected_ratio = {"1.43": 1.43, "1.90": 1.90, "16:9": 16 / 9}[aspect]
+    expected_ratio = {"1.43": 1.43, "1.90": 1.90, "2.39": 2.39, "16:9": 16 / 9}[aspect]
     if resolution == "2k_dci":
         expected_width = 2048
         expected_height = 1080 if aspect == "1.90" else int(round((2048 / expected_ratio) / 2) * 2)
@@ -60,7 +60,7 @@ def test_video_codec_selects_real_encoder():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"frame_rate": 30}, {"resolution": "8k"}, {"aspect_ratio": "2.39"},
+    {"frame_rate": 30}, {"resolution": "8k"}, {"aspect_ratio": "2.20"},
     {"fit_mode": "smart"}, {"video_codec": "prores"}, {"audio_profile": "atmos"},
 ])
 def test_invalid_export_selection_is_rejected(kwargs):
@@ -82,4 +82,5 @@ def test_default_profile_is_economical_720p_24fps_stereo():
 def test_large_format_profiles_request_paired_standard_view():
     assert normalize_export_profile(aspect_ratio="1.43")["paired_standard_view"] is True
     assert normalize_export_profile(aspect_ratio="1.90")["paired_standard_view"] is True
+    assert normalize_export_profile(aspect_ratio="2.39")["paired_standard_view"] is True
     assert normalize_export_profile()["paired_standard_view"] is False

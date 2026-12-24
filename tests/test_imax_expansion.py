@@ -54,3 +54,16 @@ def test_standard_upload_without_bars_has_empty_fill_mask():
     assert canvas.size == (1024, 576)
     assert box == (0, 0, 1024, 576)
     assert mask.getbbox() is None
+
+
+def test_239_cinemascope_expansion_adds_horizontal_scene_area_and_preserves_source():
+    source = Image.new("RGB", (1024, 576), (25, 80, 145))
+    canvas, mask, box = compose_outpaint_canvas(source, "2.39")
+    assert canvas.size == target_canvas_size("2.39")
+    assert canvas.width > box[2] - box[0]
+    assert canvas.height == box[3] - box[1]
+    assert abs((canvas.width / canvas.height) - 2.39) < 0.01
+    assert mask.getpixel((2, canvas.height // 2)) > 0
+    assert mask.getpixel((canvas.width - 3, canvas.height // 2)) > 0
+    assert mask.getpixel((canvas.width // 2, canvas.height // 2)) == 0
+    assert canvas.crop(box).tobytes() == source.tobytes()

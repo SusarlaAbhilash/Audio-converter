@@ -4,6 +4,7 @@ from backend.app.speech.language import infer_speech_language
 from backend.app.storyboard import build_storyboard
 from workers.gpu.ai_cinema import (
     MIN_WAN_VRAM_GB,
+    build_ai_expansion_prompt,
     build_ai_shot_prompt,
     resolve_voice_assignment,
     select_character_reference,
@@ -94,3 +95,16 @@ def test_92_scene_30_character_storyboard_is_bounded_and_complete():
         if shot.get("speaker")
     }
     assert len(speakers) == 30
+
+
+
+def test_cinemascope_expansion_prompt_preserves_16x9_and_extends_sides():
+    prompt = build_ai_expansion_prompt(
+        {"visual_style": "realistic"},
+        {"heading": "EXT. OPEN FIELD - DAY"},
+        {"visual_direction": "A person stands near a tree."},
+        "2.39",
+    )
+    assert "16:9 source frame" in prompt
+    assert "left and right" in prompt
+    assert "Do not stretch" in prompt

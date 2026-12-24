@@ -40,6 +40,7 @@ def test_build_scene_payload_preserves_scene_and_character_metadata(tmp_path):
         visual_style=kwargs["visual_style"],
         orientation=kwargs["orientation"],
         duration_seconds=kwargs["duration_seconds"],
+        aspect_ratio="2.39",
         characters=[{
             "name": "Ravi",
             "description": "Adult man, dark hair, navy jacket.",
@@ -50,6 +51,7 @@ def test_build_scene_payload_preserves_scene_and_character_metadata(tmp_path):
     assert payload["duration_seconds"] == 5
     assert payload["shot"]["speaker"] == "Ravi"
     assert payload["characters"][0]["model_path"].endswith("ravi.glb")
+    assert payload["aspect_ratio"] == "2.39"
 
 
 @pytest.mark.parametrize(
