@@ -447,6 +447,17 @@ def finalize_production_cancellation(
         if worker_id and shot and shot.get("status") not in {"completed", "cancelled"}:
             if shot.get("lease_owner") != worker_id:
                 return {"status": "superseded", "_newly_cancelled": False}
+        elif not worker_id and shot.get("status") == "processing":
+            # A duplicate Pub/Sub delivery must not cancel a shot that another
+            # worker currently owns. That worker will observe cancel_requested
+            # at its next safe boundary and finalize the job itself.
+            lease_until = shot.get("lease_expires_at")
+            try:
+                if lease_until and datetime.fromisoformat(lease_until) > datetime.now(timezone.utc):
+                    return {**job, "status": "cancellation_pending", "_newly_cancelled": False}
+            except (TypeError, ValueError):
+                # An invalid/missing expiry cannot be trusted as an active lease.
+                pass
 
         if shot_document_ref is not None and shot_snapshot and shot_snapshot.exists:
             if shot.get("status") != "completed":
