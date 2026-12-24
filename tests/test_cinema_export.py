@@ -38,7 +38,10 @@ def test_dci_scope_presets_keep_exact_rasters():
 ])
 def test_selected_fps_is_real_ffmpeg_filter(frame_rate, fragment):
     profile = normalize_export_profile(frame_rate=frame_rate)
-    assert fragment in build_video_filter(profile)
+    rendered_filter = build_video_filter(profile)
+    assert fragment in rendered_filter
+    if frame_rate == 60:
+        assert rendered_filter.index("minterpolate") < rendered_filter.index("scale=")
 
 
 def test_fit_preserves_picture_and_fill_crops_without_stretching():

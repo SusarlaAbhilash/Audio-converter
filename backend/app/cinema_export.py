@@ -139,7 +139,7 @@ def build_video_filter(profile: dict[str, Any]) -> str:
         )
     else:
         rate_filter = "fps=24"
-    return f"{sizing},setsar=1,{rate_filter},format=yuv420p"
+    return f"{rate_filter},{sizing},setsar=1,format=yuv420p"
 
 
 def video_encoder_args(profile: dict[str, Any]) -> list[str]:
