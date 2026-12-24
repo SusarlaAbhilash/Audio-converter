@@ -34,6 +34,14 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _transactional(db):
+    custom = getattr(db, "transactional", None)
+    if callable(custom):
+        return custom
+    from google.cloud import firestore
+    return firestore.transactional
+
+
 def _uid(uid: str) -> str:
     value = str(uid or "")
     if not value or len(value) > 128 or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in value):
@@ -227,7 +235,7 @@ def delete_media_and_release_usage(uid: str, project_id: str, asset_id: str) -> 
     project_document = project_ref(uid, project_id)
     user_document = _user(uid)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         media_snapshot = media_document.get(transaction=transaction)
         if not media_snapshot.exists:
@@ -424,7 +432,7 @@ def finalize_production_cancellation(
     )
     timestamp = now()
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         job_snapshot = parent_ref.get(transaction=transaction)
         if not job_snapshot.exists:
@@ -599,7 +607,7 @@ def complete_shot_checkpoint(
     parent_job_ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         shot_snapshot = shot_ref.get(transaction=transaction)
         scene_snapshot = scene_document_ref.get(transaction=transaction)
@@ -712,7 +720,7 @@ def record_asset_usage(uid: str, project_id: str, delta_bytes: int) -> dict[str,
     project_quota = int(os.environ.get("STUDIOVOICE_PROJECT_QUOTA_BYTES", str(12 * 1024**3)))
     user_quota = int(os.environ.get("STUDIOVOICE_USER_QUOTA_BYTES", str(18 * 1024**3)))
     user_ref = _user(uid)
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         project_snap = ref.get(transaction=transaction)
         user_snap = user_ref.get(transaction=transaction)
@@ -788,7 +796,7 @@ def claim_shot(job_id: str, scene_id: str, shot_id: str, worker_id: str, lease_s
     ref = _shot_ref(job_id, scene_id, shot_id)
     parent_ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         parent_snapshot = parent_ref.get(transaction=transaction)
         if not parent_snapshot.exists:
@@ -827,7 +835,7 @@ def renew_shot_lease(job_id: str, scene_id: str, shot_id: str, worker_id: str, l
     db = client()
     ref = _shot_ref(job_id, scene_id, shot_id)
     current_time = datetime.now(timezone.utc)
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -887,7 +895,7 @@ def claim_audio_render_job(job_id: str, worker_id: str, lease_seconds: int = 180
     ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -929,7 +937,7 @@ def renew_audio_render_lease(job_id: str, worker_id: str, lease_seconds: int = 1
     ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -973,7 +981,7 @@ def claim_assembly(job_id: str, worker_id: str, lease_seconds: int = 3600) -> st
     ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
@@ -1008,7 +1016,7 @@ def renew_assembly_lease(job_id: str, worker_id: str, lease_seconds: int = 3600)
     ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
 
-    @db.transactional
+    @_transactional(db)
     def apply(transaction):
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
