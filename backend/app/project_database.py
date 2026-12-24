@@ -24,7 +24,7 @@ def enabled() -> bool:
 def client():
     try:
         from google.cloud import firestore
-        project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID") or os.environ.get("FIREBASE_PROJECT_ID")
+        project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCP_PROJECT_ID")
         return firestore.Client(project=project)
     except Exception as exc:
         raise DatabaseError(f"Firestore database is unavailable: {exc}") from exc
