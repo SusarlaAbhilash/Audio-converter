@@ -163,21 +163,13 @@ def render_conventional_3d_shot(
             "-framerate", "24",
             "-i", str(frames / "frame_%05d.png"),
             "-frames:v", str(expected_frames),
-        ]
-        res_pct = int(os.environ.get("STUDIOVOICE_3D_RESOLUTION_PERCENT", "100"))
-        if res_pct > 0 and res_pct != 100:
-            encode.extend([
-                "-vf",
-                f"scale=trunc(iw*100/{res_pct}/2)*2:trunc(ih*100/{res_pct}/2)*2:flags=lanczos",
-            ])
-        encode.extend([
             "-an", "-c:v", "libx264", "-preset",
             os.environ.get("STUDIOVOICE_3D_X264_PRESET", "veryfast"),
             "-crf", os.environ.get("STUDIOVOICE_3D_CRF", "20"),
             "-pix_fmt", "yuv420p", "-r", "24",
             "-movflags", "+faststart",
             str(output),
-        ])
+        ]
         try:
             encoded = subprocess.run(
                 encode, capture_output=True, text=True, timeout=1800, check=False
