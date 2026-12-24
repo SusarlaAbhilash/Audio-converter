@@ -76,3 +76,21 @@ def test_translate_splits_text_to_provider_character_limit(monkeypatch):
     assert len(received) > 1
     assert all(len(part) <= subtitles._MAX_INPUT_CHARACTERS for part in received)
     assert result
+
+
+def test_translation_api_accepts_manually_supplied_key_without_environment(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self): return None
+        def json(self): return {"translated_text": "నమస్తే"}
+
+    captured = {}
+    def fake_post(url, **kwargs):
+        captured.update({"url": url, **kwargs})
+        return FakeResponse()
+
+    monkeypatch.delenv("STUDIOVOICE_SUBTITLE_TRANSLATION_API_KEY", raising=False)
+    monkeypatch.setattr(subtitles.httpx, "post", fake_post)
+    assert subtitles.translate_subtitle_text(
+        "Hello", "en-IN", "te-IN", api_key="manual-key"
+    ) == "నమస్తే"
+    assert captured["headers"]["api-subscription-key"] == "manual-key"
