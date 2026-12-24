@@ -324,11 +324,11 @@ def login(payload: LoginRequest, request: Request, response: Response):
         cookie_value = session_id + "." + _signature(session_id)
         max_age = _session_ttl()
         response.set_cookie(
-            SESSION_COOKIE, cookie_value, max_age=max_age, expires=max_age,
+            SESSION_COOKIE, cookie_value, max_age=max_age,
             path="/", secure=_cookie_secure(), httponly=True, samesite="lax",
         )
         response.set_cookie(
-            CSRF_COOKIE, csrf_token, max_age=max_age, expires=max_age,
+            CSRF_COOKIE, csrf_token, max_age=max_age,
             path="/", secure=_cookie_secure(), httponly=False, samesite="lax",
         )
         response.headers["Cache-Control"] = "no-store"
