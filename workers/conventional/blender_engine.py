@@ -163,6 +163,7 @@ def render_conventional_3d_shot(
             "-framerate", "24",
             "-i", str(frames / "frame_%05d.png"),
             "-frames:v", str(expected_frames),
+            "-vf", f"scale={payload['width']}:{payload['height']}:flags=lanczos",
             "-an", "-c:v", "libx264", "-preset",
             os.environ.get("STUDIOVOICE_3D_X264_PRESET", "veryfast"),
             "-crf", os.environ.get("STUDIOVOICE_3D_CRF", "20"),
