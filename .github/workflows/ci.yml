@@ -31,6 +31,7 @@ jobs:
           STUDIOVOICE_BLENDER_THREADS: "2"
         run: python tools/smoke_test_conventional_3d.py
       - run: node --check frontend/app.js
+      - run: node --check frontend/auth.js
       - run: bash -n start-model.sh deploy/gcp/bootstrap.sh
       - name: Set up Docker Buildx for AI Cinema image validation
         if: matrix.python-version == '3.12'
