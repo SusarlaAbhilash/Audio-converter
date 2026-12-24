@@ -113,10 +113,13 @@ def normalize_export_profile(
         "audio_master": "separate 24-bit PCM 5.1 WAV" if audio_profile == "wav_master" else None,
         "audio_sample_rate": 48000,
         "pixel_format": "yuv420p",
+        "paired_standard_view": aspect_ratio in {"1.43", "1.90"},
+        "source_frame_ratio": "16:9",
+        "expansion_direction": "vertical" if aspect_ratio == "1.43" else ("horizontal" if aspect_ratio == "1.90" else "none"),
     }
 
 
-def build_video_filter(profile: dict[str, Any]) -> str:
+def build_video_filter(profile: dict[str, Any], *, interpolate: bool = True) -> str:
     """Build a no-stretch fit/fill filter and a real constant-frame-rate conversion."""
     width, height = int(profile["width"]), int(profile["height"])
     if width <= 0 or height <= 0 or width % 2 or height % 2:
@@ -132,13 +135,13 @@ def build_video_filter(profile: dict[str, Any]) -> str:
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
     fps = int(profile["frame_rate"])
-    if fps == 60:
+    if fps == 60 and interpolate:
         rate_filter = (
             "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:"
             "me_mode=bidir:vsbmc=1"
         )
     else:
-        rate_filter = "fps=24"
+        rate_filter = f"fps={fps}"
     return f"{rate_filter},{sizing},setsar=1,format=yuv420p"
 
 
