@@ -541,7 +541,11 @@ def fail_production(
             "stage_detail": "Production task retry limit reached. Completed scene checkpoints are preserved.",
         })
 
-def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, Any]:
+def finish_production(
+    job_id: str,
+    media_record: dict[str, Any],
+    additional_media_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     job = project_database.get_job(job_id)
     if not job:
         raise ProductionError("Production job was not found.")
@@ -555,14 +559,20 @@ def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, An
         "shots_completed": job.get("shots_total", 0),
         "scenes_completed": job.get("scenes_total", 0),
         "output_asset_id": media_record["asset_id"],
-        "assets": [{
-            "asset_id": media_record["asset_id"],
-            "project_id": media_record["project_id"],
-            "media_type": "video",
-            "title": media_record["title"],
-            "size_bytes": media_record["size_bytes"],
-            "gs_uri": media_record["gs_uri"],
-        }],
+        "assets": [
+            {
+                "asset_id": item["asset_id"],
+                "project_id": item["project_id"],
+                "media_type": "video",
+                "title": item["title"],
+                "size_bytes": item["size_bytes"],
+                "gs_uri": item["gs_uri"],
+            }
+            for item in [media_record, *(additional_media_records or [])]
+        ],
+        "alternate_output_asset_ids": [
+            item["asset_id"] for item in (additional_media_records or [])
+        ],
         "stage_detail": "Movie completed and saved in the Video Library.",
         "completed_at": _now(),
     })

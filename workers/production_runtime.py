@@ -124,7 +124,7 @@ def _concat_group(clips: list[Path], destination: Path) -> None:
 def _production_asset_index(job: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
     """Index permanent source clips/audio already saved for an idempotent assembly retry."""
     assets: dict[tuple[str, str], dict[str, Any]] = {}
-    for media_type in ("video", "audio"):
+    for media_type in ("video", "audio", "image"):
         for item in user_storage.list_media(job["owner_uid"], job["project_id"], media_type):
             metadata = item.get("metadata") or {}
             if metadata.get("job_id") != job.get("job_id"):
@@ -133,6 +133,9 @@ def _production_asset_index(job: dict[str, Any]) -> dict[tuple[str, str], dict[s
             shot_id = str(metadata.get("shot_id") or "")
             if shot_id and kind in {"production_shot_clip", "production_dialogue_audio"}:
                 assets[(kind, shot_id)] = item
+            elif shot_id and kind == "production_scene_frame":
+                variant = str(metadata.get("variant") or "frame")
+                assets[(kind + ":" + variant, shot_id)] = item
     return assets
 
 
@@ -154,6 +157,40 @@ def _save_permanent_shot_clip(
         title=f"Scene {shot['scene_index']} · Shot {shot['shot_index']} · {job['engine']} cinema",
         metadata={
             "kind": "production_shot_clip",
+            "job_id": job["job_id"],
+            "engine": job["engine"],
+            "scene_id": shot["scene_id"],
+            "shot_id": shot_id,
+            "scene_index": int(shot["scene_index"]),
+            "shot_index": int(shot["shot_index"]),
+        },
+    )
+
+
+
+
+def _save_permanent_scene_frame(
+    job: dict[str, Any],
+    shot: dict[str, Any],
+    local_path: Path,
+    variant: str,
+    assets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    if variant not in {"standard-16x9", "expanded-1.43", "expanded-1.90"}:
+        raise ValueError("Unknown saved production scene-frame variant.")
+    shot_id = str(shot["shot_id"])
+    key = ("production_scene_frame:" + variant, shot_id)
+    if key in assets:
+        return
+    assets[key] = user_storage.save_generated_media(
+        job["owner_uid"], job["project_id"], local_path,
+        filename=shot_id + "-" + variant + ".png",
+        content_type="image/png",
+        media_type="image",
+        title="Scene " + str(shot["scene_index"]) + " · Shot " + str(shot["shot_index"]) + " · " + variant,
+        metadata={
+            "kind": "production_scene_frame",
+            "variant": variant,
             "job_id": job["job_id"],
             "engine": job["engine"],
             "scene_id": shot["scene_id"],
@@ -218,6 +255,16 @@ def _persist_recoverable_source_assets(
             download_gcs_uri(shot["output_uri"], clip_path)
             _save_permanent_shot_clip(job, shot, clip_path, assets)
             clip_path.unlink(missing_ok=True)
+        frame_variants = (
+            ("standard-16x9", shot.get("standard_frame_uri")),
+            ("expanded-" + str(shot.get("expanded_frame_aspect") or ""), shot.get("expanded_frame_uri")),
+        )
+        for variant, frame_uri in frame_variants:
+            if frame_uri and (("production_scene_frame:" + variant), shot_id) not in assets:
+                frame_path = work / ( "recover-" + shot_id + "-" + variant + ".png")
+                download_gcs_uri(frame_uri, frame_path)
+                _save_permanent_scene_frame(job, shot, frame_path, variant, assets)
+                frame_path.unlink(missing_ok=True)
         cue = shot.get("dialogue_audio_cue") or {}
         audio_key = ("production_dialogue_audio", shot_id)
         if cue.get("gs_uri") and audio_key not in assets:
@@ -225,6 +272,55 @@ def _persist_recoverable_source_assets(
             download_gcs_uri(cue["gs_uri"], audio_path)
             _save_permanent_dialogue_audio(job, shot, cue, audio_path, assets)
             audio_path.unlink(missing_ok=True)
+
+
+
+def _create_standard_16x9_companion(
+    source_path: Path,
+    job: dict[str, Any],
+    export_profile: dict[str, Any],
+    destination: Path,
+) -> dict[str, Any]:
+    """Centre-crop an expanded 1.43/1.90 master to a separate 16:9 companion."""
+    standard_profile = normalize_export_profile(
+        resolution=export_profile["resolution"],
+        frame_rate=int(export_profile["frame_rate"]),
+        aspect_ratio="16:9",
+        fit_mode="fill",
+        video_codec=export_profile["video_codec"],
+        audio_profile=export_profile["audio_profile"],
+    )
+    command = [
+        "ffmpeg", "-y", "-i", str(source_path),
+        "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?",
+        "-vf", build_video_filter(standard_profile, interpolate=False),
+        *video_encoder_args(standard_profile),
+        "-c:a", "copy", "-c:s", "copy",
+        "-movflags", "+faststart", str(destination),
+    ]
+    _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
+    probe = json.loads(_run([
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,r_frame_rate,avg_frame_rate,codec_name",
+        "-of", "json", str(destination),
+    ]))
+    streams = probe.get("streams", [])
+    if not streams:
+        raise RuntimeError("The standard 16:9 companion has no video stream.")
+    stream = streams[0]
+    if (
+        int(stream.get("width", 0)) != int(standard_profile["width"])
+        or int(stream.get("height", 0)) != int(standard_profile["height"])
+    ):
+        raise RuntimeError("The standard companion does not match its requested 16:9 dimensions.")
+    fps_text = str(stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "0/1")
+    num, sep, den = fps_text.partition("/")
+    actual_fps = float(num) / max(1.0, float(den if sep else 1))
+    if abs(actual_fps - int(standard_profile["frame_rate"])) > 0.01:
+        raise RuntimeError("The standard 16:9 companion has an incorrect frame rate.")
+    if not destination.is_file() or destination.stat().st_size <= 0:
+        raise RuntimeError("The standard 16:9 companion file is empty.")
+    return standard_profile
 
 
 def assemble_production(job_id: str) -> dict[str, Any]:
@@ -247,9 +343,40 @@ def assemble_production(job_id: str) -> dict[str, Any]:
     if existing_output:
         recovery_shots = project_database.list_all_shots(job_id)
         asset_index = _production_asset_index(job)
+        additional_outputs: list[dict[str, Any]] = []
+        export_profile = job.get("export_profile") or normalize_export_profile()
+        existing_standard = next(
+            (item for item in user_storage.list_media(job["owner_uid"], job["project_id"], "video")
+             if (item.get("metadata") or {}).get("kind") == "full_movie_production_standard_view"
+             and (item.get("metadata") or {}).get("job_id") == job_id),
+            None,
+        )
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-asset-recovery-{job_id[:8]}-") as recovery_dir:
-            _persist_recoverable_source_assets(job, recovery_shots, asset_index, Path(recovery_dir))
-        completed = finish_production(job_id, existing_output)
+            recovery_work = Path(recovery_dir)
+            _persist_recoverable_source_assets(job, recovery_shots, asset_index, recovery_work)
+            if export_profile.get("paired_standard_view") and not existing_standard:
+                primary_path = recovery_work / "expanded-master.mp4"
+                standard_path = recovery_work / "standard-16x9.mp4"
+                download_gcs_uri(existing_output["gs_uri"], primary_path)
+                standard_profile = _create_standard_16x9_companion(
+                    primary_path, job, export_profile, standard_path
+                )
+                existing_standard = user_storage.save_generated_media(
+                    job["owner_uid"], job["project_id"], standard_path,
+                    filename="StudioVoice-" + job_id + "-standard-16x9.mp4",
+                    content_type="video/mp4", media_type="video",
+                    title="Standard widescreen 16:9 companion",
+                    metadata={
+                        "kind": "full_movie_production_standard_view", "job_id": job_id,
+                        "paired_master_asset_id": existing_output["asset_id"],
+                        "width": standard_profile["width"], "height": standard_profile["height"],
+                        "fps": standard_profile["frame_rate"], "aspect_ratio": "16:9",
+                        "source_aspect_ratio": export_profile["aspect_ratio"],
+                    },
+                )
+        if existing_standard:
+            additional_outputs.append(existing_standard)
+        completed = finish_production(job_id, existing_output, additional_media_records=additional_outputs)
         for blob in _bucket().list_blobs(prefix=f"studiovoice-tmp/productions/{job_id}/"):
             try:
                 blob.delete()
@@ -281,6 +408,17 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 local = work / f"clip-{group_index + clip_index:06d}.mp4"
                 download_gcs_uri(shot["output_uri"], local)
                 _save_permanent_shot_clip(job, shot, local, asset_index)
+                for variant, frame_uri in (
+                    ("standard-16x9", shot.get("standard_frame_uri")),
+                    ("expanded-" + str(shot.get("expanded_frame_aspect") or ""), shot.get("expanded_frame_uri")),
+                ):
+                    if frame_uri:
+                        key = ("production_scene_frame:" + variant, str(shot["shot_id"]))
+                        if key not in asset_index:
+                            frame_path = work / (str(shot["shot_id"]) + "-" + variant + ".png")
+                            download_gcs_uri(frame_uri, frame_path)
+                            _save_permanent_scene_frame(job, shot, frame_path, variant, asset_index)
+                            frame_path.unlink(missing_ok=True)
                 local_clips.append(local)
             batch = work / f"batch-{len(batch_files):05d}.mp4"
             _concat_group(local_clips, batch)
@@ -562,10 +700,36 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 ],
             },
         )
+        additional_outputs: list[dict[str, Any]] = []
+        if export_profile.get("paired_standard_view"):
+            standard_path = work / "movie-standard-16x9.mp4"
+            standard_profile = _create_standard_16x9_companion(
+                final_path, job, export_profile, standard_path
+            )
+            standard_size = standard_path.stat().st_size
+            if standard_size <= 0 or standard_size > max_output:
+                raise RuntimeError("The standard 16:9 companion exceeds the configured output size limit.")
+            standard_media = user_storage.save_generated_media(
+                job["owner_uid"], job["project_id"], standard_path,
+                filename="StudioVoice-" + job_id + "-standard-16x9.mp4",
+                content_type="video/mp4", media_type="video",
+                title="Standard widescreen 16:9 companion",
+                metadata={
+                    "kind": "full_movie_production_standard_view",
+                    "job_id": job_id,
+                    "paired_master_asset_id": media["asset_id"],
+                    "width": standard_profile["width"],
+                    "height": standard_profile["height"],
+                    "fps": standard_profile["frame_rate"],
+                    "aspect_ratio": "16:9",
+                    "source_aspect_ratio": export_profile["aspect_ratio"],
+                },
+            )
+            additional_outputs.append(standard_media)
 
-    # Commit the final output ID in Firestore before deleting any shot checkpoints.
+    # Commit the final output IDs in Firestore before deleting any shot checkpoints.
     # If this update fails, all intermediate shots remain available for a retry.
-    completed = finish_production(job_id, media)
+    completed = finish_production(job_id, media, additional_media_records=additional_outputs)
 
     # Temporary shot and dialogue checkpoints are removed only after the final
     # movie AND their permanent per-shot Library copies are durable. Library assets
