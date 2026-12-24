@@ -896,10 +896,20 @@ def main():
     frames = 3 if smoke_test else duration * 24
     fps = 3 if smoke_test else 24
     orientation = config.get("orientation", "landscape")
+    aspect_text = str(config.get("aspect_ratio") or ("9:16" if orientation == "portrait" else "16:9"))
+    aspect_ratio = (float(aspect_text.split(":")[0]) / float(aspect_text.split(":")[1])) if ":" in aspect_text else float(aspect_text)
+    if aspect_text == "16:9" and orientation == "portrait":
+        aspect_ratio = 9 / 16
     if smoke_test:
-        width, height = (180, 320) if orientation == "portrait" else (320, 180)
+        if aspect_ratio < 1:
+            width, height = 180, int(round((180 / aspect_ratio) / 2) * 2)
+        else:
+            height, width = 180, int(round((180 * aspect_ratio) / 2) * 2)
     else:
-        width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
+        if aspect_ratio < 1:
+            width, height = 720, int(round((720 / aspect_ratio) / 2) * 2)
+        else:
+            height, width = 720, int(round((720 * aspect_ratio) / 2) * 2)
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 

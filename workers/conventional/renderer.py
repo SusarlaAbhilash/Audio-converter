@@ -62,8 +62,15 @@ def make_cinematic_plate(
     reference_image: str | None,
     destination: str | Path,
     background_image: str | None = None,
+    aspect_ratio: str = "16:9",
 ) -> Path:
-    width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
+    ratio = (float(aspect_ratio.split(":")[0]) / float(aspect_ratio.split(":")[1])) if ":" in aspect_ratio else float(aspect_ratio)
+    if aspect_ratio == "16:9" and orientation == "portrait":
+        ratio = 9 / 16
+    if ratio < 1:
+        width, height = 720, int(round((720 / ratio) / 2) * 2)
+    else:
+        height, width = 720, int(round((720 * ratio) / 2) * 2)
     title = str(scene.get("heading", "UNTITLED SCENE"))
     shot_text = str(shot.get("visual_direction") or shot.get("prompt") or "")
     top, bottom = _palette(title + shot_text)
@@ -191,6 +198,7 @@ def render_conventional_shot(
     destination: str | Path,
     reference_image: str | None = None,
     background_image: str | None = None,
+    aspect_ratio: str = "16:9",
 ) -> Path:
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -198,8 +206,15 @@ def render_conventional_shot(
     make_cinematic_plate(
         scene, shot, visual_style, orientation, reference_image, still,
         background_image=background_image,
+        aspect_ratio=aspect_ratio,
     )
-    width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
+    ratio = (float(aspect_ratio.split(":")[0]) / float(aspect_ratio.split(":")[1])) if ":" in aspect_ratio else float(aspect_ratio)
+    if aspect_ratio == "16:9" and orientation == "portrait":
+        ratio = 9 / 16
+    if ratio < 1:
+        width, height = 720, int(round((720 / ratio) / 2) * 2)
+    else:
+        height, width = 720, int(round((720 * ratio) / 2) * 2)
     frames = duration_seconds * 24
     # Deterministic slow camera push with a slight horizontal drift.
     zoom = "min(zoom+0.00045,1.10)"

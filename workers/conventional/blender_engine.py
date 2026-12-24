@@ -31,11 +31,14 @@ def build_scene_payload(
     duration_seconds: int,
     characters: list[dict[str, Any]] | None = None,
     background_image: str | None = None,
+    aspect_ratio: str = "16:9",
 ) -> dict[str, Any]:
     if visual_style != "3d":
         raise ValueError("The Blender renderer is only used for 3D Conventional Cinema.")
     if orientation not in {"landscape", "portrait"}:
         raise ValueError("Orientation must be landscape or portrait.")
+    if aspect_ratio not in {"1.43", "1.90", "16:9", "9:16"}:
+        raise ValueError("Unsupported Conventional Cinema aspect ratio.")
     if duration_seconds not in {5, 8, 10}:
         raise ValueError("Shot duration must be 5, 8 or 10 seconds.")
 
@@ -66,6 +69,7 @@ def build_scene_payload(
         },
         "visual_style": visual_style,
         "orientation": orientation,
+        "aspect_ratio": aspect_ratio,
         "duration_seconds": duration_seconds,
         "fps": 24,
         "characters": clean_characters,
@@ -83,6 +87,7 @@ def render_conventional_3d_shot(
     destination: str | Path,
     characters: list[dict[str, Any]] | None = None,
     background_image: str | None = None,
+    aspect_ratio: str = "16:9",
 ) -> Path:
     """Render an actual 3D scene with Blender, then encode its image sequence."""
     blender = os.environ.get("STUDIOVOICE_BLENDER_BIN") or shutil.which("blender")
@@ -100,6 +105,7 @@ def render_conventional_3d_shot(
         duration_seconds=duration_seconds,
         characters=characters,
         background_image=background_image,
+        aspect_ratio=aspect_ratio,
     )
     output = Path(destination).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -89,8 +89,16 @@ def build_ai_shot_prompt(
         for item in relevant_profiles
     )
     delivery = str(shot.get("delivery") or shot.get("cue") or "").strip()
+    export_profile = job.get("export_profile") or {}
+    target_aspect = str(export_profile.get("aspect_ratio") or "16:9")
+    framing_guidance = (
+        "Compose for a final " + target_aspect + " cinema frame. Keep faces, hands and story-critical action "
+        "within a generous central safe area; avoid putting important details at extreme frame edges. "
+        "The final master may be fitted or centre-cropped; never stretch the image."
+    )
     parts = [
         style_guidance,
+        framing_guidance,
         "Create one coherent feature-film shot with stable screen direction, natural motion and consistent scene geography.",
         f"Scene and time: {heading}." if heading else "",
         f"Shot direction: {direction[:1600]}." if direction else "",

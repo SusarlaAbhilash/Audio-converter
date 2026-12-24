@@ -14,6 +14,7 @@ from backend.app import project_database, user_storage
 from backend.app.production_service import finish_production
 from workers.conventional.spatial_audio import render_spatial_audio_mix
 from backend.app.subtitles import DEFAULT_SUBTITLE_LANGUAGES, build_srt_content, subtitle_language
+from backend.app.cinema_export import normalize_export_profile, build_video_filter, video_encoder_args
 
 
 def _project_id() -> str:
@@ -347,9 +348,44 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             chunk_seconds=int(os.environ.get("STUDIOVOICE_AUDIO_MIX_CHUNK_SECONDS", "5")),
         )
 
-        # Both switchable audio programmes are always present, even when the
-        # project has no dialogue/music/SFX selected (in that case they are silent).
-        final_path = work / f"studiovoice-{job_id}.mp4"
+        legacy_aspect = "9:16" if job.get("orientation") == "portrait" else "16:9"
+        export_profile = job.get("export_profile") or normalize_export_profile(
+            resolution="720p", frame_rate=24, aspect_ratio=legacy_aspect,
+            fit_mode="fit", video_codec="h264", audio_profile="dual_ac3",
+        )
+        audio_profile = export_profile["audio_profile"]
+        video_filter = build_video_filter(export_profile)
+        encoder_args = video_encoder_args(export_profile)
+
+        # WAV master is a separate durable Library asset; MP4 stays easy to preview.
+        wav_master_asset = None
+        if audio_profile == "wav_master":
+            wav_master_asset = next(
+                (item for item in user_storage.list_media(job["owner_uid"], job["project_id"], "audio")
+                 if (item.get("metadata") or {}).get("kind") == "full_movie_audio_master"
+                 and (item.get("metadata") or {}).get("job_id") == job_id),
+                None,
+            )
+            if not wav_master_asset:
+                wav_master_path = work / "movie-audio-master-5.1.wav"
+                _run([
+                    "ffmpeg", "-y", "-i", str(surround_master),
+                    "-c:a", "pcm_s24le", "-ar", "48000", "-ac", "6", str(wav_master_path),
+                ])
+                wav_master_asset = user_storage.save_generated_media(
+                    job["owner_uid"], job["project_id"], wav_master_path,
+                    filename="StudioVoice-" + job_id + "-audio-5.1-master.wav",
+                    content_type="audio/wav", media_type="audio",
+                    title="Movie audio master · 5.1 · 24-bit PCM",
+                    metadata={
+                        "kind": "full_movie_audio_master", "job_id": job_id,
+                        "engine": job["engine"], "codec": "pcm_s24le",
+                        "channels": 6, "channel_layout": "5.1",
+                        "sample_rate": 48000, "bit_depth": 24,
+                    },
+                )
+
+        final_path = work / ("studiovoice-" + job_id + ".mp4")
         command = [
             "ffmpeg", "-y",
             "-i", str(silent_movie),
@@ -359,65 +395,94 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         for track in subtitle_tracks:
             command.extend(["-i", track["path"]])
         command.extend([
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-map", "2:a:0",
-            "-c:v", "copy",
-            "-c:a:0", "ac3",
-            "-b:a:0", "640k",
-            "-ar:a:0", "48000",
-            "-ac:a:0", "6",
-            "-tag:a:0", "ac-3",
-            "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps",
-            "-disposition:a:0", "default",
-            "-c:a:1", "ac3",
-            "-b:a:1", "224k",
-            "-ar:a:1", "48000",
-            "-ac:a:1", "2",
-            "-tag:a:1", "ac-3",
-            "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
-            "-disposition:a:1", "0",
+            "-map", "0:v:0", "-vf", video_filter,
+            "-r", str(export_profile["frame_rate"]), "-fps_mode", "cfr",
+            *encoder_args,
         ])
+        if audio_profile == "dual_ac3":
+            command.extend([
+                "-map", "1:a:0", "-map", "2:a:0",
+                "-c:a:0", "ac3", "-b:a:0", "640k", "-ar:a:0", "48000", "-ac:a:0", "6",
+                "-tag:a:0", "ac-3", "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps",
+                "-disposition:a:0", "default",
+                "-c:a:1", "ac3", "-b:a:1", "224k", "-ar:a:1", "48000", "-ac:a:1", "2",
+                "-tag:a:1", "ac-3", "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
+                "-disposition:a:1", "0",
+            ])
+        elif audio_profile == "surround_ac3":
+            command.extend([
+                "-map", "1:a:0",
+                "-c:a:0", "ac3", "-b:a:0", "640k", "-ar:a:0", "48000", "-ac:a:0", "6",
+                "-tag:a:0", "ac-3", "-metadata:s:a:0", "title=AC-3 5.1 Surround · 640 kbps",
+                "-disposition:a:0", "default",
+            ])
+        else:
+            command.extend([
+                "-map", "2:a:0",
+                "-c:a:0", "aac", "-b:a:0", "320k", "-ar:a:0", "48000", "-ac:a:0", "2",
+                "-metadata:s:a:0", "title=AAC Stereo 2.0 · 320 kbps",
+                "-disposition:a:0", "default",
+            ])
         for subtitle_index, track in enumerate(subtitle_tracks):
-            command.extend(["-map", f"{3 + subtitle_index}:s:0"])
+            command.extend(["-map", str(3 + subtitle_index) + ":s:0"])
         if subtitle_tracks:
             command.extend(["-c:s", "mov_text"])
             for subtitle_index, track in enumerate(subtitle_tracks):
                 command.extend([
-                    f"-metadata:s:s:{subtitle_index}", f"language={track['track_language']}",
-                    f"-metadata:s:s:{subtitle_index}", f"title={track['label']}",
-                    f"-disposition:s:{subtitle_index}", "default" if subtitle_index == 0 else "0",
+                    "-metadata:s:s:" + str(subtitle_index), "language=" + track["track_language"],
+                    "-metadata:s:s:" + str(subtitle_index), "title=" + track["label"],
+                    "-disposition:s:" + str(subtitle_index), "default" if subtitle_index == 0 else "0",
                 ])
         command.extend([
-            "-t", f"{total_movie_seconds:.3f}",
-            "-movflags", "+faststart",
-            str(final_path),
+            "-t", "{:.3f}".format(total_movie_seconds),
+            "-movflags", "+faststart", str(final_path),
         ])
         _run(command, timeout=int(os.environ.get("STUDIOVOICE_ASSEMBLY_TIMEOUT", "21600")))
+
+        # Verify actual encoded frames and streams, not just job metadata.
+        video_probe = json.loads(_run([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate",
+            "-of", "json", str(final_path),
+        ]))
+        video_streams = video_probe.get("streams", [])
+        if not video_streams:
+            raise RuntimeError("Final MP4 contains no video stream.")
+        video_stream = video_streams[0]
+        expected_codec = "hevc" if export_profile["video_codec"] == "hevc" else "h264"
+        if (video_stream.get("codec_name") != expected_codec
+                or int(video_stream.get("width", 0)) != int(export_profile["width"])
+                or int(video_stream.get("height", 0)) != int(export_profile["height"])
+                or video_stream.get("pix_fmt") != "yuv420p"):
+            raise RuntimeError("Final MP4 video does not match the requested output profile: " + str(video_stream))
+        rate_text = str(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or "0/1")
+        numerator, separator, denominator = rate_text.partition("/")
+        actual_fps = float(numerator) / max(1.0, float(denominator if separator else 1))
+        if abs(actual_fps - int(export_profile["frame_rate"])) > 0.01:
+            raise RuntimeError("Final MP4 has an unexpected frame rate: {:.3f} FPS".format(actual_fps))
+
         audio_probe = json.loads(_run([
             "ffprobe", "-v", "error", "-select_streams", "a",
             "-show_entries", "stream=codec_name,channels,sample_rate,bit_rate,channel_layout",
             "-of", "json", str(final_path),
         ]))
         audio_streams = audio_probe.get("streams", [])
-        if len(audio_streams) != 2:
-            raise RuntimeError(f"Final MP4 must contain exactly two audio tracks; found {len(audio_streams)}.")
-        expected_tracks = [(6, 640000), (2, 224000)]
-        for index, (stream, expected) in enumerate(zip(audio_streams, expected_tracks)):
-            channels, bitrate = expected
-            if stream.get("codec_name") != "ac3" or int(stream.get("channels", 0)) != channels:
-                raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected codec or channel count.")
+        expected_tracks = export_profile["audio_tracks"]
+        if len(audio_streams) != len(expected_tracks):
+            raise RuntimeError("Final MP4 contains {} audio tracks; expected {}.".format(
+                len(audio_streams), len(expected_tracks)))
+        for index, pair in enumerate(zip(audio_streams, expected_tracks)):
+            stream, expected = pair
+            if stream.get("codec_name") != expected["codec"] or int(stream.get("channels", 0)) != expected["channels"]:
+                raise RuntimeError("Final MP4 audio track {} has an unexpected codec/channel count.".format(index + 1))
             if int(stream.get("sample_rate", 0)) != 48000:
-                raise RuntimeError(f"Final MP4 audio track {index + 1} is not 48 kHz.")
-            expected_layout = "5.1(side)" if channels == 6 else "stereo"
-            if stream.get("channel_layout") != expected_layout:
-                raise RuntimeError(
-                    f"Final MP4 audio track {index + 1} has channel layout "
-                    f"{stream.get('channel_layout')!r}; expected {expected_layout!r}."
-                )
+                raise RuntimeError("Final MP4 audio track {} is not 48 kHz.".format(index + 1))
+            if stream.get("channel_layout") != expected["channel_layout"]:
+                raise RuntimeError("Final MP4 audio track {} has an unexpected channel layout.".format(index + 1))
             actual_bitrate = int(stream.get("bit_rate", 0) or 0)
-            if actual_bitrate and abs(actual_bitrate - bitrate) > 1000:
-                raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected bitrate.")
+            expected_bitrate = int(expected.get("bitrate_bps", 0))
+            if actual_bitrate and expected_bitrate and abs(actual_bitrate - expected_bitrate) > 2000:
+                raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
 
         subtitle_probe = json.loads(_run([
             "ffprobe", "-v", "error", "-select_streams", "s",
@@ -426,9 +491,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         ]))
         subtitle_streams = subtitle_probe.get("streams", [])
         if len(subtitle_streams) != len(subtitle_tracks):
-            raise RuntimeError(
-                f"Final MP4 must contain {len(subtitle_tracks)} subtitle tracks; found {len(subtitle_streams)}."
-            )
+            raise RuntimeError("Final MP4 contains an unexpected subtitle track count.")
         if any(stream.get("codec_name") != "mov_text" for stream in subtitle_streams):
             raise RuntimeError("Final MP4 contains an unexpected subtitle codec.")
 
@@ -453,17 +516,25 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "scene_count": job["scenes_total"],
                 "shot_count": job["shots_total"],
                 "shot_duration_seconds": shot_duration,
-                "fps": 24,
-                "orientation": job["orientation"],
-                "audio_tracks": [
-                    {"title": "AC-3 5.1 Surround", "codec": "ac3", "channels": 6, "bitrate_bps": 640000, "sample_rate": 48000},
-                    {"title": "AC-3 Stereo 2.0", "codec": "ac3", "channels": 2, "bitrate_bps": 224000, "sample_rate": 48000},
-                ],
+                "fps": int(export_profile["frame_rate"]),
+                "resolution": export_profile["resolution"],
+                "width": int(export_profile["width"]),
+                "height": int(export_profile["height"]),
+                "aspect_ratio": export_profile["aspect_ratio"],
+                "actual_aspect_ratio": export_profile["actual_aspect_ratio"],
+                "raster_standard": export_profile["raster_standard"],
+                "fit_mode": export_profile["fit_mode"],
+                "video_codec": export_profile["video_codec"],
+                "pixel_format": export_profile["pixel_format"],
+                "frame_interpolation": export_profile["frame_interpolation"],
+                "audio_profile": audio_profile,
+                "audio_tracks": export_profile["audio_tracks"],
+                "separate_audio_master_asset_id": (wav_master_asset or {}).get("asset_id"),
                 "spatial_audio_cues": int(mix_summary["audio_cues"]),
                 "generated_dialogue_cues": len(dialogue_cues),
                 "saved_shot_clips": sum(1 for kind, _ in asset_index if kind == "production_shot_clip"),
                 "saved_dialogue_audio_files": sum(1 for kind, _ in asset_index if kind == "production_dialogue_audio"),
-                "spatial_audio_layout": "5.1 + stereo",
+                "spatial_audio_layout": "5.1 + stereo" if audio_profile == "dual_ac3" else ("5.1" if audio_profile == "surround_ac3" else "stereo delivery"),
                 "subtitle_tracks": [
                     {"language": track["code"], "label": track["label"], "codec": "mov_text"}
                     for track in subtitle_tracks
