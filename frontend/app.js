@@ -1459,7 +1459,11 @@ function updateCinemaExportPreview() {
   const codec = $("productionVideoCodec").value.toUpperCase();
   const audio = $("productionAudioProfile").selectedOptions[0].text;
   summary.textContent = resolutionLabel + " · " + fps + " FPS · " + aspect + " · " + codec + " · " + audio;
-  if (aspect === "1.43" || aspect === "1.90") {
+  const engine = $("productionEngine").value;
+  const visualStyle = $("productionVisualStyle").value;
+  if ((aspect === "1.43" || aspect === "1.90") && engine === "conventional" && visualStyle !== "3d") {
+    note.textContent = "Expanded IMAX framing requires AI Cinema outpainting or Conventional 3D camera coverage. Conventional 2D/2.5D plates are limited to 16:9.";
+  } else if (aspect === "1.43" || aspect === "1.90") {
     note.textContent = aspect === "1.43"
       ? "Paired output: preserve a 16:9 source frame, generate extra scene area above/below for the 1.43:1 master, and save a matching 16:9 movie."
       : "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 1.90:1 master, and save a matching 16:9 movie.";
@@ -1553,6 +1557,7 @@ $("productionEngine").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+  updateCinemaExportPreview();
 });
 document.querySelectorAll('input[name="productionEngineChoice"]').forEach((radio) => {
   radio.addEventListener("change", () => {
@@ -1565,6 +1570,7 @@ $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+  updateCinemaExportPreview();
 });
 
 ["productionResolution", "productionFrameRate", "productionAspectRatio", "productionFitMode", "productionVideoCodec", "productionAudioProfile"].forEach((id) => {
