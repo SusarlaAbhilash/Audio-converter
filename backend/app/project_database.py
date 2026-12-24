@@ -376,7 +376,7 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
         "heartbeat_at", "eta_updated_at", "attempt", "cancel_requested", "output_asset_id",
         "engine", "storyboard", "last_error", "queue_published_at",
         "lease_owner", "lease_expires_at", "attempt_count",
-        "cancel_requested_at", "cancel_requested_by_user",
+        "cancel_requested_at", "cancel_requested_by_user", "cancelled_at",
     }
     unknown = set(values) - allowed
     if unknown:
@@ -395,6 +395,110 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
             "message": result.get("stage_detail", ""),
             "created_at": now(),
         })
+    return result
+
+
+def finalize_production_cancellation(
+    job_id: str,
+    owner_uid: str | None = None,
+    scene_id: str | None = None,
+    shot_id: str | None = None,
+    worker_id: str | None = None,
+    stage_detail: str | None = None,
+) -> dict[str, Any]:
+    """Atomically mark a production cancelled and release its in-flight shot lease.
+
+    Queued jobs can be finalized immediately. A running job calls this only at a
+    shot boundary, so already completed checkpoints remain durable and the worker
+    can acknowledge the current Pub/Sub message to let the next queued job run.
+    """
+    db = client()
+    parent_ref = job_ref(job_id)
+    scene_document_ref = (
+        parent_ref.collection("scenes").document(_id(scene_id, "scene ID"))
+        if scene_id else None
+    )
+    shot_document_ref = (
+        _shot_ref(job_id, scene_id, shot_id)
+        if scene_id and shot_id else None
+    )
+    timestamp = now()
+
+    @db.transactional
+    def apply(transaction):
+        job_snapshot = parent_ref.get(transaction=transaction)
+        if not job_snapshot.exists:
+            raise DatabaseError("Production job was not found.")
+        job = job_snapshot.to_dict() or {}
+        if owner_uid is not None and job.get("owner_uid") != owner_uid:
+            raise DatabaseError("Production job was not found.")
+        if job.get("status") in {"completed", "failed", "cancelled"}:
+            return {**job, "_newly_cancelled": False}
+
+        scene_snapshot = (
+            scene_document_ref.get(transaction=transaction)
+            if scene_document_ref is not None else None
+        )
+        shot_snapshot = (
+            shot_document_ref.get(transaction=transaction)
+            if shot_document_ref is not None else None
+        )
+        shot = shot_snapshot.to_dict() or {} if shot_snapshot and shot_snapshot.exists else {}
+        if worker_id and shot and shot.get("status") not in {"completed", "cancelled"}:
+            if shot.get("lease_owner") != worker_id:
+                return {"status": "superseded", "_newly_cancelled": False}
+
+        if shot_document_ref is not None and shot_snapshot and shot_snapshot.exists:
+            if shot.get("status") != "completed":
+                transaction.update(shot_document_ref, {
+                    "status": "cancelled",
+                    "cancelled_at": timestamp,
+                    "lease_owner": None,
+                    "lease_expires_at": None,
+                    "stage_detail": "Shot stopped at the requested safe cancellation boundary.",
+                    "updated_at": timestamp,
+                })
+        if (
+            scene_document_ref is not None
+            and scene_snapshot is not None
+            and scene_snapshot.exists
+        ):
+            scene = scene_snapshot.to_dict() or {}
+            if scene.get("status") != "completed":
+                transaction.update(scene_document_ref, {
+                    "status": "cancelled",
+                    "updated_at": timestamp,
+                })
+
+        updates = {
+            "status": "cancelled",
+            "current_stage": "cancelled",
+            "cancel_requested": True,
+            "cancelled_at": timestamp,
+            "remaining_seconds": 0,
+            "stage_detail": stage_detail or (
+                "Production cancelled. The worker will acknowledge this task and continue with the next queued production."
+            ),
+            "updated_at": timestamp,
+        }
+        transaction.update(parent_ref, updates)
+        return {**job, **updates, "_newly_cancelled": True}
+
+    result = apply(db.transaction())
+    newly_cancelled = bool(result.pop("_newly_cancelled", False))
+    if newly_cancelled:
+        try:
+            _append_job_event(job_id, {
+                "type": "progress",
+                "status": "cancelled",
+                "progress": result.get("progress", 0),
+                "stage": "cancelled",
+                "message": result.get("stage_detail", "Production cancelled."),
+                "created_at": timestamp,
+            })
+        except Exception:
+            # The durable job state is authoritative; event history is best-effort.
+            pass
     return result
 
 
@@ -655,9 +759,16 @@ def claim_shot(job_id: str, scene_id: str, shot_id: str, worker_id: str, lease_s
     from datetime import timedelta
     db = client()
     ref = _shot_ref(job_id, scene_id, shot_id)
+    parent_ref = job_ref(job_id)
     current_time = datetime.now(timezone.utc)
     @db.transactional
     def apply(transaction):
+        parent_snapshot = parent_ref.get(transaction=transaction)
+        if not parent_snapshot.exists:
+            return "cancelled"
+        parent = parent_snapshot.to_dict() or {}
+        if parent.get("status") in {"completed", "failed", "cancelled"} or parent.get("cancel_requested"):
+            return "cancelled"
         snapshot = ref.get(transaction=transaction)
         if not snapshot.exists:
             raise DatabaseError("Production shot was not found.")
