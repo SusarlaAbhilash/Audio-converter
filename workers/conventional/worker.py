@@ -74,6 +74,35 @@ class ConventionalCinemaWorker:
         thread.start()
         return thread
 
+    def _finalize_cancelled_shot(
+        self, job_id: str, scene_id: str, shot_id: str
+    ) -> bool:
+        """Stop a cancelled movie at the current shot boundary.
+
+        The callback acknowledges this Pub/Sub message after returning. With
+        max_messages=1, the next queued production message is then delivered
+        to this worker automatically.
+        """
+        latest = project_database.get_job(job_id)
+        if not latest or not latest.get("cancel_requested"):
+            return False
+        result = project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=self.worker_id,
+            stage_detail=(
+                "Production cancelled at a safe shot boundary. "
+                "Completed checkpoints are preserved; the worker will process the next queued production."
+            ),
+        )
+        LOG.info(
+            "Conventional production cancellation finalized for %s (status=%s)",
+            job_id,
+            result.get("status"),
+        )
+        return result.get("status") in {"cancelled", "completed", "failed", "superseded"}
+
     def process_shot(self, event: dict[str, Any]) -> None:
         job_id = str(event.get("job_id", ""))
         scene_id = str(event.get("scene_id", ""))
@@ -97,6 +126,9 @@ class ConventionalCinemaWorker:
             return
         claim = project_database.claim_shot(job_id, scene_id, shot_id, self.worker_id)
         if claim == "busy":
+            return
+        if claim == "cancelled":
+            project_database.finalize_production_cancellation(job_id)
             return
         if claim == "completed":
             advance_production(job_id)
@@ -132,6 +164,8 @@ class ConventionalCinemaWorker:
                 background_path = download_gcs_uri(background_uri, Path(temp) / "scene-background")
             output = Path(temp) / f"{shot_id}.mp4"
             duration = int(job.get("shot_duration_seconds", 8))
+            if self._finalize_cancelled_shot(job_id, scene_id, shot_id):
+                return
             if job.get("visual_style") == "3d":
                 # Resolve only private model assets attached to this authenticated
                 # project/job. The renderer never sees client-provided URLs or paths.
@@ -167,6 +201,11 @@ class ConventionalCinemaWorker:
                     reference_image=str(reference_path) if reference_path else None,
                     background_image=str(background_path) if background_path else None,
                 )
+            # Rendering is intentionally allowed to finish the current shot
+            # before stopping. Re-check before uploading its clip so a cancelled
+            # job does not leave an unreferenced temporary object in GCS.
+            if self._finalize_cancelled_shot(job_id, scene_id, shot_id):
+                return
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
 
         complete_shot(
