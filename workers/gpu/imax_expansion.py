@@ -230,6 +230,10 @@ def generate_scene_frame_variants(
     )
     expanded = expanded_result.images[0].convert("RGB")
     del expanded_result
+    # Reinsert the standard 16:9 composition exactly. The generated image may
+    # create only the surrounding area; the original source view stays intact.
+    preserved_standard_region = canvas.crop(source_box)
+    expanded.paste(preserved_standard_region, (source_box[0], source_box[1]))
     expanded.save(expanded_path, format="PNG", optimize=True)
 
     del pipeline
