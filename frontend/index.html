@@ -21,17 +21,14 @@
       <div class="auth-brand-mark">SV</div>
       <p class="eyebrow">YOUR PRIVATE FILM WORKSPACE</p>
       <h1>Welcome to <em>StudioVoice.</em></h1>
-      <p class="sub">Sign in to access your projects, reference images, audio and videos from any device.</p>
-      <div id="authError" class="notice error-notice" hidden></div>
-      <button id="googleSignInBtn" class="google-button" type="button"><span>G</span> Continue with Google</button>
-      <div class="auth-divider"><span>or use email</span></div>
+      <p class="sub">Sign in to your private, single-owner cinema workspace.</p>
+      <div id="authError" class="notice error-notice" role="alert" aria-live="polite" hidden></div>
       <form id="emailAuthForm" class="auth-form">
-        <label>Email address<input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com" /></label>
-        <label>Password<input id="authPassword" type="password" minlength="6" autocomplete="current-password" required placeholder="At least 6 characters" /></label>
+        <label>Owner email<input id="authEmail" type="email" autocomplete="username" required placeholder="Your configured owner email" /></label>
+        <label>Password<input id="authPassword" type="password" autocomplete="current-password" required placeholder="Your private StudioVoice password" /></label>
         <button class="primary" id="emailAuthBtn" type="submit">Sign in</button>
       </form>
-      <div class="auth-links"><button id="toggleRegisterBtn" class="text-button" type="button">Create an account</button><button id="forgotPasswordBtn" class="text-button" type="button">Forgot password?</button></div>
-      <p class="auth-footnote">Your project library is private to your sign-in. Signing in on another device opens the same server-stored files.</p>
+      <p class="auth-footnote">Private single-owner access. Account registration and public sign-in are disabled. Your projects and media remain stored in your Google Cloud project and are available on your other devices after sign-in.</p>
     </section>
   </main>
 
