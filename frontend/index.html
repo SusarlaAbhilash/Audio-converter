@@ -25,7 +25,12 @@
       <div id="authError" class="notice error-notice" role="alert" aria-live="polite" hidden></div>
       <form id="emailAuthForm" class="auth-form">
         <label>Owner email<input id="authEmail" type="email" autocomplete="username" required placeholder="Your configured owner email" /></label>
-        <label>Password<input id="authPassword" type="password" autocomplete="current-password" required placeholder="Your private StudioVoice password" /></label>
+        <label>Password
+          <span class="password-field">
+            <input id="authPassword" type="password" autocomplete="current-password" required placeholder="Your private StudioVoice password" />
+            <button class="text-button password-toggle" id="togglePasswordVisibility" type="button" aria-controls="authPassword" aria-pressed="false">Show</button>
+          </span>
+        </label>
         <button class="primary" id="emailAuthBtn" type="submit">Sign in</button>
       </form>
       <p class="auth-footnote">Private single-owner access. Account registration and public sign-in are disabled. Your projects and media remain stored in your Google Cloud project and are available on your other devices after sign-in.</p>
