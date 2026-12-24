@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from .auth import get_current_user
 from . import user_storage
@@ -25,6 +25,9 @@ class ProjectUpdate(BaseModel):
     script: str | None = Field(default=None, max_length=500_000)
     assignments: dict[str, dict[str, Any]] | None = None
 
+
+class SubtitleTranslationKeyRequest(BaseModel):
+    api_key: SecretStr
 
 
 
@@ -98,6 +101,55 @@ def _stream_response(stream, content_type: str, size: int, filename: str | None 
         safe = filename.replace('"', "").replace("\r", "").replace("\n", "")
         headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{urllib.parse.quote(safe)}"
     return StreamingResponse(stream, media_type=content_type, headers=headers)
+
+
+@router.get("/settings/subtitle-translation")
+def get_subtitle_translation_settings(user: dict = Depends(get_current_user)):
+    """Return credential status only. The saved API key is never returned to the browser."""
+    if not project_database.enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Secure API-key storage requires the Firestore backend.",
+        )
+    try:
+        configured = bool(project_database.get_subtitle_translation_api_key(user["uid"]))
+        return {"configured": configured}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not read private subtitle settings.") from exc
+
+
+@router.put("/settings/subtitle-translation")
+def save_subtitle_translation_settings(
+    request: SubtitleTranslationKeyRequest,
+    user: dict = Depends(get_current_user),
+):
+    if not project_database.enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Secure API-key storage requires the Firestore backend.",
+        )
+    api_key = request.api_key.get_secret_value().strip()
+    if len(api_key) < 8 or len(api_key) > 512:
+        raise HTTPException(status_code=422, detail="Sarvam API key must contain 8–512 characters.")
+    try:
+        project_database.set_subtitle_translation_api_key(user["uid"], api_key)
+        return {"configured": True, "message": "Sarvam Translate key saved."}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save the private subtitle setting.") from exc
+
+
+@router.delete("/settings/subtitle-translation")
+def remove_subtitle_translation_settings(user: dict = Depends(get_current_user)):
+    if not project_database.enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Secure API-key storage requires the Firestore backend.",
+        )
+    try:
+        project_database.delete_subtitle_translation_api_key(user["uid"])
+        return {"configured": False}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not remove the private subtitle setting.") from exc
 
 
 @router.post("/projects", status_code=201)
