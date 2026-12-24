@@ -254,16 +254,16 @@ Firestore is the database of record for:
 
 Long screenplay and attached script text are split into ordered Firestore chunks to stay below the per-document size limit. Actual WAV, MP4 and image bytes are not stored inside Firestore documents. They remain in the private Cloud Storage bucket, with references recorded in Firestore.
 
-After deploying the new API, migrate existing GCS JSON project manifests for each Firebase account before relying on Firestore as the only metadata backend:
+After deploying the new API, migrate existing GCS JSON project manifests for the configured StudioVoice owner before relying on Firestore as the only metadata backend:
 
 ```bash
 export STUDIOVOICE_DATABASE_BACKEND=firestore
 export GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID"
 export STUDIOVOICE_GCS_BUCKET="your-private-bucket"
-python tools/migrate_gcs_to_firestore.py --uid "FIREBASE_AUTH_UID"
+python tools/migrate_gcs_to_firestore.py --uid "$STUDIOVOICE_OWNER_ID"
 ```
 
-Run this once for every existing Firebase user who has previous cloud projects. Existing binary files stay at their current Cloud Storage object names; the migration imports their metadata and any attached screenplay text. It does not migrate files that existed only on a local computer.
+Run this once for the chosen owner ID if that GCS namespace already contains project manifests. Existing binary files stay at their current Cloud Storage object names; the migration imports their metadata and any attached screenplay text. It does not migrate files that existed only on a local computer. Do not run it against a new owner namespace unless that prefix actually contains legacy project manifests.
 
 ### Queue and independent background workers
 
