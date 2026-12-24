@@ -357,10 +357,36 @@ def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
         raise ProductionError("This production is already finished.")
     if job.get("current_stage") == "assembling":
         raise ProductionError("Final movie assembly has already started and cannot be cancelled safely.")
-    return project_database.update_job(job_id, {
+    if job.get("cancel_requested"):
+        return job
+
+    project_database.update_job(job_id, {
         "cancel_requested": True,
-        "stage_detail": "Cancellation requested. The current shot will finish safely.",
+        "cancel_requested_at": _now(),
+        "cancel_requested_by_user": owner_uid,
+        "stage_detail": (
+            "Cancellation requested. The current shot will finish safely; "
+            "the next queued production will start after this task is acknowledged."
+        ),
     }, owner_uid=owner_uid)
+
+    # A never-started queued job has no active render to wait for. Finalize it
+    # immediately; its already-published Pub/Sub event becomes a harmless no-op.
+    never_started = (
+        job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    )
+    if never_started:
+        return project_database.finalize_production_cancellation(
+            job_id,
+            owner_uid=owner_uid,
+            stage_detail=(
+                "Queued production cancelled before rendering started. "
+                "The worker will skip this task and continue with the next queued production."
+            ),
+        )
+    return project_database.get_job(job_id, owner_uid=owner_uid) or job
 
 
 def _all_shots(job_id: str) -> list[dict[str, Any]]:
@@ -373,14 +399,13 @@ def advance_production(job_id: str) -> dict[str, Any]:
     if not job:
         raise ProductionError("Production job was not found.")
     if job.get("cancel_requested"):
-        project_database.update_job(job_id, {
-            "status": "cancelled",
-            "current_stage": "cancelled",
-            "progress": min(95, int(job.get("progress", 0))),
-            "stage_detail": "Production cancelled at a safe shot boundary.",
-            "remaining_seconds": 0,
-        })
-        return {"status": "cancelled"}
+        return project_database.finalize_production_cancellation(
+            job_id,
+            stage_detail=(
+                "Production cancelled at a safe shot boundary. "
+                "The current Pub/Sub task can now be acknowledged and the next queued production can start."
+            ),
+        )
     if job.get("status") in {"completed", "failed", "cancelled"}:
         return {"status": job["status"]}
 
@@ -482,7 +507,16 @@ def complete_shot(
     if outcome.get("lease_lost"):
         return {"status": "superseded"}
     if outcome.get("cancel_requested"):
-        return advance_production(job_id)
+        return project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=worker_id,
+            stage_detail=(
+                "Production cancelled after the current shot reached its safe boundary. "
+                "Completed shot checkpoints were preserved; the next queued production can start."
+            ),
+        )
     if not outcome.get("newly_completed"):
         # Pub/Sub redelivery after a durable shot checkpoint must not double-count.
         return advance_production(job_id)
@@ -498,6 +532,17 @@ def fail_production(
 ) -> None:
     job = project_database.get_job(job_id)
     if not job:
+        return
+    if job.get("cancel_requested"):
+        project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            stage_detail=(
+                "Production cancelled after the worker stopped. "
+                "Completed shot checkpoints were preserved; the next queued production can start."
+            ),
+        )
         return
     max_retries = int(os.environ.get("STUDIOVOICE_MAX_SHOT_RETRIES", "3"))
     if retryable and scene_id and shot_id:
