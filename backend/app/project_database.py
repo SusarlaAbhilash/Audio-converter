@@ -498,6 +498,22 @@ def finalize_production_cancellation(
     result = apply(db.transaction())
     newly_cancelled = bool(result.pop("_newly_cancelled", False))
     if newly_cancelled:
+        if scene_id is None and shot_id is None:
+            for scene_snap in parent_ref.collection("scenes").stream():
+                scene_data = scene_snap.to_dict() or {}
+                if scene_data.get("status") not in {"completed", "cancelled"}:
+                    scene_snap.reference.update({"status": "cancelled", "updated_at": timestamp})
+                for shot_snap in scene_snap.reference.collection("shots").stream():
+                    shot_data = shot_snap.to_dict() or {}
+                    if shot_data.get("status") in {"completed", "cancelled"}:
+                        continue
+                    shot_snap.reference.update({
+                        "status": "cancelled",
+                        "cancelled_at": timestamp,
+                        "lease_owner": None,
+                        "lease_expires_at": None,
+                        "updated_at": timestamp,
+                    })
         try:
             _append_job_event(job_id, {
                 "type": "progress",

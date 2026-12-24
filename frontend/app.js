@@ -566,6 +566,7 @@ async function cancelAudioRenderJob(jobId, button) {
   } catch (error) {
     showToast(error.message, true);
     button.disabled = false;
+    button.textContent = "Cancel job";
   }
 }
 async function saveLexicon(event) {
@@ -1552,6 +1553,7 @@ async function cancelProduction(jobId, button) {
   } catch (error) {
     showToast(error.message, true);
     button.disabled = false;
+    button.textContent = "Cancel job";
   }
 }
 
