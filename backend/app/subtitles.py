@@ -37,8 +37,16 @@ LANGUAGE_BY_CODE = {item["code"]: item for item in SUBTITLE_LANGUAGES}
 _API_URL = "https://api.sarvam.ai/translate"
 _MAX_INPUT_CHARACTERS = 1900
 
-def normalize_subtitle_languages(values: list[str] | tuple[str, ...]) -> list[str]:
-    if not isinstance(values, (list, tuple)) or not values:
+def normalize_subtitle_languages(
+    values: list[str] | tuple[str, ...],
+    *,
+    allow_empty: bool = False,
+) -> list[str]:
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("Select at least one subtitle language.")
+    if not values:
+        if allow_empty:
+            return []
         raise ValueError("Select at least one subtitle language.")
     if len(values) > len(SUBTITLE_LANGUAGES):
         raise ValueError("Choose no more than 23 subtitle languages.")

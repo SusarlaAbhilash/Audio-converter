@@ -155,8 +155,7 @@ async function onAuthReady(event) {
   const error = event.detail?.error || window.SVAuth?.error || "";
   if (!user) {
     authUser = null; $("authPanel").hidden = false; $("appShell").hidden = true;
-    $("signedInUser").hidden = true; if ($("rendererToolbar")) $("rendererToolbar").hidden = true;
-    $("statusText").textContent = error ? "Sign-in setup required" : "Not signed in";
+    $("signedInUser").hidden = true; $("statusText").textContent = error ? "Sign-in setup required" : "Not signed in";
     $("statusDot").classList.remove("ready");
     if (error) status("authError", error, true);
     return;
@@ -637,6 +636,46 @@ async function cancelAudioRenderJob(jobId, button) {
     button.textContent = "Cancel job";
   }
 }
+
+async function pauseProduction(jobId, button) {
+  button.disabled = true;
+  button.textContent = "Pausing…";
+  try {
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/pause", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "paused"
+      ? "Production paused. Saved checkpoints are preserved."
+      : "Pause requested. Will pause after the current shot finishes.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = "Pause";
+  }
+}
+
+async function resumeProductionJob(jobId, button, includeSubtitles = null) {
+  button.disabled = true;
+  button.textContent = "Resuming…";
+  try {
+    const body = includeSubtitles === null ? {} : { include_subtitles: includeSubtitles };
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    replaceProductionCard(updated);
+    showToast("Production resumed from saved checkpoints.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = includeSubtitles === false ? "Resume without subtitles" : "Resume";
+  }
+}
+
+$("productionIncludeSubtitles")?.addEventListener("change", () => {
+  const box = $("subtitleOptionsContainer");
+  if (box) box.hidden = !$("productionIncludeSubtitles").checked;
+});
 async function saveLexicon(event) {
   event.preventDefault();
   try {
@@ -1314,6 +1353,16 @@ function productionCard(job) {
   storyboardButton.addEventListener("click", () => toggleProductionStoryboard(job.job_id, card, storyboardButton));
   actions.append(storyboardButton);
   if ((job.status === "queued" || job.status === "processing") && job.current_stage !== "assembling") {
+    const pause = document.createElement("button");
+    pause.className = "ghost";
+    pause.type = "button";
+    pause.textContent = job.pause_requested ? "Pausing after shot…" : "Pause";
+    pause.disabled = Boolean(job.pause_requested || job.cancel_requested);
+    if (!pause.disabled) {
+      pause.addEventListener("click", () => pauseProduction(job.job_id, pause));
+    }
+    actions.append(pause);
+
     const cancel = document.createElement("button");
     cancel.className = "danger-button";
     cancel.type = "button";
@@ -1323,6 +1372,15 @@ function productionCard(job) {
       cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
     }
     actions.append(cancel);
+  }
+  if (["paused", "failed", "cancelled"].includes(job.status)) {
+    const resume = document.createElement("button");
+    resume.className = "secondary";
+    resume.type = "button";
+    const needsNoSubs = Boolean(job.error && String(job.error).toLowerCase().includes("sarvam"));
+    resume.textContent = needsNoSubs ? "Resume without subtitles" : "Resume";
+    resume.addEventListener("click", () => resumeProductionJob(job.job_id, resume, needsNoSubs ? false : null));
+    actions.append(resume);
   }
   if (job.status === "completed" && job.output_asset_id) {
     const view = document.createElement("button");
@@ -1563,8 +1621,9 @@ function setSubtitleLanguages(codes) {
 async function startProduction() {
   const button = $("startProductionBtn");
   if (!input.value.trim()) return status("productionSubmitStatus", "Import or paste a screenplay before starting a movie.", true);
-  const subtitleLanguages = selectedSubtitleLanguages();
-  if (!subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
+  const includeSubtitles = Boolean($("productionIncludeSubtitles")?.checked);
+  const subtitleLanguages = includeSubtitles ? selectedSubtitleLanguages() : [];
+  if (includeSubtitles && !subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
   await saveProject();
   button.disabled = true;
   status("productionSubmitStatus", "Saving screenplay and creating a persistent storyboard job…");
@@ -1624,6 +1683,46 @@ async function cancelProduction(jobId, button) {
     button.textContent = "Cancel job";
   }
 }
+
+async function pauseProduction(jobId, button) {
+  button.disabled = true;
+  button.textContent = "Pausing…";
+  try {
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/pause", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "paused"
+      ? "Production paused. Saved checkpoints are preserved."
+      : "Pause requested. Will pause after the current shot finishes.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = "Pause";
+  }
+}
+
+async function resumeProductionJob(jobId, button, includeSubtitles = null) {
+  button.disabled = true;
+  button.textContent = "Resuming…";
+  try {
+    const body = includeSubtitles === null ? {} : { include_subtitles: includeSubtitles };
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    replaceProductionCard(updated);
+    showToast("Production resumed from saved checkpoints.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = includeSubtitles === false ? "Resume without subtitles" : "Resume";
+  }
+}
+
+$("productionIncludeSubtitles")?.addEventListener("change", () => {
+  const box = $("subtitleOptionsContainer");
+  if (box) box.hidden = !$("productionIncludeSubtitles").checked;
+});
 
 $("startProductionBtn").addEventListener("click", startProduction);
 $("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);

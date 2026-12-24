@@ -102,7 +102,8 @@ def submit_production(
         )
     try:
         selected_subtitle_languages = normalize_subtitle_languages(
-            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES
+            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES,
+            allow_empty=True,
         )
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
@@ -418,6 +419,75 @@ def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
     return project_database.get_job(job_id, owner_uid=owner_uid) or job
 
 
+def request_pause(job_id: str, owner_uid: str) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
+        return job
+    if job.get("current_stage") == "assembling":
+        raise ProductionError("Final movie assembly has already started and cannot be paused safely.")
+    never_started = (
+        job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    )
+    if never_started:
+        return project_database.update_job(job_id, {
+            "status": "paused",
+            "current_stage": "paused",
+            "pause_requested": True,
+            "paused_at": _now(),
+            "stage_detail": "Production paused before rendering started. Click Resume when ready.",
+        }, owner_uid=owner_uid)
+    return project_database.update_job(job_id, {
+        "pause_requested": True,
+        "paused_at": _now(),
+        "stage_detail": "Pause requested. Will pause safely after the current shot finishes.",
+    }, owner_uid=owner_uid)
+
+
+def resume_production(
+    job_id: str,
+    owner_uid: str,
+    include_subtitles: bool | None = None,
+) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    if job.get("status") not in {"paused", "failed", "cancelled"}:
+        raise ProductionError("Only paused, failed, or cancelled productions can be resumed.")
+
+    updates: dict[str, Any] = {
+        "status": "queued",
+        "current_stage": "queued",
+        "pause_requested": False,
+        "cancel_requested": False,
+        "error": None,
+        "assembly_attempts": 0,
+        "stage_detail": "Resuming production from saved checkpoints.",
+    }
+    if include_subtitles is False:
+        updates["subtitle_languages"] = []
+
+    project_database.update_job(job_id, updates, owner_uid=owner_uid)
+
+    for scene in project_database.list_scenes(job_id):
+        if scene.get("status") in {"cancelled", "failed", "paused"}:
+            project_database.update_scene(job_id, scene["scene_id"], {"status": "queued"})
+        for shot in project_database.list_shots(job_id, scene["scene_id"]):
+            if shot.get("status") != "completed":
+                project_database.update_shot(job_id, scene["scene_id"], shot["shot_id"], {
+                    "status": "queued",
+                    "lease_owner": None,
+                    "lease_expires_at": None,
+                    "error": None,
+                })
+
+    advance_production(job_id)
+    return project_database.get_job(job_id, owner_uid=owner_uid) or job
+
+
 def _all_shots(job_id: str) -> list[dict[str, Any]]:
     return project_database.list_all_shots(job_id)
 
@@ -435,7 +505,14 @@ def advance_production(job_id: str) -> dict[str, Any]:
                 "The current Pub/Sub task can now be acknowledged and the next queued production can start."
             ),
         )
-    if job.get("status") in {"completed", "failed", "cancelled"}:
+    if job.get("pause_requested") or job.get("status") == "paused":
+        return project_database.update_job(job_id, {
+            "status": "paused",
+            "current_stage": "paused",
+            "paused_at": _now(),
+            "stage_detail": "Production paused at a safe shot boundary. Completed checkpoints are preserved.",
+        })
+    if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
         return {"status": job["status"]}
 
     completed = int(job.get("shots_completed", 0))

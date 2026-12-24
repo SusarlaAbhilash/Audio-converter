@@ -5,17 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101114" />
   <title>StudioVoice — Screenplay & Video Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261224" />
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay · Audio · Cinema</small></span></a>
     <div class="account-area">
-      <div id="rendererToolbar" class="renderer-topbar" hidden>
-        <span id="rendererStatusText" class="renderer-pill">Checking…</span>
-        <button id="startRendererBtn" class="secondary small-button" type="button">Start server</button>
-        <button id="stopRendererBtn" class="danger-button small-button" type="button">Stop server</button>
-      </div>
       <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span></span>
       <div id="signedInUser" class="signed-in-user" hidden><span id="userLabel"></span><button class="ghost small-button" id="signOutBtn">Sign out</button></div>
     </div>
@@ -53,6 +48,18 @@
       <input id="newProjectName" type="text" maxlength="120" placeholder="New project name" aria-label="New project name" />
       <button id="newProjectBtn" class="secondary" type="button">＋ New project</button>
       <span id="projectSaveStatus" class="save-status">Cloud project not loaded</span><span id="projectStorageStatus" class="storage-status"></span>
+    </section>
+
+    <section class="renderer-toolbar" id="rendererToolbar" hidden>
+      <div class="renderer-info">
+        <span class="kicker">RENDERER SERVER</span>
+        <strong id="rendererStatusText">Checking server…</strong>
+        <small class="renderer-hint">On-demand e2-standard-4 (max 4 hrs/day). Stop after rendering.</small>
+      </div>
+      <div class="renderer-actions">
+        <button id="startRendererBtn" class="secondary" type="button">Start server</button>
+        <button id="stopRendererBtn" class="danger-button" type="button">Stop server</button>
+      </div>
     </section>
 
     <nav class="studio-nav" aria-label="Studio sections">
@@ -258,10 +265,12 @@
         </section>
         <section class="subtitle-language-panel" aria-labelledby="subtitleLanguagesHeading">
           <div class="spatial-audio-heading">
-            <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Choose subtitle languages</h3></div>
-            <span class="count">Embedded MP4 tracks</span>
+            <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Optional subtitle tracks</h3></div>
+            <span class="count">Optional</span>
           </div>
-          <p class="helper">English and Telugu are selected by default. You can add any of India's 22 scheduled languages. Each selected language is embedded as a separate switchable subtitle track in the final movie. Additional languages use translation credits.</p>
+          <label class="subtitle-toggle"><input type="checkbox" id="productionIncludeSubtitles"> <span>Include subtitles in final video (optional)</span></label>
+          <div id="subtitleOptionsContainer" hidden>
+          <p class="helper">Select any of India's 22 scheduled languages. Each selected language is embedded as a separate switchable subtitle track in the final movie. Additional languages use translation credits.</p>
           <div class="subtitle-language-actions">
             <button id="selectAllSubtitleLanguages" class="ghost" type="button">Select all languages</button>
             <button id="defaultSubtitleLanguages" class="ghost" type="button">English + Telugu only</button>
@@ -306,6 +315,7 @@
               </div>
             </form>
             <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
+          </div>
           </div>
         </section>
         <section id="conventional3DPanel" class="spatial-audio-panel" hidden aria-labelledby="conventional3DHeading">
@@ -432,6 +442,6 @@
   </main>
 
   <script type="module" src="/static/auth.js"></script>
-  <script src="/static/app.js?v=20261224"></script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

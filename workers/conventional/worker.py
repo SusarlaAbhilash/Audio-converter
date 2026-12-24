@@ -110,7 +110,14 @@ class ConventionalCinemaWorker:
         job = project_database.get_job(job_id)
         if not job or job.get("engine") != "conventional" or job.get("job_type") != "movie_production":
             raise ValueError("Conventional production job was not found.")
-        if job.get("status") in {"completed", "failed", "cancelled"}:
+        if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
+            return
+        if job.get("pause_requested"):
+            project_database.update_job(job_id, {
+                "status": "paused",
+                "current_stage": "paused",
+                "stage_detail": "Production paused at a safe shot boundary. Completed checkpoints are preserved.",
+            })
             return
         if job.get("cancel_requested"):
             project_database.finalize_production_cancellation(

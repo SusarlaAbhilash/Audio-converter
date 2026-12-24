@@ -434,7 +434,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         for batch_path in batch_files:
             batch_path.unlink(missing_ok=True)
         subtitle_tracks: list[dict[str, str]] = []
-        requested_subtitle_languages = job.get("subtitle_languages") or list(DEFAULT_SUBTITLE_LANGUAGES)
+        raw_subtitle_languages = job.get("subtitle_languages")
+        requested_subtitle_languages = (
+            list(raw_subtitle_languages) if raw_subtitle_languages is not None else []
+        )
         subtitle_api_key = (
             project_database.get_subtitle_translation_api_key(str(job["owner_uid"]))
             if project_database.enabled() else None

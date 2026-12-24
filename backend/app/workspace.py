@@ -9,7 +9,15 @@ from pydantic import BaseModel, Field, SecretStr
 from .auth import get_current_user
 from . import user_storage
 from .media_jobs import MediaJobError, submit_video_generation
-from .production_service import ProductionError, submit_production, get_production, list_productions, request_cancel
+from .production_service import (
+    ProductionError,
+    get_production,
+    list_productions,
+    request_cancel,
+    request_pause,
+    resume_production,
+    submit_production,
+)
 from . import project_database
 from . import renderer_control
 
@@ -436,10 +444,35 @@ def movie_production_status(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+class ProductionResumeRequest(BaseModel):
+    include_subtitles: bool | None = None
+
+
 @router.post("/productions/{job_id}/cancel")
 def cancel_movie_production(job_id: str, user: dict = Depends(get_current_user)):
     try:
         return request_cancel(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/productions/{job_id}/pause")
+def pause_movie_production(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return request_pause(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/productions/{job_id}/resume")
+def resume_movie_production(
+    job_id: str,
+    request: ProductionResumeRequest | None = None,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        include_subtitles = request.include_subtitles if request else None
+        return resume_production(job_id, user["uid"], include_subtitles=include_subtitles)
     except ProductionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
