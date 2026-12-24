@@ -615,7 +615,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         if (video_stream.get("codec_name") != expected_codec
                 or int(video_stream.get("width", 0)) != int(export_profile["width"])
                 or int(video_stream.get("height", 0)) != int(export_profile["height"])
-                or video_stream.get("pix_fmt") != "yuv420p"):
+                or video_stream.get("pix_fmt") not in {"yuv420p", "yuvj420p"}):
             raise RuntimeError("Final MP4 video does not match the requested output profile: " + str(video_stream))
         rate_text = str(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or "0/1")
         numerator, separator, denominator = rate_text.partition("/")
