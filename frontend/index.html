@@ -213,6 +213,22 @@
               <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="te-IN" checked><span>Telugu</span></label>
               <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ur-IN"><span>Urdu</span></label>
           </div>
+          <div class="subtitle-key-settings">
+            <div class="spatial-audio-heading">
+              <div><span class="kicker">TRANSLATION CREDENTIAL</span><h3>Sarvam Translate API key</h3></div>
+              <span class="count">Account setting</span>
+            </div>
+            <p class="helper">Enter your own Sarvam API key to translate subtitle tracks. The key is saved to your signed-in StudioVoice account and is never sent back to the browser after saving.</p>
+            <form id="subtitleTranslationKeyForm" class="subtitle-key-form">
+              <label class="field-label" for="sarvamTranslationApiKey">API key</label>
+              <div class="subtitle-key-controls">
+                <input id="sarvamTranslationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Sarvam API key" maxlength="512">
+                <button id="saveSubtitleTranslationKeyBtn" class="secondary" type="submit">Save API key</button>
+                <button id="removeSubtitleTranslationKeyBtn" class="ghost" type="button" disabled>Remove</button>
+              </div>
+            </form>
+            <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
+          </div>
         </section>
         <section id="conventional3DPanel" class="spatial-audio-panel" hidden aria-labelledby="conventional3DHeading">
           <div class="spatial-audio-heading">
