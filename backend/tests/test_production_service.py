@@ -323,3 +323,121 @@ def test_stale_assembly_recovery_releases_old_lease_before_requeue(monkeypatch):
         ("release", "stale-assembly", "dead-worker"),
         ("advance", "stale-assembly"),
     ]
+
+
+def test_cancel_queued_production_finalizes_without_waiting_for_a_worker(monkeypatch):
+    job = {
+        "job_id": "queued-cancel",
+        "owner_uid": "owner",
+        "job_type": "movie_production",
+        "status": "queued",
+        "current_stage": "queued",
+        "started_at": None,
+        "cancel_requested": False,
+    }
+    updates = []
+    finalized = []
+    monkeypatch.setattr(project_database, "get_job", lambda *args, **kwargs: job)
+    def update_job(job_id, values, owner_uid=None):
+        updates.append((dict(values), owner_uid))
+        job.update(values)
+        return job
+    monkeypatch.setattr(project_database, "update_job", update_job)
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda job_id, **kwargs: finalized.append((job_id, kwargs)) or {"status": "cancelled"},
+    )
+
+    result = production_service.request_cancel("queued-cancel", "owner")
+
+    assert result["status"] == "cancelled"
+    assert updates[0][0]["cancel_requested"] is True
+    assert updates[0][1] == "owner"
+    assert finalized[0][0] == "queued-cancel"
+
+
+def test_cancel_processing_production_requests_safe_boundary_without_finalizing_early(monkeypatch):
+    job = {
+        "job_id": "active-cancel",
+        "owner_uid": "owner",
+        "job_type": "movie_production",
+        "status": "processing",
+        "current_stage": "rendering",
+        "started_at": "2026-12-24T00:00:00+00:00",
+        "cancel_requested": False,
+    }
+    finalized = []
+    monkeypatch.setattr(project_database, "get_job", lambda *args, **kwargs: job)
+    monkeypatch.setattr(
+        project_database,
+        "update_job",
+        lambda job_id, values, owner_uid=None: job.update(values) or job,
+    )
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda *args, **kwargs: finalized.append(args) or {"status": "cancelled"},
+    )
+
+    result = production_service.request_cancel("active-cancel", "owner")
+
+    assert result["cancel_requested"] is True
+    assert result["status"] == "processing"
+    assert finalized == []
+
+
+def test_advance_production_finalizes_a_cancelled_job_without_publishing_another_shot(monkeypatch):
+    job = {
+        "job_id": "stop-at-boundary",
+        "job_type": "movie_production",
+        "engine": "conventional",
+        "status": "processing",
+        "cancel_requested": True,
+    }
+    finalized = []
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: job)
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda job_id, **kwargs: finalized.append(job_id) or {"status": "cancelled"},
+    )
+    monkeypatch.setattr(
+        project_database,
+        "list_scenes",
+        lambda *args: (_ for _ in ()).throw(AssertionError("Cancelled jobs must not queue another shot")),
+    )
+
+    result = production_service.advance_production("stop-at-boundary")
+
+    assert result["status"] == "cancelled"
+    assert finalized == ["stop-at-boundary"]
+
+
+def test_complete_shot_finalizes_cancellation_without_advancing_to_another_shot(monkeypatch):
+    calls = []
+    monkeypatch.setattr(project_database, "get_job", lambda job_id: {"job_id": job_id, "status": "processing"})
+    monkeypatch.setattr(
+        project_database,
+        "complete_shot_checkpoint",
+        lambda *args, **kwargs: {"cancel_requested": True},
+    )
+    monkeypatch.setattr(
+        project_database,
+        "finalize_production_cancellation",
+        lambda job_id, **kwargs: calls.append((job_id, kwargs)) or {"status": "cancelled"},
+    )
+    monkeypatch.setattr(
+        production_service,
+        "advance_production",
+        lambda *args: (_ for _ in ()).throw(AssertionError("Cancelled job must not advance")),
+    )
+
+    result = production_service.complete_shot(
+        "cancel-after-shot", "scene-0001", "scene-0001-shot-0001",
+        "gs://bucket/temp/shot.mp4", 12.0, 4096, worker_id="worker-a",
+    )
+
+    assert result["status"] == "cancelled"
+    assert calls[0][0] == "cancel-after-shot"
+    assert calls[0][1]["worker_id"] == "worker-a"
