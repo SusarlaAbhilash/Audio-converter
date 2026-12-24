@@ -1739,6 +1739,9 @@ document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
 $("productionEngine").addEventListener("change", () => {
+  if ($("productionEngine").value === "conventional" && $("productionVisualStyle").value === "realistic") {
+    $("productionVisualStyle").value = "3d";
+  }
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
