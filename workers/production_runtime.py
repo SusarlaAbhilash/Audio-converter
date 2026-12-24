@@ -275,10 +275,17 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             batch_path.unlink(missing_ok=True)
         subtitle_tracks: list[dict[str, str]] = []
         requested_subtitle_languages = job.get("subtitle_languages") or list(DEFAULT_SUBTITLE_LANGUAGES)
+        subtitle_api_key = (
+            project_database.get_subtitle_translation_api_key(str(job["owner_uid"]))
+            if project_database.enabled() else None
+        )
         for language_code in requested_subtitle_languages:
             language = subtitle_language(str(language_code))
             subtitle_path = work / f"subtitles-{language_code}.srt"
-            _write_srt(ordered, subtitle_path, str(language_code))
+            subtitle_path.write_text(
+                build_srt_content(ordered, str(language_code), api_key=subtitle_api_key),
+                encoding="utf-8",
+            )
             if subtitle_path.stat().st_size:
                 subtitle_tracks.append({"path": str(subtitle_path), **language})
 
