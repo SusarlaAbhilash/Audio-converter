@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import re
 import wave
+from typing import Callable
 import numpy as np
 from .lexicon import apply_lexicon
 from .voices import get_voice
@@ -56,8 +57,20 @@ def split_for_tts(text: str, max_chars: int = MAX_TTS_CHARS) -> list[str]:
     return chunks
 
 
-def render_screenplay(parsed: dict, assignments: dict, language: str, engine: MayaHTTP,
-                      pause_ms: int = 450, include_narration: bool = True) -> bytes:
+class RenderCancelled(RuntimeError):
+    """The user explicitly cancelled a durable Audio Studio render."""
+
+
+def render_screenplay(
+    parsed: dict,
+    assignments: dict,
+    language: str,
+    engine: MayaHTTP,
+    pause_ms: int = 450,
+    include_narration: bool = True,
+    progress_callback: Callable[[int, int], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> bytes:
     if language not in {"en", "te"}:
         raise ValueError("language must be 'en' or 'te'")
     pause_ms = max(0, min(int(pause_ms), 3000))
@@ -69,7 +82,10 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
         and not (segment["kind"] == "narration" and not include_narration)
         and segment.get("text", "").strip()
     ]
+    total_segments = len(selected_segments)
     for segment_index, segment in enumerate(selected_segments):
+        if cancel_check and cancel_check():
+            raise RenderCancelled("Audio render cancelled by the project owner.")
         speaker = segment.get("speaker") or "NARRATOR"
         config = assignments.get(speaker) or {}
         language_voice = config.get("voices", {}).get(language) or config.get("voice_id")
@@ -83,6 +99,8 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
             continue
         chunks = split_for_tts(text)
         for chunk_index, chunk in enumerate(chunks):
+            if cancel_check and cancel_check():
+                raise RenderCancelled("Audio render cancelled by the project owner.")
             wav_bytes = engine.synthesize(chunk, language, voice["id"])
             params, samples = _read_wav(wav_bytes)
             signature = (params.framerate, params.sampwidth, params.nchannels)
@@ -100,6 +118,10 @@ def render_screenplay(parsed: dict, assignments: dict, language: str, engine: Ma
                 gap_ms = 0
             if gap_ms:
                 audio_parts.append(np.zeros(int(params.framerate * gap_ms / 1000), dtype=dtype))
+        if progress_callback:
+            progress_callback(segment_index + 1, total_segments)
+    if cancel_check and cancel_check():
+        raise RenderCancelled("Audio render cancelled by the project owner.")
     if not audio_parts or base_params is None:
         raise ValueError("No speech segments were available to render.")
     combined = np.concatenate(audio_parts)

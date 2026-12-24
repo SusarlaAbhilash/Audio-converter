@@ -140,8 +140,8 @@ This section reflects the implementation present in the repository at the time o
 
 - Conventional Cinema is an image-based 2D/2.5D animatic renderer. It is not a conventional live-action generator and does not provide rigged photorealistic actors or authored full-body performances.
 - AI Cinema generates short individual shots (5, 8 or 10 seconds at 24 fps) and assembles them; it is a controllable previsualization/scene-generation workflow, not a guaranteed cinema-release renderer.
-- Dialogue lines are currently represented as screenplay-derived captions/subtitles. Spoken dialogue is not yet automatically synthesized and synchronized to each character's mouth movement per shot. A user can select an already-generated/uploaded soundtrack WAV for final muxing.
-- EchoMimic speaking-character facial/body animation and validated Telugu/Indic phoneme-level lip-sync are not yet implemented as production-ready workflows. Telugu narration support must not be confused with Telugu lip-sync support.
+- AI Cinema can now synthesize English/Telugu dialogue per screenplay shot using saved Audio Studio voice assignments and the private Mithi TTS contract. WAVs are saved as per-shot checkpoints and mixed at their timeline offsets in final assembly. This is audio synchronization/mixing, not visual mouth synchronization.
+- EchoMimic speaking-character facial/body animation and validated Telugu/Indic phoneme-level lip-sync are not yet implemented as production-ready workflows. Telugu speech generation must not be confused with Telugu visual lip-sync support.
 - The frontend provides production selection and progress/shot review, but a full non-destructive multi-track timeline editor and detailed manual shot-replacement workflow remain future work.
 - Stronger wardrobe/pose/expression continuity and cinematic transitions, Foley, ambience and multi-track music controls remain future improvements.
 
@@ -151,7 +151,7 @@ This section reflects the implementation present in the repository at the time o
 - The API, speech worker, CPU Conventional Cinema worker and GPU workers must be built and deployed in the user's GCP project with Firebase configuration, IAM, networking, Pub/Sub subscriptions, model access, GPU quota/capacity and billing configured.
 - The repository's 24 GB VM boot disk must not be treated as the Wan model disk or permanent media storage. The Wan checkpoint is larger than that boot disk; use a separate persistent model disk and bounded scratch storage. VM disk capacity is distinct from GPU VRAM.
 - GitHub Actions tests Python compilation, backend tests with cloud/model dependencies mocked, frontend JavaScript syntax and deployment shell syntax. They do not execute real FLUX/Wan inference, provision the user's GCP resources or verify real cross-device access, VM restart recovery, object deletion or GPU output quality.
-- The repository's automated tests therefore establish code-level regression coverage only. Real GCP end-to-end acceptance is still required before claiming production readiness.
+- AI Cinema now validates CUDA availability and minimum GPU memory before starting the worker, verifies that the persistent model volume has sufficient free space before Wan weights are downloaded, uses stable per-shot seeds, adds saved character-bible context to shot prompts, synthesizes per-shot English/Telugu dialogue where voice assignments are valid, and places dialogue WAVs into the final audio timeline. CI establishes code-level contracts only. Real Wan inference, TTS connectivity, GPU memory/disk use, Telugu speech quality, dialogue/video sync and generated-shot continuity still require a separately authorized private-GPU acceptance run.
 
 
 
@@ -184,3 +184,21 @@ For visual_style=3d, the Conventional worker uses:
 The worker image now installs Blender in addition to FFmpeg. Cycles CPU is selected for CPU-only compatibility; the renderer does not assume a GPU. CPU rendering is materially slower than a properly provisioned GPU render farm, so the small general-purpose VM is only appropriate for short validation jobs. A larger CPU VM with adequate RAM and scratch disk is recommended for sustained use.
 
 Current quality gates: the procedural actor is stylized, not a photorealistic digital human. Its mouth poses are estimated from English/Telugu graphemes spread over each line's shot duration; this is not phoneme-aligned to the generated speech waveform. Imported model action playback and bone-name retargeting depend on the source rig and clip quality. Full facial blend-shape performance, accurate acoustic lip-sync, authored choreography, physical contact, cloth/hair dynamics, crowd simulation and a professional asset/lighting library are not claimed as implemented. CI now also runs a low-resolution three-frame Blender Cycles CPU smoke render. A complete 5–10-second shot, imported-model render and GCP resource sizing must still be acceptance-tested on the deployed worker.
+
+
+## AI Cinema Engine — source implementation update
+
+The movie-creation panel now presents two explicit choices: Conventional Cinema and AI Cinema Engine. Conventional Cinema remains the default. The selected engine maps to the existing `engine=conventional|ai` API contract; it is persisted on the job and routed to separate Pub/Sub worker handling.
+
+For AI Cinema, the worker now:
+- uses a stable per-job/scene/shot seed so retries use the same seed;
+- builds Wan prompts with scene heading, shot direction, performance cues, screenplay dialogue and up to four relevant saved character-bible profiles;
+- chooses the approved speaker image first, then a matching character reference, then the scene/project fallback image;
+- checks CUDA and the configured minimum VRAM in decimal GB (24 GB minimum) before downloading model files;
+- checks persistent model-volume free space (42 GB by default) before downloading the approximately 34.2 GB Wan checkpoint;
+- stores the model and Hugging Face cache under `/work/models` by default, which must be a persistent mounted volume;
+- resolves English/Telugu Mithi voice IDs from the project's Audio Studio assignments and synthesizes each dialogue/narration shot through the private TTS URL;
+- stores generated dialogue WAVs as durable shot artifacts and mixes them at their screenplay timeline offsets during final assembly;
+- uses dialogue/narration timing for subtitle cues.
+
+These features do not provide visual lip-sync: generated Wan footage may not show mouth movement matching the spoken WAV. EchoMimic V3 / an alternative audio-driven animation backend and real Telugu speech-to-face validation remain future, separately tested functionality. AI video inference itself is not executed by CI; it requires the private GPU runtime, model files, TTS connectivity and authorized acceptance testing.

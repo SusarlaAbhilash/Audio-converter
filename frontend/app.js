@@ -5,6 +5,7 @@ const segmentsEl = $("segments");
 const renderBtn = $("renderBtn");
 let parsed = null, voices = [], assignments = {}, currentProject = null, authUser = null;
 let saveTimer = null, savedCharacters = [], productionAudioAssets = [];
+const activeAudioJobPolls = new Set();
 
 const sample = [
   "INT. COASTAL CONTROL ROOM - NIGHT", "",
@@ -162,6 +163,7 @@ async function onAuthReady(event) {
   status("authError", "");
   await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
   await loadProductionHistory();
+  await loadSubtitleTranslationSettings();
 }
 
 $("googleSignInBtn").addEventListener("click", async () => {
@@ -204,6 +206,7 @@ function setPage(page) {
   if (page === "video-library") loadLibrary("video");
   if (page === "audio-library") loadLibrary("audio");
   if (page === "video-studio") loadCharacters();
+  if (page === "audio-studio") loadAudioRenderJobs();
 }
 document.querySelectorAll(".nav-tab").forEach((b) => b.addEventListener("click", () => setPage(b.dataset.page)));
 
@@ -233,6 +236,7 @@ async function openProject(id) {
     await loadCharacters(); await loadCounters(); await loadProductionOptions();
     if (input.value.trim()) await parseScript(false);
     await loadProductionHistory();
+    await loadAudioRenderJobs();
   } catch (e) { status("projectSaveStatus", e.message, true); }
 }
 $("projectSelect").addEventListener("change", async (e) => { await saveProject(); await openProject(e.target.value); });
@@ -267,6 +271,7 @@ $("sampleBtn").addEventListener("click", () => { input.value = sample; input.dis
 $("scriptFile").addEventListener("change", importScript);
 $("parseBtn").addEventListener("click", () => parseScript(true));
 $("renderBtn").addEventListener("click", renderAudio);
+$("refreshAudioJobsBtn").addEventListener("click", loadAudioRenderJobs);
 $("lexiconForm").addEventListener("submit", saveLexicon);
 $("characterDesignForm").addEventListener("submit", submitCharacterDesign);
 $("referenceUploadForm").addEventListener("submit", uploadReference);
@@ -395,25 +400,168 @@ async function previewVoice(language, voiceId, button) {
   finally { button.disabled = false; button.textContent = old; }
 }
 async function renderAudio() {
-  if (!parsed) return showToast("Parse the screenplay first.",true);
+  if (!parsed) return showToast("Parse the screenplay first.", true);
   const language = $("outputLanguage").value;
   for (const speaker of parsed.speakers) {
     const has = parsed.segments.some((s) => s.speaker === speaker && (s.kind === "dialogue" || (s.kind === "narration" && $("includeNarration").checked)));
-    if (has && !assignments[speaker]?.voices?.[language]) return showToast("Choose a " + language + " voice for " + speaker + ".",true);
+    if (has && !assignments[speaker]?.voices?.[language]) return showToast("Choose a " + language + " voice for " + speaker + ".", true);
   }
-  renderBtn.disabled = true; renderBtn.textContent = "Generating…";
-  status("renderStatus","Generating speech and saving the WAV to your cloud project…");
+  renderBtn.disabled = true;
+  renderBtn.textContent = "Submitting…";
+  status("renderStatus", "Submitting a durable server-side audio task. You can close StudioVoice after it is accepted.");
   try {
     const result = await api("/api/render", {
-      method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({script:input.value,assignments,language,project_id:projectId(),pause_ms:Number($("pauseMs").value),include_narration:$("includeNarration").checked})
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        script: input.value,
+        assignments,
+        language,
+        project_id: projectId(),
+        pause_ms: Number($("pauseMs").value),
+        include_narration: $("includeNarration").checked
+      })
     });
-    const mediaBase = "/api/projects/" + encodeURIComponent(result.project_id) + "/media/" + encodeURIComponent(result.asset_id) + "/signed-url";
-    const [playUrl, downloadUrl] = await Promise.all([api(mediaBase), api(mediaBase + "?download=true")]);
-    $("audioPlayer").src = playUrl.url; $("downloadLink").href = downloadUrl.url; $("downloadLink").target = "_blank"; $("downloadLink").rel = "noopener";
-    $("audioResult").hidden = false; status("renderStatus","WAV generated and saved to your Audio Library."); await loadCounters();
-  } catch(e) { status("renderStatus",e.message,true); }
-  finally { renderBtn.disabled = false; renderBtn.textContent = "Generate WAV →"; }
+    status("renderStatus", "Audio task accepted. It will continue on the server if you close this page or switch apps. Job ID: " + result.job_id);
+    await loadAudioRenderJobs();
+    watchAudioRenderJob(result.job_id);
+  } catch (error) {
+    status("renderStatus", error.message, true);
+  } finally {
+    renderBtn.disabled = false;
+    renderBtn.textContent = "Generate WAV →";
+  }
+}
+
+function audioRenderJobCard(job) {
+  const card = document.createElement("article");
+  card.className = "production-job-card";
+  card.id = "audio-render-job-" + job.job_id;
+  const top = document.createElement("div");
+  top.className = "production-job-top";
+  const heading = document.createElement("strong");
+  heading.textContent = "Screenplay WAV · " + String(job.language || "").toUpperCase() + " · " + new Date(job.created_at).toLocaleString();
+  const state = document.createElement("span");
+  state.className = "job-status-pill " + (job.status || "queued");
+  state.textContent = job.status || "queued";
+  top.append(heading, state);
+
+  const progress = document.createElement("div");
+  progress.className = "production-progress-track";
+  const bar = document.createElement("div");
+  bar.className = "production-progress-bar";
+  bar.style.width = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
+  progress.append(bar);
+
+  const stage = document.createElement("p");
+  stage.className = "production-stage";
+  stage.textContent = job.stage_detail || job.current_stage || "Waiting for the private speech worker.";
+  const details = document.createElement("div");
+  details.className = "production-job-meta";
+  details.textContent = Number(job.segments_total || 0) + " screenplay segments · Job " + job.job_id;
+  card.append(top, progress, stage, details);
+
+  if (job.error) {
+    const error = document.createElement("p");
+    error.className = "error-text";
+    error.textContent = job.error;
+    card.append(error);
+  }
+  const actions = document.createElement("div");
+  actions.className = "production-job-actions";
+  if (job.status === "completed" && job.output_asset_id) {
+    const open = document.createElement("button");
+    open.className = "secondary";
+    open.type = "button";
+    open.textContent = "Open in Audio Library";
+    open.addEventListener("click", () => setPage("audio-library"));
+    actions.append(open);
+  } else if (job.status === "queued" || job.status === "processing") {
+    const cancel = document.createElement("button");
+    cancel.className = "danger-button";
+    cancel.type = "button";
+    cancel.textContent = "Cancel manually";
+    cancel.addEventListener("click", () => cancelAudioRenderJob(job.job_id, cancel));
+    actions.append(cancel);
+  }
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+
+function replaceAudioRenderJob(job) {
+  const old = $("audio-render-job-" + job.job_id);
+  const next = audioRenderJobCard(job);
+  if (old) old.replaceWith(next);
+  else $("audioRenderJobs").prepend(next);
+}
+
+async function loadAudioRenderJobs() {
+  if (!currentProject || !authUser || !projectId()) return;
+  const target = $("audioRenderJobs");
+  if (!target) return;
+  try {
+    const result = await api("/api/audio-jobs?project_id=" + encodeURIComponent(projectId()));
+    target.replaceChildren();
+    if (!result.items?.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No audio render tasks yet.";
+      target.append(empty);
+      return;
+    }
+    result.items.forEach((job) => {
+      target.append(audioRenderJobCard(job));
+      if (job.status === "queued" || job.status === "processing") watchAudioRenderJob(job.job_id);
+    });
+  } catch (error) {
+    target.textContent = error.message;
+  }
+}
+
+async function watchAudioRenderJob(jobId) {
+  if (activeAudioJobPolls.has(jobId)) return;
+  const watchingProjectId = projectId();
+  activeAudioJobPolls.add(jobId);
+  try {
+    while (authUser && projectId() === watchingProjectId) {
+      const result = await api("/api/audio-jobs/" + encodeURIComponent(jobId));
+      const job = result.job;
+      replaceAudioRenderJob(job);
+      if (job.status === "completed" && job.output_asset_id) {
+        const mediaBase = "/api/projects/" + encodeURIComponent(job.project_id) + "/media/" + encodeURIComponent(job.output_asset_id) + "/signed-url";
+        const [playUrl, downloadUrl] = await Promise.all([
+          api(mediaBase),
+          api(mediaBase + "?download=true")
+        ]);
+        $("audioPlayer").src = playUrl.url;
+        $("downloadLink").href = downloadUrl.url;
+        $("downloadLink").target = "_blank";
+        $("downloadLink").rel = "noopener";
+        $("audioResult").hidden = false;
+        status("renderStatus", "WAV generated and saved permanently to the Audio Library.");
+        await loadCounters();
+        break;
+      }
+      if (job.status === "failed" || job.status === "cancelled") break;
+      await new Promise((resolve) => window.setTimeout(resolve, 7000));
+    }
+  } catch (error) {
+    status("renderStatus", "The task remains on the server. Could not refresh its status: " + error.message, true);
+  } finally {
+    activeAudioJobPolls.delete(jobId);
+  }
+}
+
+async function cancelAudioRenderJob(jobId, button) {
+  if (!window.confirm("Cancel this audio task manually? It will stop at the next safe speech boundary.")) return;
+  button.disabled = true;
+  try {
+    await api("/api/audio-jobs/" + encodeURIComponent(jobId) + "/cancel", {method: "POST"});
+    showToast("Manual cancellation requested.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+  }
 }
 async function saveLexicon(event) {
   event.preventDefault();
@@ -873,10 +1021,10 @@ function updateProductionEngineNote() {
   const engine = $("productionEngine").value;
   const style = $("productionVisualStyle").value;
   $("productionEngineNote").textContent = engine === "ai"
-    ? "AI Cinema uses Wan 2.2 for short generated shots. Conventional Cinema is a separate Blender-based 3D production path when 3D style is selected."
+    ? "AI Cinema uses Wan 2.2 to generate each storyboard shot at 24 fps. It uses approved character references, stable per-shot seeds, saved English/Telugu voice assignments and per-shot TTS audio mixed into the final 5.1/stereo movie. It requires a private GPU worker with at least 24 GiB VRAM and a reachable private TTS service. Review generated shots for identity and scene continuity."
     : style === "3d"
       ? "Conventional Cinema 3D uses Blender to render 3D environments, articulated characters, animation actions, cinematic cameras and lighting. Use procedural actors or upload rigged GLB/glTF/FBX characters. Phoneme-level English/Telugu lip-sync is not yet provided."
-      : "Conventional Cinema uses a deterministic asset-based 2D/2.5D renderer for realistic reference artwork or 2D illustrations. Select 3D style to use the Blender 3D renderer.";
+      : "Conventional Cinema uses deterministic 2D/2.5D or Blender 3D rendering. Both cinema engines use the same multilingual subtitle pipeline: separate selectable MP4 tracks for English, Telugu and the other selected Indian languages.";
 }
 function render3DCharacterModelSelectors(models) {
   const container = $("productionCharacterModelMap");
@@ -1203,9 +1351,74 @@ async function watchProduction(jobId) {
   }
 }
 
+async function loadSubtitleTranslationSettings() {
+  const removeButton = $("removeSubtitleTranslationKeyBtn");
+  try {
+    const settings = await api("/api/settings/subtitle-translation");
+    if (removeButton) removeButton.disabled = !settings.configured;
+    status(
+      "subtitleTranslationKeyStatus",
+      settings.configured
+        ? "Sarvam Translate key is saved for this account. The key itself is hidden."
+        : "No Sarvam key saved yet. Add one to translate subtitle tracks into other languages."
+    );
+  } catch (error) {
+    if (removeButton) removeButton.disabled = true;
+    status("subtitleTranslationKeyStatus", error.message, true);
+  }
+}
+
+async function saveSubtitleTranslationKey(event) {
+  event.preventDefault();
+  const input = $("sarvamTranslationApiKey");
+  const button = $("saveSubtitleTranslationKeyBtn");
+  const apiKey = input.value.trim();
+  if (!apiKey) return status("subtitleTranslationKeyStatus", "Paste your Sarvam API key first.", true);
+  button.disabled = true;
+  status("subtitleTranslationKeyStatus", "Saving your key to private account settings…");
+  try {
+    await api("/api/settings/subtitle-translation", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey })
+    });
+    input.value = "";
+    await loadSubtitleTranslationSettings();
+    showToast("Sarvam Translate API key saved.");
+  } catch (error) {
+    status("subtitleTranslationKeyStatus", error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeSubtitleTranslationKey() {
+  const button = $("removeSubtitleTranslationKeyBtn");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/settings/subtitle-translation", { method: "DELETE" });
+    $("sarvamTranslationApiKey").value = "";
+    await loadSubtitleTranslationSettings();
+    showToast("Sarvam Translate API key removed.");
+  } catch (error) {
+    status("subtitleTranslationKeyStatus", error.message, true);
+    button.disabled = false;
+  }
+}
+
+function selectedSubtitleLanguages() {
+  return [...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]:checked')].map((input) => input.value);
+}
+function setSubtitleLanguages(codes) {
+  const selected = new Set(codes);
+  document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]').forEach((input) => { input.checked = selected.has(input.value); });
+}
 async function startProduction() {
   const button = $("startProductionBtn");
   if (!input.value.trim()) return status("productionSubmitStatus", "Import or paste a screenplay before starting a movie.", true);
+  const subtitleLanguages = selectedSubtitleLanguages();
+  if (!subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
   await saveProject();
   button.disabled = true;
   status("productionSubmitStatus", "Saving screenplay and creating a persistent storyboard job…");
@@ -1220,6 +1433,7 @@ async function startProduction() {
         visual_style: $("productionVisualStyle").value,
         shot_duration: Number($("productionShotDuration").value),
         orientation: $("productionOrientation").value,
+        subtitle_languages: subtitleLanguages,
         audio_asset_id: $("productionAudioSelect").value || null,
         main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
         audio_cues: readSpatialAudioCues(),
@@ -1253,6 +1467,12 @@ async function cancelProduction(jobId, button) {
 }
 
 $("startProductionBtn").addEventListener("click", startProduction);
+$("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);
+$("removeSubtitleTranslationKeyBtn").addEventListener("click", removeSubtitleTranslationKey);
+$("selectAllSubtitleLanguages").addEventListener("click", () => {
+  setSubtitleLanguages([...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]')].map((input) => input.value));
+});
+$("defaultSubtitleLanguages").addEventListener("click", () => setSubtitleLanguages(["en-IN", "te-IN"]));
 $("refreshProductionsBtn").addEventListener("click", loadProductionHistory);
 $("addSpatialAudioCueBtn").addEventListener("click", () => {
   $("spatialAudioCueList").append(makeSpatialAudioCueRow());
@@ -1264,6 +1484,13 @@ $("productionEngine").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+});
+document.querySelectorAll('input[name="productionEngineChoice"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    $("productionEngine").value = radio.value;
+    $("productionEngine").dispatchEvent(new Event("change", { bubbles: true }));
+  });
 });
 $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();

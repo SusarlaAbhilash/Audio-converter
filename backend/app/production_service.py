@@ -14,6 +14,9 @@ from typing import Any
 from . import project_database, user_storage
 from .media_jobs import MediaJobError
 from .storyboard import StoryboardError, build_storyboard
+from .speech.language import infer_speech_language
+from .voices import get_voice
+from .subtitles import DEFAULT_SUBTITLE_LANGUAGES, normalize_subtitle_languages
 
 
 class ProductionError(RuntimeError):
@@ -60,6 +63,7 @@ def submit_production(
     visual_style: str,
     shot_duration: int = 8,
     orientation: str = "landscape",
+    subtitle_languages: list[str] | None = None,
     audio_asset_id: str | None = None,
     audio_cues: list[dict[str, Any]] | None = None,
     main_audio_azimuth: float = 0.0,
@@ -77,6 +81,12 @@ def submit_production(
         raise ProductionError("Choose a 5, 8 or 10 second shot duration.")
     if orientation not in {"landscape", "portrait"}:
         raise ProductionError("Choose landscape or portrait output.")
+    try:
+        selected_subtitle_languages = normalize_subtitle_languages(
+            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES
+        )
+    except ValueError as exc:
+        raise ProductionError(str(exc)) from exc
     if not script.strip():
         raise ProductionError("Provide a screenplay before starting a movie production.")
     if len(script) > 500_000:
@@ -161,6 +171,26 @@ def submit_production(
         shot_duration=shot_duration,
         max_shots=int(os.environ.get("STUDIOVOICE_MAX_SHOTS", "1200")),
     )
+    voice_assignments = project.get("assignments") or {}
+    if engine == "ai":
+        for scene in storyboard["scenes"]:
+            for shot in scene["shots"]:
+                speech_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
+                if not speech_text:
+                    continue
+                speech_speaker = str(shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+                language = infer_speech_language(speech_text)
+                assignment = next((
+                    value for name, value in voice_assignments.items()
+                    if str(name).strip().upper() == speech_speaker.strip().upper()
+                ), {})
+                voice_id = ((assignment or {}).get("voices") or {}).get(language)
+                voice = get_voice(str(voice_id or "")) if voice_id else None
+                if not voice or language not in voice.get("trained_languages", []):
+                    raise ProductionError(
+                        f"Assign a valid {language.upper()} voice to {speech_speaker} in Audio Studio "
+                        "before starting AI Cinema. Dialogue is synthesized and synchronized per shot."
+                    )
     job_id = uuid.uuid4().hex
     now = _now()
     default_shot_seconds = (
@@ -194,6 +224,8 @@ def submit_production(
         "remaining_seconds": int(estimated_total),
         "shot_duration_seconds": shot_duration,
         "orientation": orientation,
+        "subtitle_languages": selected_subtitle_languages,
+        "subtitle_translation_model": "sarvam-translate:v1",
         "audio_asset_id": audio_asset_id,
         "audio_uri": audio_uri,
         "audio_cues": prepared_audio_cues,
@@ -209,6 +241,8 @@ def submit_production(
         "character_reference_uri": character_reference_uri,
         "character_refs": character_refs,
         "character_profiles": character_profiles,
+        "voice_assignments": voice_assignments if engine == "ai" else {},
+        "ai_auto_dialogue": engine == "ai",
         "character_model_refs": character_model_refs,
         "background_asset_id": background_asset_id,
         "background_uri": background_uri,
@@ -225,6 +259,7 @@ def submit_production(
     try:
         user_storage.update_project(owner_uid, project_id, {"script": script})
         project_database.create_job(document)
+        timeline_cursor = 0.0
         for scene in storyboard["scenes"]:
             scene_document = {
                 "scene_id": scene["scene_id"],
@@ -243,11 +278,13 @@ def submit_production(
                     **shot,
                     "scene_id": scene["scene_id"],
                     "scene_index": scene["scene_index"],
+                    "timeline_start_seconds": timeline_cursor,
                     "status": "queued",
                     "created_at": now,
                     "updated_at": now,
                 }
                 project_database.create_shot(job_id, scene["scene_id"], shot_document)
+                timeline_cursor += float(shot.get("duration_seconds", shot_duration))
         _publish_event({
             "job_id": job_id,
             "job_type": "production_shot",
@@ -537,6 +574,13 @@ def recover_stale_productions(engine: str, stale_after_seconds: int = 180) -> in
             age = stale_after_seconds + 1
         if age < stale_after_seconds:
             continue
+        # A crashed assembly worker can leave a long lease in Firestore.
+        # A stale heartbeat is authoritative for recovery; release that lease
+        # before asking advance_production to publish the assembly task again.
+        if job.get("current_stage") == "assembling" and job.get("assembly_owner"):
+            project_database.release_assembly_lease(
+                job["job_id"], str(job["assembly_owner"])
+            )
         advance_production(job["job_id"])
         recovered += 1
     return recovered

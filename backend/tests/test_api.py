@@ -31,57 +31,50 @@ def test_render_rejects_missing_voice_assignment_before_tts_call():
     assert "Assign a te voice" in response.json()["detail"]
 
 
-def test_render_creates_playable_wav_and_download_endpoint(monkeypatch):
-    import io
-    import wave
-    import numpy as np
+def test_render_accepts_a_durable_background_audio_job(monkeypatch):
     import backend.app.main as main_module
+    captured = {}
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
+    def submit(**kwargs):
+        captured.update(kwargs)
+        return {
+            "job_id": "durable-audio-job",
+            "status": "queued",
+            "project_id": kwargs["project_id"],
+            "segments_total": 1,
+            "cross_lingual_voices": [],
+        }
 
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", submit)
     response = client.post("/api/render", json={
         "script": "KARTHIK\nHello there.",
         "language": "en",
         "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}},
         "pause_ms": 0,
     })
-    assert response.status_code == 200, response.text
-    job = response.json()
-    audio = client.get(job["file"])
-    assert audio.status_code == 200
-    assert audio.headers["content-type"].startswith("audio/wav")
-    assert audio.content[:4] == b"RIFF"
+    assert response.status_code == 202, response.text
+    assert response.json()["job_id"] == "durable-audio-job"
+    assert response.json()["status_url"] == "/api/audio-jobs/durable-audio-job"
+    assert captured["script"] == "KARTHIK\nHello there."
 
 
 def test_render_without_action_narration_does_not_require_narrator_voice(monkeypatch):
-    import io
-    import wave
-    import numpy as np
     import backend.app.main as main_module
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
-
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", lambda **kwargs: {
+        "job_id": "no-narrator-voice-job",
+        "status": "queued",
+        "project_id": kwargs["project_id"],
+        "segments_total": 1,
+        "cross_lingual_voices": [],
+    })
     response = client.post("/api/render", json={
         "script": "A light flashes in the room.\n\nKARTHIK\nHello.",
         "language": "en",
         "include_narration": False,
         "assignments": {"KARTHIK": {"gender": "male", "voices": {"en": "Siddhant"}}}
     })
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
     assert response.json()["segments"] == 1
 
 
@@ -115,27 +108,22 @@ def test_render_does_not_reuse_narrator_voice_for_unassigned_character():
 
 
 def test_telugu_voice_is_supported_and_not_mislabelled_cross_lingual(monkeypatch):
-    import io
-    import wave
-    import numpy as np
     import backend.app.main as main_module
 
-    class FakeEngine:
-        def synthesize(self, text, language, voice):
-            buffer = io.BytesIO()
-            with wave.open(buffer, "wb") as wav:
-                wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(24000)
-                wav.writeframes(np.zeros(2400, dtype=np.int16).tobytes())
-            return buffer.getvalue()
-
-    monkeypatch.setattr(main_module, "engine", FakeEngine())
+    monkeypatch.setattr(main_module, "submit_audio_render", lambda **kwargs: {
+        "job_id": "telugu-audio-job",
+        "status": "queued",
+        "project_id": kwargs["project_id"],
+        "segments_total": 1,
+        "cross_lingual_voices": [],
+    })
     response = client.post("/api/render", json={
         "script": "NILA\nనమస్కారం.",
         "language": "te",
         "assignments": {"NILA": {"gender": "female", "voices": {"te": "Vaidehi"}}},
         "pause_ms": 0
     })
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
     assert response.json()["cross_lingual_voices"] == []
 
 
@@ -212,3 +200,42 @@ def test_import_rejects_unsupported_file_type():
         files={"file": ("story.pdf", b"%PDF-1.0", "application/pdf")},
     )
     assert response.status_code == 415
+
+
+def test_sarvam_translation_key_settings_never_return_secret(monkeypatch):
+    import backend.app.workspace as workspace
+
+    saved = {}
+    monkeypatch.setattr(workspace.project_database, "enabled", lambda: True)
+    monkeypatch.setattr(
+        workspace.project_database,
+        "get_subtitle_translation_api_key",
+        lambda uid: saved.get(uid),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "set_subtitle_translation_api_key",
+        lambda uid, value: saved.__setitem__(uid, value),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "delete_subtitle_translation_api_key",
+        lambda uid: saved.pop(uid, None),
+    )
+
+    secret = "manual-sarvam-test-key"
+    saved_response = client.put(
+        "/api/settings/subtitle-translation", json={"api_key": secret}
+    )
+    assert saved_response.status_code == 200, saved_response.text
+    assert saved["studiovoice-test-user"] == secret
+    assert secret not in saved_response.text
+
+    status_response = client.get("/api/settings/subtitle-translation")
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json() == {"configured": True}
+    assert secret not in status_response.text
+
+    removed_response = client.delete("/api/settings/subtitle-translation")
+    assert removed_response.status_code == 200, removed_response.text
+    assert removed_response.json() == {"configured": False}

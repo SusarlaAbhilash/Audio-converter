@@ -15,7 +15,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 | Binary media | Private Cloud Storage | Uploaded/generated audio, images, intermediate shot clips and final MP4 files |
 | Queue | Pub/Sub | Durable asynchronous character, shot and assembly tasks |
 
-The Character Lab and first Wan 2.2 video-generation worker are implemented in source. The timeline editor, multi-shot screenplay assembly, EchoMimic talking-character animation and Telugu lip-sync remain later milestones.
+The Character Lab, multi-shot screenplay storyboard, durable AI Cinema job/shot pipeline, Wan 2.2 generation worker and shared multi-scene MP4 assembly are implemented in source. Per-shot English/Telugu dialogue synthesis and final audio-timeline mixing are now implemented through the private Mithi TTS contract. An editable multi-track timeline editor, EchoMimic talking-character visual animation and validated Telugu lip-sync remain later milestones.
 
 ## 1. Set project variables
 
@@ -28,13 +28,14 @@ export STUDIOVOICE_GCS_BUCKET="studiovoice-media-unique-suffix"
 export STUDIOVOICE_MEDIA_TOPIC="studiovoice-media-jobs"
 export STUDIOVOICE_MEDIA_SUBSCRIPTION="studiovoice-media-worker"
 export STUDIOVOICE_VIDEO_SUBSCRIPTION="studiovoice-video-worker"
+export STUDIOVOICE_AUDIO_SUBSCRIPTION="studiovoice-audio-worker"
 
 gcloud auth login
 gcloud config set project "$GCP_PROJECT_ID"
 bash deploy/gcp/bootstrap.sh
 ```
 
-The bootstrap script enables required APIs, creates a private bucket with uniform access and public-access prevention, creates the Firestore Native database if one does not exist, creates a Pub/Sub topic plus separate character/video/conventional subscriptions, and creates API, speech, GPU and conventional-worker service accounts. It grants Firestore, storage and Pub/Sub access to the identities that need them, Artifact Registry read access to worker VMs, and the API service account permission to sign short-lived media URLs.
+The bootstrap script enables required APIs, creates a private bucket with uniform access and public-access prevention, creates the Firestore Native database if one does not exist, creates a Pub/Sub topic plus separate character-design, AI-video, Conventional Cinema and Audio Studio subscriptions, and creates API, speech, GPU and conventional-worker service accounts. It grants Firestore, storage and Pub/Sub subscriber/publisher access to the identities that need them, Artifact Registry read access to worker VMs, and the API service account permission to sign short-lived media URLs.
 
 ## 2. Build the application and worker images
 
@@ -79,6 +80,10 @@ unset STUDIOVOICE_TTS_TOKEN
 gcloud secrets add-iam-policy-binding studiovoice-tts-token \
   --member="serviceAccount:studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
+# The AI Cinema GPU worker also calls the private Mithi speech service.
+gcloud secrets add-iam-policy-binding studiovoice-tts-token \
+  --member="serviceAccount:studiovoice-gpu@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
 ```
 
 Set the TTS worker's private address and token secret before deploying the API.
@@ -97,11 +102,15 @@ Cloud Run must allow the browser to load the sign-in page and public Firebase co
 
 ## 4. Run the private CPU speech worker
 
-Run the speech image on a private CPU VM. Attach the `studiovoice-speech` service account created by bootstrap, and make the VM reachable from the Cloud Run VPC egress path using private IP only. On the VM, set `PRIVATE_IP` to its internal address and provide the speech token from Secret Manager through a protected startup script/environment file:
+Run the speech image on a private CPU VM. Attach the `studiovoice-speech` service account created by bootstrap. This container runs both the private Mithi HTTP endpoint and the durable Audio Studio Pub/Sub consumer; the consumer keeps accepted WAV-render jobs running independently of any browser session and writes completed WAVs plus their screenplay text to the user's Audio Library. Make the VM reachable from the Cloud Run VPC egress path using private IP only. On the VM, set `PRIVATE_IP` to its internal address and provide the speech token from Secret Manager through a protected startup script/environment file:
 
 ```bash
 docker run -d --name studiovoice-speech --restart unless-stopped \
   -p "$PRIVATE_IP:8080:8080" \
+  -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
+  -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
+  -e STUDIOVOICE_DATABASE_BACKEND=firestore \
+  -e STUDIOVOICE_AUDIO_SUBSCRIPTION="$STUDIOVOICE_AUDIO_SUBSCRIPTION" \
   -e STUDIOVOICE_TTS_HOST=0.0.0.0 \
   -e STUDIOVOICE_TTS_TOKEN="$STUDIOVOICE_TTS_TOKEN" \
   "$REGISTRY/speech:latest"
@@ -179,16 +188,18 @@ The web API key and app ID are public Firebase application configuration, not se
 
 The first video-generation implementation uses Wan 2.2 TI2V-5B for text-to-video and image-to-video. It accepts 5, 8 or 10-second shots at 24 fps, in landscape or portrait framing. The reference pipeline requires at least 24 GB GPU memory; an NVIDIA L4 is the minimum target and a larger accelerator gives more headroom. Confirm GPU quota and zone availability before provisioning.
 
-Attach the studiovoice-gpu service account to the GPU VM. Configure NVIDIA drivers and Container Toolkit. Mount a persistent disk at /models so the Wan checkpoint is cached between restarts. Then run:
+Attach the studiovoice-gpu service account to the GPU VM. Configure NVIDIA drivers and Container Toolkit. Mount a dedicated persistent model/work disk at /work so the Wan checkpoint and Hugging Face cache are preserved between restarts. Then run:
 
 ```bash
 docker run -d --name studiovoice-video-worker --restart unless-stopped \
   --gpus all --ipc=host \
-  -v /mnt/disks/studiovoice-models:/models \
+  -v /mnt/disks/studiovoice-ai-models:/work \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
   -e STUDIOVOICE_DATABASE_BACKEND=firestore \
   -e STUDIOVOICE_VIDEO_SUBSCRIPTION="$STUDIOVOICE_VIDEO_SUBSCRIPTION" \
+  -e STUDIOVOICE_TTS_URL="http://PRIVATE_SPEECH_WORKER_IP:8080" \
+  -e STUDIOVOICE_TTS_TOKEN="$(gcloud secrets versions access latest --secret=studiovoice-tts-token)" \
   -e HF_TOKEN="$HF_TOKEN" \
   "$REGISTRY/video-gpu:latest"
 ```
@@ -211,7 +222,7 @@ Deleting a library item removes its media object, all object generations, attach
 
 ## Long-form movie production: Firestore, CPU Conventional Cinema and AI Cinema
 
-Long-form production is a durable server-side workflow. The browser only submits the screenplay and displays Firestore job state. Logging out, closing the browser or switching devices does not cancel a job. The workers continue on GCP while their VM/container remains running; a later login with the same Firebase account retrieves the same project and production history.
+Movie production and Audio Studio WAV rendering are durable server-side workflows. The browser only submits a task and displays Firestore job state; it does not own, render or cancel accepted work. Switching tabs, closing Chrome, backgrounding a phone, switching apps or signing out does not cancel a task. Only the authenticated project owner can cancel from the explicit Cancel control. Pub/Sub retains messages for seven days, Firestore stores durable job state and leases, and worker recovery requeues abandoned work. A later login with the same Firebase account retrieves the same project, task history and Library media. Workers continue while their VM/container remains running; if a VM is stopped, the job remains saved but processing pauses until that worker starts again.
 
 ### Database and file storage
 
@@ -226,7 +237,8 @@ Firestore is the database of record for:
 - character metadata, style, reference asset IDs and canonical character URI;
 - audio/video/image media manifests, file sizes, storage counters and attached screenplay/dialogue text;
 - production job state, scene/shot storyboard, progress events, retry state, timestamps and ETA;
-- the final movie's media asset ID and project ownership.
+- Audio Studio render requests, voice assignments, progress, retry and explicit-cancellation state;
+- final movies, permanent shot clips, generated dialogue WAVs and Audio Studio WAV media asset IDs with project ownership.
 
 Long screenplay and attached script text are split into ordered Firestore chunks to stay below the per-document size limit. Actual WAV, MP4 and image bytes are not stored inside Firestore documents. They remain in the private Cloud Storage bucket, with references recorded in Firestore.
 
@@ -243,10 +255,11 @@ Run this once for every existing Firebase user who has previous cloud projects. 
 
 ### Queue and independent background workers
 
-The bootstrap creates three worker subscriptions on the shared media topic:
-- `studiovoice-media-worker` for the character-design worker;
+The bootstrap creates four worker subscriptions on the shared media topic:
+- `studiovoice-media-worker` for character design;
 - `studiovoice-video-worker` for AI Cinema / Wan 2.2;
-- `studiovoice-conventional-worker` for Conventional Cinema.
+- `studiovoice-conventional-worker` for Conventional Cinema;
+- `studiovoice-audio-worker` for Audio Studio screenplay WAV synthesis, consumed by the private speech worker.
 
 Build the CPU Conventional Cinema worker:
 
@@ -292,7 +305,7 @@ Attach the `studiovoice-gpu` service account, configure NVIDIA drivers and Conta
 mkdir -p /mnt/disks/studiovoice-models /mnt/disks/studiovoice-work/tmp
 docker run -d --name studiovoice-video-worker --restart unless-stopped \
   --gpus all --ipc=host \
-  -v /mnt/disks/studiovoice-models:/models \
+  -v /mnt/disks/studiovoice-ai-models:/work \
   -v /mnt/disks/studiovoice-work:/work \
   -e GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID" \
   -e STUDIOVOICE_GCS_BUCKET="$STUDIOVOICE_GCS_BUCKET" \
@@ -313,10 +326,10 @@ Also set `STUDIOVOICE_DATABASE_BACKEND=firestore` on the Cloud Run API. The API 
 2. The storyboard planner splits the screenplay into scene records and individual shot records, retaining dialogue speaker names and text.
 3. The first shot is published to Pub/Sub. The selected engine's worker renders one shot at a time and saves each completed MP4 checkpoint to the temporary Cloud Storage production prefix.
 4. After each shot, Firestore records the shot status, completed counts, progress percentage, elapsed time, average observed render time and remaining-time estimate. Worker heartbeats update elapsed/remaining time while a shot is being rendered.
-5. When every shot is complete, a final assembly task concatenates the clips, adds dialogue subtitles and optionally muxes the selected Audio Library WAV, then saves one finished MP4 to the user's Video Library.
-6. Only after the final output and completed job state are committed does the worker remove the intermediate shot clips.
+5. During final assembly, each rendered shot MP4 is copied into the user's Video Library. Each AI-generated dialogue WAV is copied into the Audio Library with its screenplay text and timing. The final assembly task concatenates the clips, embeds the selected multilingual subtitle tracks, mixes dialogue and optional Audio Library sound cues into 5.1/stereo and saves the finished MP4 to the user's Video Library.
+6. Only temporary internal checkpoints are cleaned, after the final MP4, permanent per-shot Library assets and completed job state have been committed. Permanent Library items remain until the owner explicitly deletes them.
 
-Jobs are not tied to a browser session. Logging out does not stop them. If the VM/worker is stopped, processing pauses until that worker is started again; Pub/Sub retains queued messages for the configured seven-day retention period. Keep the worker VM running for continuous background processing. The current code has shot checkpoints and retry handling; it still needs real-GCP failure/restart acceptance tests before claiming production-grade recovery.
+Jobs are not tied to a browser session. Changing Chrome tabs, closing the tab, closing the app or switching mobile apps does not cancel a job. Only the user's explicit Cancel action can request cancellation. If the VM/worker is stopped, processing pauses and the queued/checkpointed job remains saved; it can resume after the worker starts again. Pub/Sub retains queued messages for seven days. Keep the speech worker running for Audio Studio WAV jobs, the Conventional worker running for Conventional Cinema and the GPU worker running for AI Cinema. CI validates the code contract, but real-GCP worker restart/recovery acceptance tests are still required.
 
 Progress/ETA is an estimate, not a guaranteed completion time. Initial ETA uses configured per-shot estimates, then is recalculated from completed shot timings and updated by a worker heartbeat. A very long screenplay can expand into many clips; the default storyboard guard is 1,200 shots (`STUDIOVOICE_MAX_SHOTS`) and can be raised after storage, time and cost review.
 
@@ -324,7 +337,7 @@ Progress/ETA is an estimate, not a guaranteed completion time. Initial ETA uses 
 
 Firestore stores metadata and text; Cloud Storage stores persistent media binaries. The default account quota is 18 GiB across projects and the default per-project quota is 12 GiB. These can be changed with `STUDIOVOICE_USER_QUOTA_BYTES` and `STUDIOVOICE_PROJECT_QUOTA_BYTES`. The default maximum final movie size is 8 GiB (`STUDIOVOICE_MAX_OUTPUT_BYTES`). Deleted library items have their GCS objects and Firestore metadata removed; their size is subtracted from the usage counters.
 
-Temporary shot clips are not shown in the user library and are stored beneath `studiovoice-tmp/productions/`. Successful assembly deletes them. The lifecycle file `deploy/gcp/temp-lifecycle.json` deletes orphaned temporary clips older than seven days. Applying a lifecycle file replaces the bucket's existing lifecycle rules, so inspect/export existing rules before running:
+Permanent shot MP4s are saved as separate Video Library assets. AI dialogue/narration WAVs and Audio Studio screenplay WAVs are saved as Audio Library assets with attached screenplay text and project metadata. Those permanent objects are not part of worker cleanup and remain available on other signed-in devices until the owner deletes them. Only internal retry/assembly checkpoints beneath `studiovoice-tmp/productions/` are deleted after their permanent Library copies and final output are durable. The lifecycle file `deploy/gcp/temp-lifecycle.json` deletes orphaned temporary checkpoints older than seven days. Applying a lifecycle file replaces the bucket's existing lifecycle rules, so inspect/export existing rules before running:
 
 ```bash
 gcloud storage buckets update "gs://$STUDIOVOICE_GCS_BUCKET" --lifecycle-file=deploy/gcp/temp-lifecycle.json
@@ -389,3 +402,12 @@ Optional environment settings:
 In StudioVoice choose Conventional Cinema -> 3D animated characters. Characters without assigned models use the procedural rigged actor. To use a custom character, create/save a 3D character in Character Lab, upload a compatible rigged .glb, .gltf or .fbx model in the 3D panel, and select it for that character. Prefer self-contained GLB assets. A model import/animation smoke test is required after deployment.
 
 The Blender worker currently provides stylized procedural actors, rule-based action templates, estimated grapheme-based mouth poses, generated sets, camera/light rigs and selected effects. It is not yet a photorealistic digital-human pipeline and does not provide audio-aligned phoneme lip-sync or full physical choreography. Treat the first deployed result as an integration/visual acceptance sample, not as evidence of feature-film quality.
+
+
+### AI Cinema dialogue and private-worker networking
+
+For AI movie jobs with dialogue or narration, the Wan GPU worker also calls the private Mithi TTS endpoint for each shot. Configure the worker with \`STUDIOVOICE_TTS_URL\` and \`STUDIOVOICE_TTS_TOKEN\` from the private Secret Manager contract. Never expose the speech endpoint publicly.
+
+The existing Astra TTS firewall plan allows the Cloud Run Direct VPC egress CIDR to TCP 8481. Because AI dialogue synthesis is executed by the asynchronous GPU worker (not by the Cloud Run request handler), Phase G must also add a narrowly scoped allow for the dedicated AI GPU worker source IP/CIDR or a supported source service-account/tag rule. Preserve the explicit deny for every other source. Do not widen the rule to the whole internal VPC.
+
+Mount a dedicated persistent model/work disk at \`/work\` on the AI GPU VM. The AI Docker image stores \`WAN_MODEL_DIR\` and \`HF_HOME\` under \`/work/models\`; the current Conventional renderer's attached work disk must not be assumed to be simultaneously attachable to another VM.

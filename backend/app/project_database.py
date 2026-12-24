@@ -56,6 +56,43 @@ def project_ref(uid: str, project_id: str):
     return _user(uid).collection("projects").document(_id(project_id, "project ID"))
 
 
+def _subtitle_translation_secret_ref(uid: str):
+    """Private account-level credential; never place this document in project/job payloads."""
+    return _user(uid).collection("privateSettings").document("subtitleTranslation")
+
+
+def get_subtitle_translation_api_key(uid: str) -> str | None:
+    """Read the signed-in owner's Sarvam key for trusted backend/worker use only."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    snapshot = _subtitle_translation_secret_ref(uid).get()
+    if not snapshot.exists:
+        return None
+    value = str((snapshot.to_dict() or {}).get("api_key") or "").strip()
+    return value or None
+
+
+def set_subtitle_translation_api_key(uid: str, api_key: str) -> None:
+    """Store the owner's Sarvam key in a server-only Firestore subcollection."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    value = str(api_key or "").strip()
+    if len(value) < 8 or len(value) > 512:
+        raise DatabaseError("Sarvam API key must contain 8–512 characters.")
+    _subtitle_translation_secret_ref(uid).set({
+        "api_key": value,
+        "provider": "sarvam",
+        "updated_at": now(),
+    })
+
+
+def delete_subtitle_translation_api_key(uid: str) -> None:
+    """Remove the owner's stored Sarvam key."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    _subtitle_translation_secret_ref(uid).delete()
+
+
 TEXT_CHUNK_CHARS = 180_000
 
 def _replace_text_chunks(collection, chunks: list[str]) -> None:
@@ -129,6 +166,8 @@ def delete_project(uid: str, project_id: str) -> None:
             doc.reference.delete()
     for job_document in list_user_jobs(uid, project_id):
         job_ref_value = job_ref(job_document["job_id"])
+        for script_chunk in job_ref_value.collection("scriptChunks").stream():
+            script_chunk.reference.delete()
         for scene_doc in job_ref_value.collection("scenes").stream():
             for shot_doc in scene_doc.reference.collection("shots").stream():
                 shot_doc.reference.delete()
@@ -289,6 +328,28 @@ def create_job(document: dict[str, Any]) -> None:
     job_ref(document["job_id"]).create(document)
 
 
+def create_audio_render_job(document: dict[str, Any], script: str) -> None:
+    """Create a compact Audio Studio job with an immutable chunked screenplay snapshot."""
+    payload = dict(document)
+    payload.pop("script", None)
+    ref = job_ref(payload["job_id"])
+    ref.create(payload)
+    chunks = [
+        script[index:index + TEXT_CHUNK_CHARS]
+        for index in range(0, len(script), TEXT_CHUNK_CHARS)
+    ]
+    _replace_text_chunks(ref.collection("scriptChunks"), chunks)
+
+
+def get_job_script(job_id: str) -> str:
+    """Read the immutable screenplay snapshot attached to an Audio Studio job."""
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists or (snapshot.to_dict() or {}).get("job_type") != "audio_render":
+        raise DatabaseError("Audio Studio render job was not found.")
+    return _read_text_chunks(ref.collection("scriptChunks"))
+
+
 def get_job(job_id: str, owner_uid: str | None = None) -> dict[str, Any] | None:
     snap = job_ref(job_id).get()
     if not snap.exists:
@@ -314,6 +375,8 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
         "scenes_total", "scenes_completed", "shots_total", "shots_completed",
         "heartbeat_at", "eta_updated_at", "attempt", "cancel_requested", "output_asset_id",
         "engine", "storyboard", "last_error", "queue_published_at",
+        "lease_owner", "lease_expires_at", "attempt_count",
+        "cancel_requested_at", "cancel_requested_by_user",
     }
     unknown = set(values) - allowed
     if unknown:
@@ -561,12 +624,16 @@ def add_shot_usage(job_id: str, delta_bytes: int) -> None:
         pass
 
 
-def list_jobs(owner_uid: str, project_id: str | None = None) -> list[dict[str, Any]]:
+def list_jobs(
+    owner_uid: str,
+    project_id: str | None = None,
+    job_type: str = "movie_production",
+) -> list[dict[str, Any]]:
     query = client().collection(_JOBS).where("owner_uid", "==", _uid(owner_uid))
     values = [doc.to_dict() for doc in query.stream()]
     values = [
         item for item in values
-        if item.get("job_type") == "movie_production"
+        if item.get("job_type") == job_type
         and (project_id is None or item.get("project_id") == _id(project_id, "project ID"))
     ]
     return sorted(values, key=lambda item: item.get("created_at", ""), reverse=True)
@@ -664,6 +731,101 @@ def list_active_productions(engine: str | None = None) -> list[dict[str, Any]]:
         if item.get("job_type") == "movie_production"
         and (engine is None or item.get("engine") == engine)
     ]
+
+
+def list_active_jobs(job_type: str) -> list[dict[str, Any]]:
+    """Return active durable tasks of one type for worker recovery scans."""
+    collection = client().collection(_JOBS)
+    values: list[dict[str, Any]] = []
+    for status in ("queued", "processing"):
+        values.extend(doc.to_dict() for doc in collection.where("status", "==", status).stream())
+    return [item for item in values if item.get("job_type") == job_type]
+
+
+def claim_audio_render_job(job_id: str, worker_id: str, lease_seconds: int = 180) -> str:
+    """Transactionally claim an Audio Studio render and reject duplicate deliveries."""
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            raise DatabaseError("Audio render job was not found.")
+        document = snapshot.to_dict() or {}
+        if document.get("job_type") != "audio_render":
+            raise DatabaseError("Job is not an Audio Studio render.")
+        if document.get("status") in {"completed", "failed", "cancelled"}:
+            return document.get("status")
+        if document.get("cancel_requested"):
+            return "cancelled"
+        expires_at = document.get("lease_expires_at")
+        if document.get("status") == "processing" and expires_at:
+            try:
+                if datetime.fromisoformat(expires_at) > current_time and document.get("lease_owner") != worker_id:
+                    return "busy"
+            except (TypeError, ValueError):
+                pass
+        attempts = int(document.get("attempt_count", 0)) + 1
+        transaction.update(ref, {
+            "status": "processing",
+            "current_stage": "rendering",
+            "stage_detail": "Private Audio Studio worker is synthesizing the screenplay.",
+            "lease_owner": worker_id,
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "attempt_count": attempts,
+            "started_at": document.get("started_at") or current_time.isoformat(),
+            "heartbeat_at": current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return "claimed"
+
+    return apply(db.transaction())
+
+
+def renew_audio_render_lease(job_id: str, worker_id: str, lease_seconds: int = 180) -> bool:
+    from datetime import timedelta
+    db = client()
+    ref = job_ref(job_id)
+    current_time = datetime.now(timezone.utc)
+
+    @db.transactional
+    def apply(transaction):
+        snapshot = ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        document = snapshot.to_dict() or {}
+        if document.get("job_type") != "audio_render" or document.get("status") != "processing":
+            return False
+        if document.get("lease_owner") != worker_id:
+            return False
+        transaction.update(ref, {
+            "lease_expires_at": (current_time + timedelta(seconds=lease_seconds)).isoformat(),
+            "heartbeat_at": current_time.isoformat(),
+            "updated_at": current_time.isoformat(),
+        })
+        return True
+
+    return apply(db.transaction())
+
+
+def release_audio_render_lease(job_id: str, worker_id: str | None = None) -> None:
+    ref = job_ref(job_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        return
+    document = snapshot.to_dict() or {}
+    if document.get("job_type") != "audio_render":
+        return
+    if worker_id and document.get("lease_owner") != worker_id:
+        return
+    ref.update({
+        "lease_owner": None,
+        "lease_expires_at": None,
+        "updated_at": now(),
+    })
 
 
 def claim_assembly(job_id: str, worker_id: str, lease_seconds: int = 3600) -> str:

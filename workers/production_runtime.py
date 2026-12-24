@@ -13,6 +13,7 @@ from google.cloud import storage
 from backend.app import project_database, user_storage
 from backend.app.production_service import finish_production
 from workers.conventional.spatial_audio import render_spatial_audio_mix
+from backend.app.subtitles import DEFAULT_SUBTITLE_LANGUAGES, build_srt_content, subtitle_language
 
 
 def _project_id() -> str:
@@ -55,6 +56,16 @@ def save_intermediate_clip(job_id: str, scene_id: str, shot_id: str, local_path:
     return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
 
 
+def save_intermediate_audio(job_id: str, scene_id: str, shot_id: str, local_path: str | Path) -> dict[str, Any]:
+    path = Path(local_path)
+    if not path.is_file():
+        raise ValueError("AI dialogue synthesis did not produce a WAV file.")
+    object_name = f"studiovoice-tmp/productions/{job_id}/{scene_id}/{shot_id}-dialogue.wav"
+    blob = _bucket().blob(object_name)
+    blob.upload_from_filename(str(path), content_type="audio/wav", timeout=600)
+    return {"uri": f"gs://{blob.bucket.name}/{object_name}", "size_bytes": int(blob.size or path.stat().st_size)}
+
+
 def _run(command: list[str], timeout: int = 7200) -> str:
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if result.returncode != 0:
@@ -62,30 +73,8 @@ def _run(command: list[str], timeout: int = 7200) -> str:
     return result.stdout
 
 
-def _write_srt(shots: list[dict[str, Any]], path: Path) -> None:
-    def stamp(seconds: float) -> str:
-        total_ms = int(max(0, seconds) * 1000)
-        hours, remain = divmod(total_ms, 3_600_000)
-        minutes, remain = divmod(remain, 60_000)
-        secs, millis = divmod(remain, 1000)
-        return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
-
-    entries = []
-    clock = 0.0
-    index = 1
-    for shot in shots:
-        duration = float(shot.get("duration_seconds", 8))
-        text = (shot.get("dialogue_text") or "").strip()
-        if text:
-            entries.extend([
-                str(index),
-                f"{stamp(clock + 0.25)} --> {stamp(max(clock + 0.5, clock + duration - 0.15))}",
-                text.replace("-->", "—"),
-                "",
-            ])
-            index += 1
-        clock += duration
-    path.write_text("\n".join(entries), encoding="utf-8")
+def _write_srt(shots: list[dict[str, Any]], path: Path, target_language: str) -> None:
+    path.write_text(build_srt_content(shots, target_language), encoding="utf-8")
 
 
 def _concat_group(clips: list[Path], destination: Path) -> None:
@@ -110,6 +99,112 @@ def _concat_group(clips: list[Path], destination: Path) -> None:
         listing.unlink(missing_ok=True)
 
 
+def _production_asset_index(job: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Index permanent source clips/audio already saved for an idempotent assembly retry."""
+    assets: dict[tuple[str, str], dict[str, Any]] = {}
+    for media_type in ("video", "audio"):
+        for item in user_storage.list_media(job["owner_uid"], job["project_id"], media_type):
+            metadata = item.get("metadata") or {}
+            if metadata.get("job_id") != job.get("job_id"):
+                continue
+            kind = str(metadata.get("kind") or "")
+            shot_id = str(metadata.get("shot_id") or "")
+            if shot_id and kind in {"production_shot_clip", "production_dialogue_audio"}:
+                assets[(kind, shot_id)] = item
+    return assets
+
+
+def _save_permanent_shot_clip(
+    job: dict[str, Any],
+    shot: dict[str, Any],
+    local_path: Path,
+    assets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    shot_id = str(shot["shot_id"])
+    key = ("production_shot_clip", shot_id)
+    if key in assets:
+        return
+    assets[key] = user_storage.save_generated_media(
+        job["owner_uid"], job["project_id"], local_path,
+        filename=f"{shot_id}.mp4",
+        content_type="video/mp4",
+        media_type="video",
+        title=f"Scene {shot['scene_index']} · Shot {shot['shot_index']} · {job['engine']} cinema",
+        metadata={
+            "kind": "production_shot_clip",
+            "job_id": job["job_id"],
+            "engine": job["engine"],
+            "scene_id": shot["scene_id"],
+            "shot_id": shot_id,
+            "scene_index": int(shot["scene_index"]),
+            "shot_index": int(shot["shot_index"]),
+        },
+    )
+
+
+def _save_permanent_dialogue_audio(
+    job: dict[str, Any],
+    shot: dict[str, Any],
+    cue: dict[str, Any],
+    local_path: Path,
+    assets: dict[tuple[str, str], dict[str, Any]],
+) -> None:
+    shot_id = str(shot["shot_id"])
+    key = ("production_dialogue_audio", shot_id)
+    if key in assets:
+        return
+    speaker = str(cue.get("speaker") or shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+    language = str(cue.get("language") or shot.get("speech_language") or "unknown")
+    voice = str(cue.get("voice") or shot.get("speech_voice") or "")
+    script_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "")
+    assets[key] = user_storage.save_generated_media(
+        job["owner_uid"], job["project_id"], local_path,
+        filename=f"{shot_id}-{language}.wav",
+        content_type="audio/wav",
+        media_type="audio",
+        title=f"{speaker} · Scene {shot['scene_index']} · Shot {shot['shot_index']} dialogue",
+        metadata={
+            "kind": "production_dialogue_audio",
+            "job_id": job["job_id"],
+            "engine": job["engine"],
+            "scene_id": shot["scene_id"],
+            "shot_id": shot_id,
+            "scene_index": int(shot["scene_index"]),
+            "shot_index": int(shot["shot_index"]),
+            "speaker": speaker,
+            "language": language,
+            "voice": voice,
+            "timeline_start_seconds": float(cue.get("start_seconds", shot.get("timeline_start_seconds", 0))),
+            "duration_seconds": float(cue.get("duration_seconds", 0)),
+        },
+        script_text=script_text,
+    )
+
+
+def _persist_recoverable_source_assets(
+    job: dict[str, Any],
+    shots: list[dict[str, Any]],
+    assets: dict[tuple[str, str], dict[str, Any]],
+    work: Path,
+) -> None:
+    """Backfill Library copies before any temporary checkpoint can be deleted."""
+    for shot in shots:
+        shot_id = str(shot["shot_id"])
+        clip_key = ("production_shot_clip", shot_id)
+        if clip_key not in assets:
+            clip_path = work / f"recover-{shot_id}.mp4"
+            download_gcs_uri(shot["output_uri"], clip_path)
+            _save_permanent_shot_clip(job, shot, clip_path, assets)
+            clip_path.unlink(missing_ok=True)
+        cue = shot.get("dialogue_audio_cue") or {}
+        audio_key = ("production_dialogue_audio", shot_id)
+        if cue.get("gs_uri") and audio_key not in assets:
+            audio_path = work / f"recover-{shot_id}.wav"
+            download_gcs_uri(cue["gs_uri"], audio_path)
+            _save_permanent_dialogue_audio(job, shot, cue, audio_path, assets)
+            audio_path.unlink(missing_ok=True)
+
+
 def assemble_production(job_id: str) -> dict[str, Any]:
     job = project_database.get_job(job_id)
     if not job or job.get("job_type") != "movie_production":
@@ -128,6 +223,10 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         None,
     )
     if existing_output:
+        recovery_shots = project_database.list_all_shots(job_id)
+        asset_index = _production_asset_index(job)
+        with tempfile.TemporaryDirectory(prefix=f"studiovoice-asset-recovery-{job_id[:8]}-") as recovery_dir:
+            _persist_recoverable_source_assets(job, recovery_shots, asset_index, Path(recovery_dir))
         completed = finish_production(job_id, existing_output)
         for blob in _bucket().list_blobs(prefix=f"studiovoice-tmp/productions/{job_id}/"):
             try:
@@ -146,6 +245,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
     batch_size = int(os.environ.get("STUDIOVOICE_ASSEMBLY_BATCH_SHOTS", "8"))
     bucket = _bucket()
     temporary_prefix = f"studiovoice-tmp/productions/{job_id}/"
+    asset_index = _production_asset_index(job)
 
     with tempfile.TemporaryDirectory(prefix=f"studiovoice-assembly-{job_id[:8]}-") as temp:
         work = Path(temp)
@@ -158,6 +258,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             for clip_index, shot in enumerate(group):
                 local = work / f"clip-{group_index + clip_index:06d}.mp4"
                 download_gcs_uri(shot["output_uri"], local)
+                _save_permanent_shot_clip(job, shot, local, asset_index)
                 local_clips.append(local)
             batch = work / f"batch-{len(batch_files):05d}.mp4"
             _concat_group(local_clips, batch)
@@ -172,8 +273,21 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         # rather than three, on the conventional worker's 24 GB disk.
         for batch_path in batch_files:
             batch_path.unlink(missing_ok=True)
-        subtitles = work / "dialogue.srt"
-        _write_srt(ordered, subtitles)
+        subtitle_tracks: list[dict[str, str]] = []
+        requested_subtitle_languages = job.get("subtitle_languages") or list(DEFAULT_SUBTITLE_LANGUAGES)
+        subtitle_api_key = (
+            project_database.get_subtitle_translation_api_key(str(job["owner_uid"]))
+            if project_database.enabled() else None
+        )
+        for language_code in requested_subtitle_languages:
+            language = subtitle_language(str(language_code))
+            subtitle_path = work / f"subtitles-{language_code}.srt"
+            subtitle_path.write_text(
+                build_srt_content(ordered, str(language_code), api_key=subtitle_api_key),
+                encoding="utf-8",
+            )
+            if subtitle_path.stat().st_size:
+                subtitle_tracks.append({"path": str(subtitle_path), **language})
 
         total_movie_seconds = sum(float(shot.get("duration_seconds", shot_duration)) for shot in ordered)
         spatial_cues: list[dict[str, Any]] = []
@@ -202,6 +316,26 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 "source_path": str(cue_path),
             })
 
+        # AI Cinema speech WAVs are durable per-shot checkpoints. They are mixed
+        # onto the movie timeline during final assembly and survive shot retries.
+        dialogue_cues = [
+            (shot_index, shot.get("dialogue_audio_cue"))
+            for shot_index, shot in enumerate(ordered)
+            if (shot.get("dialogue_audio_cue") or {}).get("gs_uri")
+        ]
+        for cue_index, (shot_index, cue) in enumerate(dialogue_cues):
+            cue_path = work / f"dialogue-cue-{cue_index:05d}.wav"
+            download_gcs_uri(cue["gs_uri"], cue_path)
+            shot = ordered[shot_index]
+            _save_permanent_dialogue_audio(job, shot, cue, cue_path, asset_index)
+            spatial_cues.append({
+                **cue,
+                "source_path": str(cue_path),
+                "from_azimuth": float(cue.get("from_azimuth", 0)),
+                "to_azimuth": float(cue.get("to_azimuth", 0)),
+                "mode": cue.get("mode", "point"),
+            })
+
         surround_master = work / "movie-audio-5.1.wav"
         stereo_master = work / "movie-audio-stereo.wav"
         mix_summary = render_spatial_audio_mix(
@@ -216,15 +350,14 @@ def assemble_production(job_id: str) -> dict[str, Any]:
         # Both switchable audio programmes are always present, even when the
         # project has no dialogue/music/SFX selected (in that case they are silent).
         final_path = work / f"studiovoice-{job_id}.mp4"
-        has_subtitles = subtitles.stat().st_size > 0
         command = [
             "ffmpeg", "-y",
             "-i", str(silent_movie),
             "-i", str(surround_master),
             "-i", str(stereo_master),
         ]
-        if has_subtitles:
-            command.extend(["-i", str(subtitles)])
+        for track in subtitle_tracks:
+            command.extend(["-i", track["path"]])
         command.extend([
             "-map", "0:v:0",
             "-map", "1:a:0",
@@ -245,8 +378,16 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             "-metadata:s:a:1", "title=AC-3 Stereo 2.0 · 224 kbps",
             "-disposition:a:1", "0",
         ])
-        if has_subtitles:
-            command.extend(["-map", "3:s:0", "-c:s", "mov_text"])
+        for subtitle_index, track in enumerate(subtitle_tracks):
+            command.extend(["-map", f"{3 + subtitle_index}:s:0"])
+        if subtitle_tracks:
+            command.extend(["-c:s", "mov_text"])
+            for subtitle_index, track in enumerate(subtitle_tracks):
+                command.extend([
+                    f"-metadata:s:s:{subtitle_index}", f"language={track['track_language']}",
+                    f"-metadata:s:s:{subtitle_index}", f"title={track['label']}",
+                    f"-disposition:s:{subtitle_index}", "default" if subtitle_index == 0 else "0",
+                ])
         command.extend([
             "-t", f"{total_movie_seconds:.3f}",
             "-movflags", "+faststart",
@@ -278,6 +419,19 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             if actual_bitrate and abs(actual_bitrate - bitrate) > 1000:
                 raise RuntimeError(f"Final MP4 audio track {index + 1} has an unexpected bitrate.")
 
+        subtitle_probe = json.loads(_run([
+            "ffprobe", "-v", "error", "-select_streams", "s",
+            "-show_entries", "stream=codec_name:stream_tags=language,title",
+            "-of", "json", str(final_path),
+        ]))
+        subtitle_streams = subtitle_probe.get("streams", [])
+        if len(subtitle_streams) != len(subtitle_tracks):
+            raise RuntimeError(
+                f"Final MP4 must contain {len(subtitle_tracks)} subtitle tracks; found {len(subtitle_streams)}."
+            )
+        if any(stream.get("codec_name") != "mov_text" for stream in subtitle_streams):
+            raise RuntimeError("Final MP4 contains an unexpected subtitle codec.")
+
         file_size = final_path.stat().st_size
         if file_size <= 0 or file_size > max_output:
             raise RuntimeError(
@@ -306,7 +460,14 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                     {"title": "AC-3 Stereo 2.0", "codec": "ac3", "channels": 2, "bitrate_bps": 224000, "sample_rate": 48000},
                 ],
                 "spatial_audio_cues": int(mix_summary["audio_cues"]),
+                "generated_dialogue_cues": len(dialogue_cues),
+                "saved_shot_clips": sum(1 for kind, _ in asset_index if kind == "production_shot_clip"),
+                "saved_dialogue_audio_files": sum(1 for kind, _ in asset_index if kind == "production_dialogue_audio"),
                 "spatial_audio_layout": "5.1 + stereo",
+                "subtitle_tracks": [
+                    {"language": track["code"], "label": track["label"], "codec": "mov_text"}
+                    for track in subtitle_tracks
+                ],
             },
         )
 
@@ -314,8 +475,9 @@ def assemble_production(job_id: str) -> dict[str, Any]:
     # If this update fails, all intermediate shots remain available for a retry.
     completed = finish_production(job_id, media)
 
-    # Temporary shot clips are not library assets. Remove them only after the
-    # completed job and final media record are durable. Lifecycle expiry is fallback.
+    # Temporary shot and dialogue checkpoints are removed only after the final
+    # movie AND their permanent per-shot Library copies are durable. Library assets
+    # are user-owned and are never removed by this worker cleanup.
     for blob in bucket.list_blobs(prefix=temporary_prefix):
         try:
             blob.delete()

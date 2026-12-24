@@ -118,12 +118,33 @@
         </div>
         <p class="helper">StudioVoice saves a scene/shot storyboard first, then renders each shot as a separate durable job. You can close this page or sign out; the GCP worker continues processing. Sign in from another device to see the same job and download the finished MP4.</p>
         <div class="production-controls">
-          <label>Production engine
-            <select id="productionEngine">
-              <option value="conventional">Conventional Cinema · No generative AI</option>
-              <option value="ai">AI Cinema · Wan 2.2 + generated visuals</option>
-            </select>
-          </label>
+          <fieldset class="engine-picker">
+            <legend>Choose how you want to create this movie</legend>
+            <div class="engine-choice-grid">
+              <label class="engine-choice-card">
+                <input type="radio" name="productionEngineChoice" value="conventional" checked>
+                <span class="engine-choice-icon" aria-hidden="true">🎬</span>
+                <span class="engine-choice-copy">
+                  <strong>Conventional Cinema</strong>
+                  <small>Asset-based 2D/2.5D shots or Blender Cycles 3D rendering, with editable scene assets and controlled composition.</small>
+                  <span class="engine-choice-tag">Deterministic rendering</span>
+                </span>
+              </label>
+              <label class="engine-choice-card">
+                <input type="radio" name="productionEngineChoice" value="ai">
+                <span class="engine-choice-icon" aria-hidden="true">✨</span>
+                <span class="engine-choice-copy">
+                  <strong>AI Cinema Engine</strong>
+                  <small>Wan 2.2 generates cinematic shots from screenplay context and approved character references. English/Telugu dialogue is synthesized and mixed per shot.</small>
+                  <span class="engine-choice-tag">Generative video · GPU required</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+          <select id="productionEngine" class="engine-compat-select" aria-hidden="true" tabindex="-1">
+            <option value="conventional" selected>Conventional Cinema</option>
+            <option value="ai">AI Cinema</option>
+          </select>
           <label>Visual style
             <select id="productionVisualStyle">
               <option value="realistic">Realistic human characters</option>
@@ -144,7 +165,7 @@
               <option value="portrait">Portrait · 9:16</option>
             </select>
           </label>
-          <label>Dialogue / soundtrack audio
+          <label>Optional music / soundtrack
             <select id="productionAudioSelect"><option value="">No soundtrack selected</option></select>
           </label>
           <label>Character reference
@@ -157,6 +178,58 @@
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
           </label>
         </div>
+        <section class="subtitle-language-panel" aria-labelledby="subtitleLanguagesHeading">
+          <div class="spatial-audio-heading">
+            <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Choose subtitle languages</h3></div>
+            <span class="count">Embedded MP4 tracks</span>
+          </div>
+          <p class="helper">English and Telugu are selected by default. You can add any of India's 22 scheduled languages. Each selected language is embedded as a separate switchable subtitle track in the final movie. Additional languages use translation credits.</p>
+          <div class="subtitle-language-actions">
+            <button id="selectAllSubtitleLanguages" class="ghost" type="button">Select all languages</button>
+            <button id="defaultSubtitleLanguages" class="ghost" type="button">English + Telugu only</button>
+          </div>
+          <div id="subtitleLanguageOptions" class="subtitle-language-grid">
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="en-IN" checked><span>English</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="as-IN"><span>Assamese</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="bn-IN"><span>Bengali</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="brx-IN"><span>Bodo</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="doi-IN"><span>Dogri</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="gu-IN"><span>Gujarati</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="hi-IN"><span>Hindi</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="kn-IN"><span>Kannada</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ks-IN"><span>Kashmiri</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="kok-IN"><span>Konkani</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="mai-IN"><span>Maithili</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ml-IN"><span>Malayalam</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="mni-IN"><span>Manipuri (Meiteilon)</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="mr-IN"><span>Marathi</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ne-IN"><span>Nepali</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="od-IN"><span>Odia</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="pa-IN"><span>Punjabi</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="sa-IN"><span>Sanskrit</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="sat-IN"><span>Santali</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="sd-IN"><span>Sindhi</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ta-IN"><span>Tamil</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="te-IN" checked><span>Telugu</span></label>
+              <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ur-IN"><span>Urdu</span></label>
+          </div>
+          <div class="subtitle-key-settings">
+            <div class="spatial-audio-heading">
+              <div><span class="kicker">TRANSLATION CREDENTIAL</span><h3>Sarvam Translate API key</h3></div>
+              <span class="count">Account setting</span>
+            </div>
+            <p class="helper">Enter your own Sarvam API key to translate subtitle tracks. The key is saved to your signed-in StudioVoice account and is never sent back to the browser after saving.</p>
+            <form id="subtitleTranslationKeyForm" class="subtitle-key-form">
+              <label class="field-label" for="sarvamTranslationApiKey">API key</label>
+              <div class="subtitle-key-controls">
+                <input id="sarvamTranslationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Sarvam API key" maxlength="512">
+                <button id="saveSubtitleTranslationKeyBtn" class="secondary" type="submit">Save API key</button>
+                <button id="removeSubtitleTranslationKeyBtn" class="ghost" type="button" disabled>Remove</button>
+              </div>
+            </form>
+            <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
+          </div>
+        </section>
         <section id="conventional3DPanel" class="spatial-audio-panel" hidden aria-labelledby="conventional3DHeading">
           <div class="spatial-audio-heading">
             <div><span class="kicker">BLENDER · 3D CHARACTER STAGE</span><h3 id="conventional3DHeading">3D characters, rigs and performances</h3></div>
@@ -238,6 +311,11 @@
           <audio id="voicePreviewPlayer" controls></audio>
         </div>
         <div id="renderStatus" class="render-status" aria-live="polite"></div>
+        <div class="production-history">
+          <div class="panel-head"><div><span class="kicker">DURABLE AUDIO JOBS</span><h3>Audio render tasks</h3></div><button id="refreshAudioJobsBtn" class="ghost" type="button">Refresh</button></div>
+          <p class="helper">Accepted WAV jobs continue on the server if you close this page, switch tabs or use another app. Only the explicit Cancel button stops a task.</p>
+          <div id="audioRenderJobs" class="production-history-list"><div class="empty">No audio render tasks yet.</div></div>
+        </div>
         <div id="audioResult" class="audio-result" hidden><audio id="audioPlayer" controls></audio><a id="downloadLink" class="download" href="#">Open in Audio Library ↓</a></div>
       </section>
       <section class="panel lexicon-panel">

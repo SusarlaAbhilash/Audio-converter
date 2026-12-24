@@ -9,10 +9,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
 import uuid
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -23,9 +25,17 @@ from huggingface_hub import snapshot_download
 
 from backend.app.media_jobs import update_media_job
 from backend.app.user_storage import save_generated_media
+from backend.app.speech.maya_http import LocalTTSHTTP
 from backend.app import project_database
 from backend.app.production_service import advance_production, complete_shot, fail_production, recover_stale_productions
-from workers.production_runtime import assemble_production, save_intermediate_clip
+from workers.gpu.ai_cinema import (
+    build_ai_shot_prompt,
+    resolve_voice_assignment,
+    select_character_reference,
+    stable_shot_seed,
+    validate_wan_hardware,
+)
+from workers.production_runtime import assemble_production, save_intermediate_audio, save_intermediate_clip
 
 LOG = logging.getLogger("studiovoice.video_worker")
 MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B"
@@ -33,7 +43,7 @@ PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ["GCP_PROJECT_I
 BUCKET_NAME = os.environ["STUDIOVOICE_GCS_BUCKET"]
 SUBSCRIPTION_NAME = os.environ.get("STUDIOVOICE_VIDEO_SUBSCRIPTION", "studiovoice-video-worker")
 WAN_REPO_DIR = Path(os.environ.get("WAN_REPO_DIR", "/opt/Wan2.2"))
-WAN_MODEL_DIR = Path(os.environ.get("WAN_MODEL_DIR", "/models/Wan2.2-TI2V-5B"))
+WAN_MODEL_DIR = Path(os.environ.get("WAN_MODEL_DIR", "/work/models/Wan2.2-TI2V-5B"))
 
 
 def utc_now() -> str:
@@ -81,8 +91,11 @@ def cinematic_prompt(prompt: str, visual_style: str) -> str:
 
 class WanVideoWorker:
     def __init__(self) -> None:
-        if not torch.cuda.is_available():
-            raise RuntimeError("Wan video generation requires a CUDA-enabled GCP GPU VM.")
+        minimum_vram = float(os.environ.get("STUDIOVOICE_WAN_MIN_VRAM_GB", "24"))
+        total_memory = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
+        self.gpu_memory_gb = validate_wan_hardware(
+            torch.cuda.is_available(), total_memory, minimum_vram_gb=minimum_vram
+        )
         self.storage = storage.Client(project=PROJECT_ID)
         self.bucket = self.storage.bucket(BUCKET_NAME)
         self.subscriber = pubsub_v1.SubscriberClient()
@@ -130,18 +143,30 @@ class WanVideoWorker:
         if not generate.is_file():
             raise FileNotFoundError(f"Wan2.2 source was not found at {generate}.")
         WAN_MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        has_weights = any(WAN_MODEL_DIR.rglob("*.safetensors"))
-        if not has_weights:
-            LOG.info("Downloading %s to persistent model directory %s", MODEL_ID, WAN_MODEL_DIR)
+        ready_marker = WAN_MODEL_DIR / ".studiovoice-model-ready"
+        if not ready_marker.is_file() or not any(WAN_MODEL_DIR.rglob("*.safetensors")):
+            disk = shutil.disk_usage(WAN_MODEL_DIR)
+            free_gb = disk.free / 1_000_000_000
+            minimum_disk_gb = float(os.environ.get("STUDIOVOICE_WAN_MIN_MODEL_DISK_GB", "42"))
+            if free_gb < minimum_disk_gb:
+                raise RuntimeError(
+                    f"Wan 2.2 needs about 34.2 GB of model files plus download/cache headroom; "
+                    f"only {free_gb:.1f} GB is free at {WAN_MODEL_DIR}. Mount a persistent model disk "
+                    f"with at least {minimum_disk_gb:.0f} GB free before starting the AI worker."
+                )
+            LOG.info("Verifying/downloading %s into persistent model directory %s", MODEL_ID, WAN_MODEL_DIR)
             snapshot_download(
                 repo_id=MODEL_ID,
                 local_dir=str(WAN_MODEL_DIR),
                 token=os.environ.get("HF_TOKEN") or None,
             )
+            if not any(WAN_MODEL_DIR.rglob("*.safetensors")):
+                raise RuntimeError("Wan model download completed without any safetensors weights.")
+            ready_marker.write_text(MODEL_ID + "\n", encoding="utf-8")
         LOG.info(
-            "Wan worker ready: GPU=%s, VRAM=%.1f GiB, model=%s",
+            "Wan worker ready: GPU=%s, VRAM=%.2f GB, model=%s",
             torch.cuda.get_device_name(0),
-            torch.cuda.get_device_properties(0).total_memory / (1024 ** 3),
+            self.gpu_memory_gb,
             MODEL_ID,
         )
 
@@ -324,17 +349,54 @@ class WanVideoWorker:
             })
 
         visual_style = str(job.get("visual_style", "realistic"))
-        prompt = cinematic_prompt(str(shot.get("prompt", "")), visual_style)
+        prompt = build_ai_shot_prompt(job, scene, shot)
         duration = int(shot.get("duration_seconds", job.get("shot_duration_seconds", 8)))
         orientation = str(job.get("orientation", "landscape"))
         frames = frame_count(duration)
         size = video_size(orientation)
-        reference_uri = (job.get("character_refs") or {}).get(str(shot.get("speaker") or "").strip().upper()) or job.get("character_reference_uri") or job.get("background_uri")
-        seed = int.from_bytes(os.urandom(4), "big")
+        reference_uri = select_character_reference(job, shot)
+        seed = stable_shot_seed(job_id, scene_id, shot_id)
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-ai-shot-{job_id[:8]}-") as temp:
             temp_dir = Path(temp)
             output_path = temp_dir / f"{shot_id}.mp4"
+            dialogue_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
+            dialogue_cue = shot.get("dialogue_audio_cue")
+            if dialogue_text and not dialogue_cue:
+                if not os.environ.get("STUDIOVOICE_TTS_URL") or not os.environ.get("STUDIOVOICE_TTS_TOKEN"):
+                    raise RuntimeError(
+                        "AI Cinema dialogue requires STUDIOVOICE_TTS_URL and STUDIOVOICE_TTS_TOKEN "
+                        "for the authenticated private speech service. Configure the internal TTS "
+                        "service before running AI dialogue shots."
+                    )
+                speech_speaker = str(shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+                language, voice_id = resolve_voice_assignment(
+                    job.get("voice_assignments") or {}, speech_speaker, dialogue_text
+                )
+                tts_bytes = LocalTTSHTTP().synthesize(dialogue_text, language, voice_id)
+                audio_path = temp_dir / f"{shot_id}-dialogue.wav"
+                audio_path.write_bytes(tts_bytes)
+                with wave.open(str(audio_path), "rb") as wav_file:
+                    audio_duration = wav_file.getnframes() / float(wav_file.getframerate())
+                audio_record = save_intermediate_audio(job_id, scene_id, shot_id, audio_path)
+                dialogue_cue = {
+                    "gs_uri": audio_record["uri"],
+                    "start_seconds": float(shot.get("timeline_start_seconds", 0)) + 0.25,
+                    "duration_seconds": audio_duration,
+                    "from_azimuth": 0,
+                    "to_azimuth": 0,
+                    "gain_db": 0,
+                    "lfe_send": 0,
+                    "mode": "point",
+                    "speaker": speech_speaker,
+                    "language": language,
+                    "voice": voice_id,
+                }
+                project_database.update_shot(job_id, scene_id, shot_id, {
+                    "dialogue_audio_cue": dialogue_cue,
+                    "speech_language": language,
+                    "speech_voice": voice_id,
+                })
             command = [
                 "python", str(WAN_REPO_DIR / "generate.py"),
                 "--task", "ti2v-5B",
