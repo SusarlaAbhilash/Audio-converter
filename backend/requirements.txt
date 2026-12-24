@@ -8,6 +8,5 @@ python-docx>=1.1,<2.0
 python-multipart>=0.0.9,<1.0
 google-cloud-storage>=2.18,<4
 google-cloud-pubsub>=2.25,<3
-firebase-admin>=6.5,<8
 google-cloud-firestore>=2.19,<3
 Pillow>=10.4,<12
