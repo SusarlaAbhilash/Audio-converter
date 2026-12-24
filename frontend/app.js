@@ -734,7 +734,7 @@ async function uploadSceneArtwork(event) {
       encodeURIComponent(session.asset_id) + "/complete-upload", { method: "POST" });
     await loadProductionOptions();
     $("productionBackgroundSelect").value = session.asset_id;
-    status("sceneImageUploadStatus", "Scene artwork saved to this project and selected as the production background.");
+    status("sceneImageUploadStatus", "Original scene artwork saved unchanged. AI Cinema will derive a protected 16:9 source frame before generating expanded cinema coverage.");
     await loadCounters();
   } catch (error) {
     status("sceneImageUploadStatus", error.message, true);
@@ -1426,7 +1426,7 @@ function cinemaExportDimensions() {
   const resolution = $("productionResolution").value;
   const aspect = $("productionAspectRatio").value;
   const heights = { "720p": 720, "1080p": 1080, "2k_dci": 1080, "qhd": 1440, "4k_uhd": 2160, "4k_dci": 2160 };
-  const ratios = { "1.43": 1.43, "1.90": 1.90, "16:9": 16 / 9 };
+  const ratios = { "1.43": 1.43, "1.90": 1.90, "2.39": 2.39, "16:9": 16 / 9 };
   const height = heights[resolution] || 720;
   const ratio = ratios[aspect] || (16 / 9);
   let width;
@@ -1461,12 +1461,16 @@ function updateCinemaExportPreview() {
   summary.textContent = resolutionLabel + " · " + fps + " FPS · " + aspect + " · " + codec + " · " + audio;
   const engine = $("productionEngine").value;
   const visualStyle = $("productionVisualStyle").value;
-  if ((aspect === "1.43" || aspect === "1.90") && engine === "conventional" && visualStyle !== "3d") {
-    note.textContent = "Expanded IMAX framing requires AI Cinema outpainting or Conventional 3D camera coverage. Conventional 2D/2.5D plates are limited to 16:9.";
-  } else if (aspect === "1.43" || aspect === "1.90") {
-    note.textContent = aspect === "1.43"
-      ? "Paired output: preserve a 16:9 source frame, generate extra scene area above/below for the 1.43:1 master, and save a matching 16:9 movie."
-      : "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 1.90:1 master, and save a matching 16:9 movie.";
+  if (aspect !== "16:9" && engine === "conventional" && visualStyle !== "3d") {
+    note.textContent = "Expanded framing requires AI Cinema outpainting or Conventional 3D camera coverage. Conventional 2D/2.5D image plates are limited to 16:9.";
+  } else if (aspect !== "16:9") {
+    if (aspect === "1.43") {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area above and below for the 1.43:1 master, and save a matching 16:9 movie.";
+    } else if (aspect === "1.90") {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 1.90:1 master, and save a matching 16:9 movie.";
+    } else {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 2.39:1 CinemaScope master, and save a matching 16:9 movie.";
+    }
   } else {
     note.textContent = $("productionFitMode").value === "fit"
       ? "16:9 standard output. Fit preserves the complete source image."

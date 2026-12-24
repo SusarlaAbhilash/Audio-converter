@@ -172,6 +172,7 @@
           </label>
           <label class="upload-scene-art">Upload scene artwork
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
+            <small class="helper">The original upload is retained unchanged. For AI Cinema large-format scenes, StudioVoice derives a protected 16:9 source frame, then generates additional scene area above/below or at the sides.</small>
           </label>
         </div>
         <section class="spatial-audio-panel cinema-export-panel" aria-labelledby="cinemaExportHeading">
@@ -202,6 +203,7 @@
                 <option value="16:9" selected>16:9 · Standard widescreen</option>
                 <option value="1.90">1.90:1 · Digital IMAX-style</option>
                 <option value="1.43">1.43:1 · Large-format IMAX-style</option>
+                <option value="2.39">2.39:1 · CinemaScope widescreen</option>
               </select>
             </label>
             <label>Aspect handling
@@ -239,7 +241,7 @@
               <h4>Resolution and raster</h4>
               <p>720p, 1080p and QHD are common HD display tiers. DCI 2K and DCI 4K are cinema raster families. UHD 4K is 3840 × 2160; DCI 4K scope is 4096 × 2160. If you choose a different screen ratio, StudioVoice calculates a custom canvas at the selected vertical tier and labels it as a custom raster.</p>
               <h4>Screen format</h4>
-              <p>1.43:1 is a tall large-format composition and 1.90:1 is a wider large-format composition. When either is selected in AI Cinema, StudioVoice keeps a separate 16:9 source frame, generatively extends the missing picture area (top/bottom for 1.43, sides for 1.90), animates the expanded frame, and saves a matching 16:9 companion movie. Conventional 3D uses the same Blender scene with a different camera gate. Conventional 2D/2.5D image plates remain 16:9 because they cannot truthfully invent missing scene area. These are framing formats, not IMAX certification.</p>
+              <p>1.43:1 is a tall large-format composition, 1.90:1 is a digital large-format composition, and 2.39:1 is CinemaScope widescreen. For AI Cinema, StudioVoice derives a protected 16:9 source frame, outpaints additional scene area above/below for 1.43 or at the sides for 1.90/2.39, animates the expanded frame, and saves a matching 16:9 companion movie. Conventional 3D renders the same scene with a camera gate adjusted to reveal extra vertical or horizontal coverage. Conventional 2D/2.5D image plates remain 16:9 because they cannot truthfully invent missing scene area. These are framing formats, not IMAX certification.</p>
               <h4>Frame rate</h4>
               <p>24 FPS is the default cinematic cadence. 60 FPS is a smoother high-frame-rate delivery. Existing generated shots are 24 FPS, so StudioVoice uses motion-compensated interpolation to estimate intermediate frames. This can create motion artifacts and is not the same as native 60 FPS capture.</p>
               <h4>Sound</h4>
