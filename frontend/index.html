@@ -161,12 +161,6 @@
               <option value="10">10 seconds</option>
             </select>
           </label>
-          <label>Movie format
-            <select id="productionOrientation">
-              <option value="landscape">Landscape · 16:9</option>
-              <option value="portrait">Portrait · 9:16</option>
-            </select>
-          </label>
           <label>Optional music / soundtrack
             <select id="productionAudioSelect"><option value="">No soundtrack selected</option></select>
           </label>
@@ -180,6 +174,81 @@
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
           </label>
         </div>
+        <section class="spatial-audio-panel cinema-export-panel" aria-labelledby="cinemaExportHeading">
+          <div class="spatial-audio-heading">
+            <div><span class="kicker">CINEMA MASTERING</span><h3 id="cinemaExportHeading">Resolution, frame rate, screen and sound</h3></div>
+            <span class="count">Saved with this production</span>
+          </div>
+          <p class="helper">Choose one final master profile. StudioVoice renders only the selected output. The economical default remains 720p at 24 FPS.</p>
+          <div class="cinema-export-grid">
+            <label>Resolution
+              <select id="productionResolution">
+                <option value="720p" selected>720p HD · 1280 × 720 tier</option>
+                <option value="1080p">1080p Full HD · 1920 × 1080 tier</option>
+                <option value="2k_dci">2K DCI · 2048 × 1080 scope tier</option>
+                <option value="qhd">QHD · 2560 × 1440 tier</option>
+                <option value="4k_uhd">4K UHD · 3840 × 2160 tier</option>
+                <option value="4k_dci">4K DCI · 4096 × 2160 scope tier</option>
+              </select>
+            </label>
+            <label>Frame rate
+              <select id="productionFrameRate">
+                <option value="24" selected>24 FPS · Cinematic</option>
+                <option value="60">60 FPS · Smooth motion</option>
+              </select>
+            </label>
+            <label>Screen format
+              <select id="productionAspectRatio">
+                <option value="16:9" selected>16:9 · Standard widescreen</option>
+                <option value="1.90">1.90:1 · Digital IMAX-style</option>
+                <option value="1.43">1.43:1 · Large-format IMAX-style</option>
+              </select>
+            </label>
+            <label>Aspect handling
+              <select id="productionFitMode">
+                <option value="fit" selected>Fit · Preserve full image with bars</option>
+                <option value="fill">Fill / centre crop</option>
+              </select>
+            </label>
+            <label>Video codec
+              <select id="productionVideoCodec">
+                <option value="h264" selected>H.264 / AVC · Compatible MP4</option>
+                <option value="hevc">H.265 / HEVC · Smaller high-resolution file</option>
+              </select>
+            </label>
+            <label>Audio master
+              <select id="productionAudioProfile">
+                <option value="dual_ac3" selected>Dual AC-3 · 5.1 + Stereo tracks</option>
+                <option value="stereo_aac">AAC Stereo 2.0 · 320 kbps</option>
+                <option value="surround_ac3">AC-3 Surround 5.1 · 640 kbps</option>
+                <option value="wav_master">Stereo MP4 + separate 24-bit 5.1 WAV master</option>
+              </select>
+            </label>
+          </div>
+          <div class="cinema-export-preview">
+            <div class="cinema-export-preview-frame" id="cinemaExportPreviewFrame"><span>Final cinema frame</span></div>
+            <div class="cinema-export-preview-copy">
+              <strong id="cinemaExportDimensions">1280 × 720</strong>
+              <span id="cinemaExportSummary">720p HD · 24 FPS · 16:9 · H.264 · AC-3 5.1 + Stereo</span>
+              <small id="cinemaExportNote">Fit preserves the full picture; Fill crops the edges to fill the selected screen.</small>
+            </div>
+          </div>
+          <details class="cinema-format-guide">
+            <summary>Learn about cinema formats, frame rates and sound</summary>
+            <div class="cinema-guide-content">
+              <h4>Resolution and raster</h4>
+              <p>720p, 1080p and QHD are common HD display tiers. DCI 2K and DCI 4K are cinema raster families. UHD 4K is 3840 × 2160; DCI 4K scope is 4096 × 2160. If you choose a different screen ratio, StudioVoice calculates a custom canvas at the selected vertical tier and labels it as a custom raster.</p>
+              <h4>Screen format</h4>
+              <p>1.43:1 is a tall large-format composition, 1.90:1 is a wider large-format composition, and 16:9 is conventional widescreen. These ratios describe picture shape, not IMAX certification or camera provenance. Fit adds bars when needed; Fill crops the centre and may remove edge content. No mode stretches the picture.</p>
+              <h4>Frame rate</h4>
+              <p>24 FPS is the default cinematic cadence. 60 FPS is a smoother high-frame-rate delivery. Existing generated shots are 24 FPS, so StudioVoice uses motion-compensated interpolation to estimate intermediate frames. This can create motion artifacts and is not the same as native 60 FPS capture.</p>
+              <h4>Sound</h4>
+              <p>AC-3 5.1 has front left/right, centre, LFE and surround left/right channels. Stereo AAC has two channels. Dual AC-3 keeps both selectable tracks. The WAV option saves a separate 24-bit PCM, 48 kHz, six-channel WAV master and a stereo AAC MP4. A 5.1 mix is not Dolby Atmos or a certification claim.</p>
+              <h4>Encoding and source detail</h4>
+              <p>H.264 is broadly compatible; H.265 can reduce file size but is slower to encode and less widely supported. Upscaling a lower-resolution shot changes the output raster but does not recreate original detail. 4K output does not mean every source shot was natively generated in 4K.</p>
+            </div>
+          </details>
+        </section>
         <section class="subtitle-language-panel" aria-labelledby="subtitleLanguagesHeading">
           <div class="spatial-audio-heading">
             <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Choose subtitle languages</h3></div>

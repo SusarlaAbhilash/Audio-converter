@@ -74,6 +74,12 @@ class ProductionRequest(BaseModel):
     visual_style: str = Field(default="realistic", pattern=r"^(realistic|3d|2d)$")
     shot_duration: int = Field(default=8, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+    resolution: str = Field(default="720p", pattern=r"^(720p|1080p|2k_dci|qhd|4k_uhd|4k_dci)$")
+    frame_rate: int = Field(default=24, ge=24, le=60)
+    aspect_ratio: str = Field(default="16:9", pattern=r"^(1\.43|1\.90|16:9)$")
+    fit_mode: str = Field(default="fit", pattern=r"^(fit|fill)$")
+    video_codec: str = Field(default="h264", pattern=r"^(h264|hevc)$")
+    audio_profile: str = Field(default="dual_ac3", pattern=r"^(dual_ac3|stereo_aac|surround_ac3|wav_master)$")
     subtitle_languages: list[str] = Field(default_factory=lambda: ["en-IN", "te-IN"], min_length=1, max_length=23)
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     audio_cues: list[SpatialAudioCueRequest] = Field(default_factory=list, max_length=80)
@@ -380,6 +386,12 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             visual_style=request.visual_style,
             shot_duration=request.shot_duration,
             orientation=request.orientation,
+            resolution=request.resolution,
+            frame_rate=request.frame_rate,
+            aspect_ratio=request.aspect_ratio,
+            fit_mode=request.fit_mode,
+            video_codec=request.video_codec,
+            audio_profile=request.audio_profile,
             subtitle_languages=request.subtitle_languages,
             audio_asset_id=request.audio_asset_id,
             audio_cues=[cue.model_dump() for cue in request.audio_cues],

@@ -17,6 +17,7 @@ from .storyboard import StoryboardError, build_storyboard
 from .speech.language import infer_speech_language
 from .voices import get_voice
 from .subtitles import DEFAULT_SUBTITLE_LANGUAGES, normalize_subtitle_languages
+from .cinema_export import normalize_export_profile
 
 
 class ProductionError(RuntimeError):
@@ -63,6 +64,12 @@ def submit_production(
     visual_style: str,
     shot_duration: int = 8,
     orientation: str = "landscape",
+    resolution: str = "720p",
+    frame_rate: int = 24,
+    aspect_ratio: str = "16:9",
+    fit_mode: str = "fit",
+    video_codec: str = "h264",
+    audio_profile: str = "dual_ac3",
     subtitle_languages: list[str] | None = None,
     audio_asset_id: str | None = None,
     audio_cues: list[dict[str, Any]] | None = None,
@@ -81,6 +88,13 @@ def submit_production(
         raise ProductionError("Choose a 5, 8 or 10 second shot duration.")
     if orientation not in {"landscape", "portrait"}:
         raise ProductionError("Choose landscape or portrait output.")
+    try:
+        export_profile = normalize_export_profile(
+            resolution=resolution, frame_rate=frame_rate, aspect_ratio=aspect_ratio,
+            fit_mode=fit_mode, video_codec=video_codec, audio_profile=audio_profile,
+        )
+    except ValueError as exc:
+        raise ProductionError(str(exc)) from exc
     try:
         selected_subtitle_languages = normalize_subtitle_languages(
             subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES
@@ -224,6 +238,15 @@ def submit_production(
         "remaining_seconds": int(estimated_total),
         "shot_duration_seconds": shot_duration,
         "orientation": orientation,
+        "export_profile": export_profile,
+        "resolution": export_profile["resolution"],
+        "width": export_profile["width"],
+        "height": export_profile["height"],
+        "fps": export_profile["frame_rate"],
+        "aspect_ratio": export_profile["aspect_ratio"],
+        "fit_mode": export_profile["fit_mode"],
+        "video_codec": export_profile["video_codec"],
+        "audio_profile": export_profile["audio_profile"],
         "subtitle_languages": selected_subtitle_languages,
         "subtitle_translation_model": "sarvam-translate:v1",
         "audio_asset_id": audio_asset_id,
@@ -232,10 +255,9 @@ def submit_production(
         "main_audio_azimuth": float(main_audio_azimuth),
         "audio_export": {
             "container": "mp4",
-            "tracks": [
-                {"codec": "ac3", "channels": 6, "channel_layout": "5.1", "bitrate": 640000, "sample_rate": 48000},
-                {"codec": "ac3", "channels": 2, "channel_layout": "stereo", "bitrate": 224000, "sample_rate": 48000},
-            ],
+            "profile": export_profile["audio_profile"],
+            "tracks": export_profile["audio_tracks"],
+            "separate_master": export_profile["audio_master"],
         },
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,

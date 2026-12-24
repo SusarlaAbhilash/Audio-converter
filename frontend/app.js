@@ -1218,6 +1218,15 @@ function productionCard(job) {
     " · Estimated remaining " + (job.status === "completed" ? "0 sec" : formatDuration(job.remaining_seconds));
 
   card.append(top, progress, percent, stage, meta);
+  const profile = job.export_profile || {};
+  if (profile.width && profile.height) {
+    const exportMeta = document.createElement("div");
+    exportMeta.className = "production-export-meta";
+    exportMeta.textContent = String(profile.width) + " × " + String(profile.height) + " · " +
+      String(profile.frame_rate || 24) + " FPS · " + String(profile.aspect_ratio || "16:9") + " · " +
+      String(profile.video_codec || "h264").toUpperCase() + " · " + String(profile.audio_profile || "dual_ac3").replaceAll("_", " ");
+    card.append(exportMeta);
+  }
   if (job.error) {
     const error = document.createElement("p");
     error.className = "error-text";
@@ -1412,6 +1421,41 @@ async function removeSubtitleTranslationKey() {
   }
 }
 
+
+function cinemaExportDimensions() {
+  const resolution = $("productionResolution").value;
+  const aspect = $("productionAspectRatio").value;
+  const heights = { "720p": 720, "1080p": 1080, "2k_dci": 1080, "qhd": 1440, "4k_uhd": 2160, "4k_dci": 2160 };
+  const ratios = { "1.43": 1.43, "1.90": 1.90, "16:9": 16 / 9 };
+  const height = heights[resolution] || 720;
+  let width;
+  if (resolution === "2k_dci" && aspect === "1.90") width = 2048;
+  else if (resolution === "4k_dci" && aspect === "1.90") width = 4096;
+  else width = Math.max(2, Math.round((height * (ratios[aspect] || (16 / 9))) / 2) * 2);
+  return { width: width, height: height };
+}
+
+function updateCinemaExportPreview() {
+  const size = cinemaExportDimensions();
+  const frame = $("cinemaExportPreviewFrame");
+  const dimensions = $("cinemaExportDimensions");
+  const summary = $("cinemaExportSummary");
+  const note = $("cinemaExportNote");
+  if (!frame || !dimensions || !summary || !note) return;
+  frame.style.aspectRatio = String(size.width) + " / " + String(size.height);
+  dimensions.textContent = String(size.width) + " × " + String(size.height);
+  const resolution = $("productionResolution");
+  const resolutionLabel = resolution.options[resolution.selectedIndex].text.split(" · ")[0];
+  const fps = $("productionFrameRate").value;
+  const aspect = $("productionAspectRatio").value;
+  const codec = $("productionVideoCodec").value.toUpperCase();
+  const audio = $("productionAudioProfile").selectedOptions[0].text;
+  summary.textContent = resolutionLabel + " · " + fps + " FPS · " + aspect + " · " + codec + " · " + audio;
+  note.textContent = $("productionFitMode").value === "fit"
+    ? "Fit preserves the complete shot and adds black bars where required."
+    : "Fill crops the centre of the source shot to fill the selected screen; edge content may be lost.";
+}
+
 function selectedSubtitleLanguages() {
   return [...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]:checked')].map((input) => input.value);
 }
@@ -1437,7 +1481,13 @@ async function startProduction() {
         engine: $("productionEngine").value,
         visual_style: $("productionVisualStyle").value,
         shot_duration: Number($("productionShotDuration").value),
-        orientation: $("productionOrientation").value,
+        orientation: "landscape",
+        resolution: $("productionResolution").value,
+        frame_rate: Number($("productionFrameRate").value),
+        aspect_ratio: $("productionAspectRatio").value,
+        fit_mode: $("productionFitMode").value,
+        video_codec: $("productionVideoCodec").value,
+        audio_profile: $("productionAudioProfile").value,
         subtitle_languages: subtitleLanguages,
         audio_asset_id: $("productionAudioSelect").value || null,
         main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
@@ -1503,5 +1553,9 @@ $("productionVisualStyle").addEventListener("change", () => {
   updateProductionEngineNote();
 });
 
+["productionResolution", "productionFrameRate", "productionAspectRatio", "productionFitMode", "productionVideoCodec", "productionAudioProfile"].forEach((id) => {
+  $(id).addEventListener("change", updateCinemaExportPreview);
+});
+updateCinemaExportPreview();
 updateConventional3DPanel();
 updateProductionEngineNote();
