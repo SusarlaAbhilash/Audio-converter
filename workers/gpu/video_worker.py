@@ -309,6 +309,25 @@ class WanVideoWorker:
         })
 
 
+    def _finalize_cancelled_production_shot(
+        self, job_id: str, scene_id: str, shot_id: str
+    ) -> bool:
+        latest = project_database.get_job(job_id)
+        if not latest or not latest.get("cancel_requested"):
+            return False
+        result = project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=self.worker_id,
+            stage_detail=(
+                "AI Cinema production cancelled at a safe shot boundary. "
+                "Completed checkpoints are preserved; the worker will process the next queued production."
+            ),
+        )
+        LOG.info("AI Cinema cancellation finalized for %s (status=%s)", job_id, result.get("status"))
+        return result.get("status") in {"cancelled", "completed", "failed", "superseded"}
+
     def process_production_shot(self, event: dict[str, Any]) -> None:
         job_id = str(event.get("job_id", ""))
         scene_id = str(event.get("scene_id", ""))
@@ -319,7 +338,15 @@ class WanVideoWorker:
         if job.get("status") in {"completed", "failed", "cancelled"}:
             return
         if job.get("cancel_requested"):
-            advance_production(job_id)
+            project_database.finalize_production_cancellation(
+                job_id,
+                scene_id=scene_id,
+                shot_id=shot_id,
+                stage_detail=(
+                    "AI Cinema production cancelled before this queued shot started. "
+                    "The worker will continue with the next queued production."
+                ),
+            )
             return
         scene = next((item for item in project_database.list_scenes(job_id) if item["scene_id"] == scene_id), None)
         shots = project_database.list_shots(job_id, scene_id)
@@ -331,6 +358,9 @@ class WanVideoWorker:
             return
         claim = project_database.claim_shot(job_id, scene_id, shot_id, self.worker_id)
         if claim == "busy":
+            return
+        if claim == "cancelled":
+            project_database.finalize_production_cancellation(job_id)
             return
         if claim == "completed":
             advance_production(job_id)
@@ -474,6 +504,8 @@ class WanVideoWorker:
                 "frame_count": frames,
             })
             LOG.info("Wan shot %s / %s: %ss at %s", job_id, shot_id, duration, size)
+            if self._finalize_cancelled_production_shot(job_id, scene_id, shot_id):
+                return
             with self._lock:
                 result = subprocess.run(
                     command,
@@ -488,6 +520,10 @@ class WanVideoWorker:
                 raise RuntimeError(f"Wan inference failed (exit {result.returncode}): {tail}")
             if not output_path.is_file() or output_path.stat().st_size < 1024:
                 raise RuntimeError("Wan completed without producing a valid scene clip.")
+            # The current Wan shot finishes before cancellation is committed.
+            # Do not upload a clip if the owner cancelled during inference.
+            if self._finalize_cancelled_production_shot(job_id, scene_id, shot_id):
+                return
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output_path)
 
         complete_shot(
