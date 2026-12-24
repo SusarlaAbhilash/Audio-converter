@@ -169,6 +169,14 @@ async function onAuthReady(event) {
   await loadSubtitleTranslationSettings();
 }
 
+$("togglePasswordVisibility").addEventListener("click", () => {
+  const password = $("authPassword");
+  const show = password.type === "password";
+  password.type = show ? "text" : "password";
+  $("togglePasswordVisibility").textContent = show ? "Hide" : "Show";
+  $("togglePasswordVisibility").setAttribute("aria-pressed", String(show));
+});
+
 $("emailAuthForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   status("authError", "");
