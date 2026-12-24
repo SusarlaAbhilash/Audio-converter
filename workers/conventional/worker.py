@@ -113,7 +113,15 @@ class ConventionalCinemaWorker:
         if job.get("status") in {"completed", "failed", "cancelled"}:
             return
         if job.get("cancel_requested"):
-            advance_production(job_id)
+            project_database.finalize_production_cancellation(
+                job_id,
+                scene_id=scene_id,
+                shot_id=shot_id,
+                stage_detail=(
+                    "Production cancelled before this queued shot started. "
+                    "The worker will continue with the next queued production."
+                ),
+            )
             return
         scenes = project_database.list_scenes(job_id)
         scene = next((item for item in scenes if item["scene_id"] == scene_id), None)
