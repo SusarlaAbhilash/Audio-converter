@@ -1208,7 +1208,9 @@ function productionCard(job) {
   percent.textContent = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
   const stage = document.createElement("p");
   stage.className = "production-stage";
-  stage.textContent = job.stage_detail || job.current_stage || "Waiting for a worker.";
+  stage.textContent = job.cancel_requested && !["cancelled", "completed", "failed"].includes(job.status)
+    ? "Cancellation requested. The current shot will finish safely; the next queued production will start automatically."
+    : job.stage_detail || job.current_stage || "Waiting for a worker.";
   const meta = document.createElement("div");
   meta.className = "production-job-meta";
   meta.textContent =
@@ -1246,8 +1248,11 @@ function productionCard(job) {
     const cancel = document.createElement("button");
     cancel.className = "danger-button";
     cancel.type = "button";
-    cancel.textContent = "Cancel at next shot boundary";
-    cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
+    cancel.textContent = job.cancel_requested ? "Stopping after current shot…" : "Cancel job";
+    cancel.disabled = Boolean(job.cancel_requested);
+    if (!job.cancel_requested) {
+      cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
+    }
     actions.append(cancel);
   }
   if (job.status === "completed" && job.output_asset_id) {
@@ -1533,11 +1538,17 @@ async function startProduction() {
 }
 
 async function cancelProduction(jobId, button) {
-  if (!window.confirm("Request cancellation? The current shot will finish safely, then the production will stop.")) return;
+  if (!window.confirm(
+    "Cancel this movie job? If a shot is currently rendering, it will finish at the next safe shot boundary. Remaining shots will be skipped, completed shots will be preserved, and the worker will continue with the next queued production automatically."
+  )) return;
   button.disabled = true;
+  button.textContent = "Requesting cancellation…";
   try {
-    await api("/api/productions/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
-    showToast("Cancellation requested. Completed shots will be preserved.");
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "cancelled"
+      ? "Production cancelled. The worker will continue with the next queued production."
+      : "Cancellation requested. The current shot will finish safely before the next queued production starts.");
   } catch (error) {
     showToast(error.message, true);
     button.disabled = false;
