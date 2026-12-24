@@ -386,6 +386,7 @@ def update_job(job_id: str, values: dict[str, Any], owner_uid: str | None = None
         "lease_owner", "lease_expires_at", "attempt_count",
         "cancel_requested_at", "cancel_requested_by_user", "cancelled_at",
         "pause_requested", "paused_at", "assembly_attempts", "subtitle_languages",
+        "alternate_output_asset_ids",
     }
     unknown = set(values) - allowed
     if unknown:
