@@ -1455,10 +1455,11 @@ function updateCinemaExportPreview() {
   const resolution = $("productionResolution");
   const resolutionLabel = resolution.options[resolution.selectedIndex].text.split(" · ")[0];
   const fps = $("productionFrameRate").value;
+  const fpsLabel = fps === "60" ? "60 FPS (interpolated)" : "24 FPS (native)";
   const aspect = $("productionAspectRatio").value;
   const codec = $("productionVideoCodec").value.toUpperCase();
   const audio = $("productionAudioProfile").selectedOptions[0].text;
-  summary.textContent = resolutionLabel + " · " + fps + " FPS · " + aspect + " · " + codec + " · " + audio;
+  summary.textContent = resolutionLabel + " · " + fpsLabel + " · " + aspect + " · " + codec + " · " + audio;
   const engine = $("productionEngine").value;
   const visualStyle = $("productionVisualStyle").value;
   if (aspect !== "16:9" && engine === "conventional" && visualStyle !== "3d") {

@@ -962,7 +962,7 @@ def main():
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = max(4, min(128, int(os.environ.get("STUDIOVOICE_3D_SAMPLES", "12"))))
-    scene.cycles.use_denoising = True
+    scene.cycles.use_denoising = bool(getattr(bpy.app.build_options, "openimagedenoise", False))
     scene.cycles.max_bounces = 4
     scene.cycles.diffuse_bounces = 2
     scene.cycles.glossy_bounces = 2
