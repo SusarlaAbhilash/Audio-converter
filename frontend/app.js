@@ -163,6 +163,7 @@ async function onAuthReady(event) {
   status("authError", "");
   await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
   await loadProductionHistory();
+  await loadSubtitleTranslationSettings();
 }
 
 $("googleSignInBtn").addEventListener("click", async () => {
@@ -1350,6 +1351,62 @@ async function watchProduction(jobId) {
   }
 }
 
+async function loadSubtitleTranslationSettings() {
+  const removeButton = $("removeSubtitleTranslationKeyBtn");
+  try {
+    const settings = await api("/api/settings/subtitle-translation");
+    if (removeButton) removeButton.disabled = !settings.configured;
+    status(
+      "subtitleTranslationKeyStatus",
+      settings.configured
+        ? "Sarvam Translate key is saved for this account. The key itself is hidden."
+        : "No Sarvam key saved yet. Add one to translate subtitle tracks into other languages."
+    );
+  } catch (error) {
+    if (removeButton) removeButton.disabled = true;
+    status("subtitleTranslationKeyStatus", error.message, true);
+  }
+}
+
+async function saveSubtitleTranslationKey(event) {
+  event.preventDefault();
+  const input = $("sarvamTranslationApiKey");
+  const button = $("saveSubtitleTranslationKeyBtn");
+  const apiKey = input.value.trim();
+  if (!apiKey) return status("subtitleTranslationKeyStatus", "Paste your Sarvam API key first.", true);
+  button.disabled = true;
+  status("subtitleTranslationKeyStatus", "Saving your key to private account settings…");
+  try {
+    await api("/api/settings/subtitle-translation", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey })
+    });
+    input.value = "";
+    await loadSubtitleTranslationSettings();
+    showToast("Sarvam Translate API key saved.");
+  } catch (error) {
+    status("subtitleTranslationKeyStatus", error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeSubtitleTranslationKey() {
+  const button = $("removeSubtitleTranslationKeyBtn");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/settings/subtitle-translation", { method: "DELETE" });
+    $("sarvamTranslationApiKey").value = "";
+    await loadSubtitleTranslationSettings();
+    showToast("Sarvam Translate API key removed.");
+  } catch (error) {
+    status("subtitleTranslationKeyStatus", error.message, true);
+    button.disabled = false;
+  }
+}
+
 function selectedSubtitleLanguages() {
   return [...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]:checked')].map((input) => input.value);
 }
@@ -1410,6 +1467,8 @@ async function cancelProduction(jobId, button) {
 }
 
 $("startProductionBtn").addEventListener("click", startProduction);
+$("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);
+$("removeSubtitleTranslationKeyBtn").addEventListener("click", removeSubtitleTranslationKey);
 $("selectAllSubtitleLanguages").addEventListener("click", () => {
   setSubtitleLanguages([...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]')].map((input) => input.value));
 });
