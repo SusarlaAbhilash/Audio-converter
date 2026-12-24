@@ -56,6 +56,43 @@ def project_ref(uid: str, project_id: str):
     return _user(uid).collection("projects").document(_id(project_id, "project ID"))
 
 
+def _subtitle_translation_secret_ref(uid: str):
+    """Private account-level credential; never place this document in project/job payloads."""
+    return _user(uid).collection("privateSettings").document("subtitleTranslation")
+
+
+def get_subtitle_translation_api_key(uid: str) -> str | None:
+    """Read the signed-in owner's Sarvam key for trusted backend/worker use only."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    snapshot = _subtitle_translation_secret_ref(uid).get()
+    if not snapshot.exists:
+        return None
+    value = str((snapshot.to_dict() or {}).get("api_key") or "").strip()
+    return value or None
+
+
+def set_subtitle_translation_api_key(uid: str, api_key: str) -> None:
+    """Store the owner's Sarvam key in a server-only Firestore subcollection."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    value = str(api_key or "").strip()
+    if len(value) < 8 or len(value) > 512:
+        raise DatabaseError("Sarvam API key must contain 8–512 characters.")
+    _subtitle_translation_secret_ref(uid).set({
+        "api_key": value,
+        "provider": "sarvam",
+        "updated_at": now(),
+    })
+
+
+def delete_subtitle_translation_api_key(uid: str) -> None:
+    """Remove the owner's stored Sarvam key."""
+    if not enabled():
+        raise DatabaseError("Private API-key storage requires the Firestore backend.")
+    _subtitle_translation_secret_ref(uid).delete()
+
+
 TEXT_CHUNK_CHARS = 180_000
 
 def _replace_text_chunks(collection, chunks: list[str]) -> None:
