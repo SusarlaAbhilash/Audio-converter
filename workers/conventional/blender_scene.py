@@ -833,7 +833,7 @@ def add_image_backdrop(image_path):
     return plate
 
 
-def add_camera_and_lighting(shot, width, height, frame_count):
+def add_camera_and_lighting(shot, width, height, frame_count, aspect_ratio="16:9"):
     shot_type = shot.get("shot_type", "action_coverage")
     if shot_type == "establishing":
         target = Vector((0, 1.8, 1.15))
@@ -858,6 +858,14 @@ def add_camera_and_lighting(shot, width, height, frame_count):
     camera = bpy.context.object
     camera.name = "Cinematic camera"
     camera.data.lens = focal
+    # Large-format 1.43 preserves the horizontal view and reveals more above/below.
+    # Digital 1.90 preserves the vertical view and reveals additional side coverage.
+    if aspect_ratio == "1.43":
+        camera.data.sensor_fit = "HORIZONTAL"
+    elif aspect_ratio == "1.90":
+        camera.data.sensor_fit = "VERTICAL"
+    else:
+        camera.data.sensor_fit = "AUTO"
     camera.data.dof.use_dof = shot_type == "dialogue_closeup"
     camera.data.dof.focus_object = focus
     camera.data.dof.aperture_fstop = 3.2
@@ -946,7 +954,7 @@ def main():
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.028, 0.038, 0.055, 1)
     world.node_tree.nodes["Background"].inputs[1].default_value = 0.32
     bpy.context.scene.world = world
-    add_camera_and_lighting(shot, width, height, frames)
+    add_camera_and_lighting(shot, width, height, frames, aspect_ratio=aspect_text)
 
     scene = bpy.context.scene
     # Conventional workers may be CPU-only GCE VMs. Cycles CPU avoids relying on

@@ -447,11 +447,6 @@ class WanVideoWorker:
                     "speech_language": language,
                     "speech_voice": voice_id,
                 })
-            project_database.update_shot(job_id, scene_id, shot_id, {
-                    "dialogue_audio_cue": dialogue_cue,
-                    "speech_language": language,
-                    "speech_voice": voice_id,
-                })
             command = [
                 "python", str(WAN_REPO_DIR / "generate.py"),
                 "--task", "ti2v-5B",
