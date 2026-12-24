@@ -155,7 +155,8 @@ async function onAuthReady(event) {
   const error = event.detail?.error || window.SVAuth?.error || "";
   if (!user) {
     authUser = null; $("authPanel").hidden = false; $("appShell").hidden = true;
-    $("signedInUser").hidden = true; $("statusText").textContent = error ? "Sign-in setup required" : "Not signed in";
+    $("signedInUser").hidden = true; if ($("rendererToolbar")) $("rendererToolbar").hidden = true;
+    $("statusText").textContent = error ? "Sign-in setup required" : "Not signed in";
     $("statusDot").classList.remove("ready");
     if (error) status("authError", error, true);
     return;
