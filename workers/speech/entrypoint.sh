@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-THREADS="\${STUDIOVOICE_TTS_THREADS:-4}"
+THREADS="${STUDIOVOICE_TTS_THREADS:-4}"
 python /app/tools/mithi_server.py \
   --model-dir /app/models/mithi-v1-edge \
   --host 0.0.0.0 \

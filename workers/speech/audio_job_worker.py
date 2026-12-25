@@ -87,18 +87,19 @@ class AudioRenderWorker:
         if claim != "claimed":
             return
         # Load the immutable screenplay only after this worker owns the lease.
-        job["script"] = project_database.get_job_script(job_id)
+        script_text = project_database.get_job_script(job_id)
 
         self._heartbeat_stop.clear()
         heartbeat = threading.Thread(target=self._heartbeat, args=(job_id,), daemon=True)
         heartbeat.start()
         try:
             job = project_database.get_job(job_id) or job
+            job["script"] = script_text
             if job.get("cancel_requested"):
                 self._mark_cancelled(job_id)
                 return
 
-            parsed = parse_screenplay(job["script"])
+            parsed = parse_screenplay(script_text)
 
             def progress(completed: int, total: int) -> None:
                 project_database.update_job(job_id, {
