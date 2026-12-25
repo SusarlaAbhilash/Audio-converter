@@ -1,7 +1,7 @@
 name: StudioVoice CI
 on:
   push:
-    branches: [main]
+    branches: [main, feature/code-driven-cinema-engine]
   pull_request:
     branches: [main]
 jobs:
