@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 import httpx
 
@@ -73,6 +74,67 @@ def normalize_direction(raw: Any) -> dict[str, Any]:
         "continuity_notes": _text(raw.get("continuity_notes"), 600),
     }
 
+def _post_gemini(
+    endpoint: str,
+    key: str,
+    body: dict[str, Any],
+    *,
+    timeout: httpx.Timeout,
+    context: str,
+) -> dict[str, Any]:
+    """Call Gemini generateContent with bounded retry on transient 503/429 errors."""
+    last_error = "AI Director could not reach the Gemini service."
+    for attempt in range(4):
+        try:
+            response = httpx.post(
+                endpoint,
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json=body,
+                timeout=timeout,
+            )
+        except httpx.TimeoutException as exc:
+            last_error = (
+                "AI Director timed out while planning a scene batch."
+                if context == "scene"
+                else "AI Director timed out while planning this shot."
+            )
+            if attempt < 3:
+                time.sleep(min(8.0, 2.0 ** attempt))
+                continue
+            raise CinemaDirectorError(last_error) from exc
+        except httpx.HTTPError as exc:
+            last_error = "AI Director could not reach the Gemini service."
+            if attempt < 3:
+                time.sleep(min(8.0, 2.0 ** attempt))
+                continue
+            raise CinemaDirectorError(last_error) from exc
+
+        if response.status_code < 400:
+            return response.json()
+
+        if response.status_code == 429:
+            last_error = (
+                "Gemini rate limit or quota reached while planning the scene."
+                if context == "scene"
+                else "Gemini rate limit or quota reached."
+            )
+        elif response.status_code in {401, 403}:
+            raise CinemaDirectorError("Gemini rejected the saved API key or its permissions.")
+        elif response.status_code == 404:
+            raise CinemaDirectorError("Configured Gemini model is unavailable. Check STUDIOVOICE_DIRECTOR_MODEL.")
+        else:
+            last_error = (
+                f"Gemini returned HTTP {response.status_code} while planning the scene."
+                if context == "scene"
+                else f"Gemini returned HTTP {response.status_code}."
+            )
+        if response.status_code in {429, 502, 503, 504} and attempt < 3:
+            time.sleep(min(8.0, 2.0 ** attempt))
+            continue
+        raise CinemaDirectorError(last_error)
+    raise CinemaDirectorError(last_error)
+
+
 def generate_shot_direction(api_key: str, *, scene: dict[str, Any], shot: dict[str, Any],
                              character_profiles: list[dict[str, Any]] | None = None,
                              previous_shot: dict[str, Any] | None = None,
@@ -127,24 +189,9 @@ def generate_shot_direction(api_key: str, *, scene: dict[str, Any], shot: dict[s
         "generationConfig": {"temperature": 0.35, "maxOutputTokens": 1800, "responseMimeType": "application/json"},
     }
     try:
-        response = httpx.post(endpoint, headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                              json=body, timeout=httpx.Timeout(55.0, connect=10.0))
-    except httpx.TimeoutException as exc:
-        raise CinemaDirectorError("AI Director timed out while planning this shot.") from exc
-    except httpx.HTTPError as exc:
-        raise CinemaDirectorError("AI Director could not reach the Gemini service.") from exc
-    if response.status_code >= 400:
-        if response.status_code == 429:
-            detail = "Gemini rate limit or quota reached."
-        elif response.status_code in {401, 403}:
-            detail = "Gemini rejected the saved API key or its permissions."
-        elif response.status_code == 404:
-            detail = "Configured Gemini model is unavailable. Check STUDIOVOICE_DIRECTOR_MODEL."
-        else:
-            detail = "Gemini returned HTTP " + str(response.status_code) + "."
-        raise CinemaDirectorError(detail)
-    try:
-        response_data = response.json()
+        response_data = _post_gemini(
+            endpoint, key, body, timeout=httpx.Timeout(55.0, connect=10.0), context="shot"
+        )
         candidates = response_data.get("candidates") or []
         parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
         model_text = "\n".join(str(part.get("text") or "") for part in parts if isinstance(part, dict)).strip()
@@ -224,28 +271,9 @@ def generate_scene_shot_directions(
             },
         }
         try:
-            response = httpx.post(
-                endpoint,
-                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                json=body,
-                timeout=httpx.Timeout(85.0, connect=10.0),
+            response_data = _post_gemini(
+                endpoint, key, body, timeout=httpx.Timeout(85.0, connect=10.0), context="scene"
             )
-        except httpx.TimeoutException as exc:
-            raise CinemaDirectorError("AI Director timed out while planning a scene batch.") from exc
-        except httpx.HTTPError as exc:
-            raise CinemaDirectorError("AI Director could not reach the Gemini service.") from exc
-        if response.status_code >= 400:
-            if response.status_code == 429:
-                detail = "Gemini rate limit or quota reached while planning the scene."
-            elif response.status_code in {401, 403}:
-                detail = "Gemini rejected the saved API key or its permissions."
-            elif response.status_code == 404:
-                detail = "Configured Gemini model is unavailable. Check STUDIOVOICE_DIRECTOR_MODEL."
-            else:
-                detail = "Gemini returned HTTP " + str(response.status_code) + " while planning the scene."
-            raise CinemaDirectorError(detail)
-        try:
-            response_data = response.json()
             candidates = response_data.get("candidates") or []
             parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
             model_text = "\n".join(

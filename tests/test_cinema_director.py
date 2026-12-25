@@ -157,3 +157,24 @@ def test_verify_director_connection_uses_production_structured_planner(monkeypat
     assert len(captured["shots"]) == 1
     assert captured["shots"][0]["shot_id"] == "connection-check"
     assert captured["character_profiles"] == []
+
+
+def test_generate_scene_shot_directions_retries_transient_503(monkeypatch):
+    from types import SimpleNamespace
+    attempts = {"count": 0}
+
+    def fake_post(_url, **_kwargs):
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            return SimpleNamespace(status_code=503, json=lambda: {})
+        return FakeResponse({"shots": [_model_direction("shot-1")]})
+
+    monkeypatch.setattr("backend.app.cinema_director.httpx.post", fake_post)
+    monkeypatch.setattr("backend.app.cinema_director.time.sleep", lambda _s: None)
+    result = generate_scene_shot_directions(
+        "test-gemini-api-key",
+        scene={"heading": "EXT. LIGHTHOUSE - NIGHT"},
+        shots=[{"shot_id": "shot-1", "shot_index": 1}],
+    )
+    assert attempts["count"] == 3
+    assert result["shot-1"]["schema_version"] == 1
