@@ -278,6 +278,8 @@ class ConventionalCinemaWorker:
                     aspect_ratio=str((job.get("export_profile") or {}).get("aspect_ratio") or ("9:16" if job.get("orientation") == "portrait" else "16:9")),
                     duration_seconds=duration,
                     destination=output,
+                    render_width=int((job.get("export_profile") or {}).get("width") or 1280),
+                    render_height=int((job.get("export_profile") or {}).get("height") or 720),
                     characters=profiles,
                     background_image=str(background_path) if background_path else None,
                 )

@@ -32,6 +32,8 @@ def build_scene_payload(
     characters: list[dict[str, Any]] | None = None,
     background_image: str | None = None,
     aspect_ratio: str = "16:9",
+    render_width: int | None = None,
+    render_height: int | None = None,
 ) -> dict[str, Any]:
     if visual_style != "3d":
         raise ValueError("The Blender renderer is only used for 3D Conventional Cinema.")
@@ -41,6 +43,17 @@ def build_scene_payload(
         raise ValueError("Unsupported Conventional Cinema aspect ratio.")
     if duration_seconds not in {5, 8, 10}:
         raise ValueError("Shot duration must be 5, 8 or 10 seconds.")
+    if (render_width is None) != (render_height is None):
+        raise ValueError("Both render_width and render_height must be supplied together.")
+    if render_width is not None:
+        render_width = int(render_width)
+        render_height = int(render_height)
+        if render_width < 320 or render_height < 320 or render_width > 8192 or render_height > 8192:
+            raise ValueError("Render dimensions must be between 320 and 8192 pixels.")
+        if render_width * render_height > 17_000_000:
+            raise ValueError("Render dimensions exceed the 17-megapixel per-frame safety limit.")
+        if render_width % 2 or render_height % 2:
+            raise ValueError("Render dimensions must be even numbers for H.264-compatible output.")
 
     clean_characters = []
     for item in (characters or [])[:12]:
@@ -71,6 +84,8 @@ def build_scene_payload(
         "visual_style": visual_style,
         "orientation": orientation,
         "aspect_ratio": aspect_ratio,
+        "render_width": render_width,
+        "render_height": render_height,
         "duration_seconds": duration_seconds,
         "fps": 24,
         "characters": clean_characters,
@@ -89,6 +104,8 @@ def render_conventional_3d_shot(
     characters: list[dict[str, Any]] | None = None,
     background_image: str | None = None,
     aspect_ratio: str = "16:9",
+    render_width: int | None = None,
+    render_height: int | None = None,
 ) -> Path:
     """Render an actual 3D scene with Blender, then encode its image sequence."""
     blender = os.environ.get("STUDIOVOICE_BLENDER_BIN") or shutil.which("blender")
@@ -107,6 +124,8 @@ def render_conventional_3d_shot(
         characters=characters,
         background_image=background_image,
         aspect_ratio=aspect_ratio,
+        render_width=render_width,
+        render_height=render_height,
     )
     output = Path(destination).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)

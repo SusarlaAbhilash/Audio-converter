@@ -1029,6 +1029,13 @@ def main():
             width, height = 180, int(round((180 / aspect_ratio) / 2) * 2)
         else:
             height, width = 180, int(round((180 * aspect_ratio) / 2) * 2)
+    elif config.get("render_width") and config.get("render_height"):
+        width = int(config["render_width"])
+        height = int(config["render_height"])
+        if width < 320 or height < 320 or width > 8192 or height > 8192 or width * height > 17_000_000:
+            raise ValueError("Requested native render dimensions exceed the worker safety limits.")
+        if width % 2 or height % 2:
+            raise ValueError("Requested native render dimensions must be even.")
     else:
         if aspect_ratio < 1:
             width, height = 720, int(round((720 / aspect_ratio) / 2) * 2)

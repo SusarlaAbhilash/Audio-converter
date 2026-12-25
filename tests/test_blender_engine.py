@@ -52,6 +52,17 @@ def test_build_scene_payload_preserves_scene_and_character_metadata(tmp_path):
     assert payload["shot"]["speaker"] == "Ravi"
     assert payload["characters"][0]["model_path"].endswith("ravi.glb")
     assert payload["aspect_ratio"] == "2.39"
+    native_payload = build_scene_payload(
+        scene=kwargs["scene"],
+        shot=kwargs["shot"],
+        visual_style=kwargs["visual_style"],
+        orientation=kwargs["orientation"],
+        duration_seconds=kwargs["duration_seconds"],
+        render_width=1920,
+        render_height=804,
+    )
+    assert native_payload["render_width"] == 1920
+    assert native_payload["render_height"] == 804
 
 
 @pytest.mark.parametrize(
@@ -104,3 +115,21 @@ def test_render_runs_blender_and_encodes_expected_frame_count(monkeypatch, tmp_p
     assert len(calls) == 2
     assert "--background" in calls[0]
     assert calls[1][0] == "ffmpeg"
+
+
+@pytest.mark.parametrize(
+    "width,height",
+    [(1919, 1080), (8194, 2160), (4096, 4096)],
+)
+def test_build_scene_payload_rejects_unsafe_native_render_dimensions(tmp_path, width, height):
+    kwargs = sample_kwargs(tmp_path)
+    with pytest.raises(ValueError):
+        build_scene_payload(
+            scene=kwargs["scene"],
+            shot=kwargs["shot"],
+            visual_style=kwargs["visual_style"],
+            orientation=kwargs["orientation"],
+            duration_seconds=kwargs["duration_seconds"],
+            render_width=width,
+            render_height=height,
+        )

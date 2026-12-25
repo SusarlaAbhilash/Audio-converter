@@ -55,7 +55,7 @@ Assign a model to the saved character whose name matches the mapping submitted i
 
 ## Runtime and resource limits
 
-The Dockerfile installs Blender and FFmpeg. Cycles CPU is selected intentionally: Eevee is GPU-based, while the existing Conventional worker deployment may not have a display/GPU device. CPU rendering is compatible but can be slow; allocate a larger VM, RAM and scratch disk for real productions. Default render settings are 12 Cycles samples at 100% of 1280x720 (or 720x1280). Tune:
+The Dockerfile installs Blender and FFmpeg. Cycles CPU is selected intentionally: Eevee is GPU-based, while the existing Conventional worker deployment may not have a display/GPU device. CPU rendering is compatible but can be slow; allocate a larger VM, RAM and scratch disk for real productions. Native shot dimensions now follow the selected export profile (for example 1920x1080 or 3840x2160) instead of rendering every shot at 720p and upscaling. The renderer enforces even dimensions, an 8192-pixel edge limit and a 17-megapixel per-frame limit. Default Cycles settings are 12 samples and 100% resolution; 2K/4K CPU rendering can be substantially slower and use more RAM/scratch space. Tune:
 - STUDIOVOICE_BLENDER_THREADS: Blender render thread count (default: detected CPU count).
 - STUDIOVOICE_3D_SAMPLES: Cycles samples (default: 12).
 - STUDIOVOICE_3D_RESOLUTION_PERCENT: render scale (default: 100).
