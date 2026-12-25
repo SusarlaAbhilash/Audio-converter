@@ -128,3 +128,32 @@ def test_generate_scene_shot_directions_rejects_missing_shot_ids(monkeypatch):
             scene={"heading": "INT. ROOM - NIGHT"},
             shots=[{"shot_id": "expected-shot", "shot_index": 1}],
         )
+
+
+
+def test_verify_director_connection_uses_production_structured_planner(monkeypatch):
+    import backend.app.cinema_director as cinema_director
+
+    captured = {}
+
+    def fake_generate(api_key, *, scene, shots, character_profiles=None):
+        captured.update({
+            "api_key": api_key,
+            "scene": scene,
+            "shots": shots,
+            "character_profiles": character_profiles,
+        })
+        return {"connection-check": _model_direction("connection-check")}
+
+    monkeypatch.setattr(cinema_director, "generate_scene_shot_directions", fake_generate)
+    result = cinema_director.verify_director_connection("test-gemini-key")
+
+    assert result == {
+        "connected": True,
+        "provider": "Google Gemini",
+        "model": cinema_director.director_model(),
+    }
+    assert captured["api_key"] == "test-gemini-key"
+    assert len(captured["shots"]) == 1
+    assert captured["shots"][0]["shot_id"] == "connection-check"
+    assert captured["character_profiles"] == []

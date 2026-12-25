@@ -216,6 +216,42 @@ def remove_cinema_director_settings(user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=503, detail="Could not remove the private AI Director key.") from exc
 
 
+
+@router.post("/settings/cinema-director/test")
+def test_cinema_director_connection(user: dict = Depends(get_current_user)):
+    """Test the stored Gemini key without accepting or returning secret material."""
+    if not project_database.enabled():
+        raise HTTPException(status_code=503, detail="Private AI Director settings require Firestore.")
+    try:
+        api_key = project_database.get_cinema_director_api_key(user["uid"])
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not read the private AI Director key.") from exc
+    if not api_key:
+        raise HTTPException(status_code=409, detail="Save a Gemini API key before testing the connection.")
+
+    from .cinema_director import CinemaDirectorError, verify_director_connection
+    try:
+        return verify_director_connection(api_key)
+    except CinemaDirectorError as exc:
+        message = str(exc)
+        lowered = message.lower()
+        if "rejected the saved api key" in lowered:
+            status_code = 401
+        elif "rate limit" in lowered or "quota" in lowered:
+            status_code = 429
+        elif "model is unavailable" in lowered:
+            status_code = 422
+        elif "timed out" in lowered:
+            status_code = 504
+        elif "could not reach" in lowered:
+            status_code = 503
+        else:
+            status_code = 502
+        raise HTTPException(status_code=status_code, detail=message) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Gemini connection check failed unexpectedly.") from exc
+
+
 @router.post("/projects", status_code=201)
 def create_project(request: ProjectCreate, user: dict = Depends(get_current_user)):
     try:

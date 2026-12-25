@@ -18,9 +18,10 @@ Do not deploy only the API or only the worker. The browser submits the new `dire
 
 1. Obtain a Google Gemini Developer API key for a project with access to the selected model.
 2. Sign in to StudioVoice.
-3. In the settings panel, enter the key under **Gemini AI Director API key** and save it.
+3. In the settings panel, enter the key under **Gemini AI Director API key** and save it. The browser clears the input after the save and does not retain the credential in page state.
 4. The key is stored in the signed-in owner's private Firestore settings document. Settings GET returns only whether a key is configured and the selected model; the key is not returned to the browser or copied into production job records.
-5. Select **Conventional Cinema → 3D → AI Director · Gemini reasoning**.
+5. Click **Test connection**. The authenticated API retrieves the saved key server-side and sends a one-shot structured shot-planning request through the same Gemini path used by production. The response reports only connection status, provider and model. It does not return the key.
+6. Select **Conventional Cinema → 3D → AI Director · Gemini reasoning** only after the connection test succeeds.
 
 Select **Rule-based direction** to render with the existing non-AI direction path without making Gemini calls.
 

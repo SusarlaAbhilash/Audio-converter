@@ -293,3 +293,28 @@ def compile_shot_instruction(scene: dict[str, Any], shot: dict[str, Any],
     )[:3000]
     compiled["scene_context"] = _text(scene.get("scene_text"), 6000)
     return compiled
+
+
+def verify_director_connection(api_key: str) -> dict[str, Any]:
+    """Verify saved credentials and the configured model using production shot planning."""
+    planned = generate_scene_shot_directions(
+        api_key,
+        scene={
+            "heading": "STUDIOVOICE AI DIRECTOR CONNECTION CHECK",
+            "scene_text": "A quiet, empty cinema stage. This is a connection check, not a production scene.",
+        },
+        shots=[{
+            "shot_id": "connection-check",
+            "shot_index": 1,
+            "shot_type": "wide",
+            "visual_direction": "A simple wide establishing view of an empty cinema stage.",
+        }],
+        character_profiles=[],
+    )
+    if set(planned) != {"connection-check"}:
+        raise CinemaDirectorError("Gemini connection check returned an incomplete shot plan.")
+    return {
+        "connected": True,
+        "provider": "Google Gemini",
+        "model": director_model(),
+    }

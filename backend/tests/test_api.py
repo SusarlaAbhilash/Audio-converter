@@ -239,3 +239,95 @@ def test_sarvam_translation_key_settings_never_return_secret(monkeypatch):
     removed_response = client.delete("/api/settings/subtitle-translation")
     assert removed_response.status_code == 200, removed_response.text
     assert removed_response.json() == {"configured": False}
+
+
+
+def test_cinema_director_settings_support_private_save_test_and_remove(monkeypatch):
+    import backend.app.workspace as workspace
+    import backend.app.cinema_director as cinema_director
+
+    saved = {}
+    monkeypatch.setattr(workspace.project_database, "enabled", lambda: True)
+    monkeypatch.setattr(
+        workspace.project_database,
+        "get_cinema_director_api_key",
+        lambda uid: saved.get(uid),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "set_cinema_director_api_key",
+        lambda uid, value: saved.__setitem__(uid, value),
+    )
+    monkeypatch.setattr(
+        workspace.project_database,
+        "delete_cinema_director_api_key",
+        lambda uid: saved.pop(uid, None),
+    )
+
+    calls = []
+    monkeypatch.setattr(
+        cinema_director,
+        "verify_director_connection",
+        lambda key: calls.append(key) or {
+            "connected": True,
+            "provider": "Google Gemini",
+            "model": "gemini-3.8-flash",
+        },
+    )
+
+    secret = "manual-gemini-test-key"
+    uid = "studiovoice-test-user"
+    saved_response = client.put("/api/settings/cinema-director", json={"api_key": secret})
+    assert saved_response.status_code == 200, saved_response.text
+    assert saved[uid] == secret
+    assert secret not in saved_response.text
+
+    status_response = client.get("/api/settings/cinema-director")
+    assert status_response.status_code == 200, status_response.text
+    assert status_response.json() == {
+        "configured": True,
+        "provider": "Google Gemini",
+        "model": "gemini-3.8-flash",
+    }
+    assert secret not in status_response.text
+
+    test_response = client.post("/api/settings/cinema-director/test")
+    assert test_response.status_code == 200, test_response.text
+    assert test_response.json()["connected"] is True
+    assert test_response.json()["model"] == "gemini-3.8-flash"
+    assert secret not in test_response.text
+    assert calls == [secret]
+
+    removed_response = client.delete("/api/settings/cinema-director")
+    assert removed_response.status_code == 200, removed_response.text
+    assert removed_response.json() == {"configured": False}
+    assert uid not in saved
+
+
+def test_cinema_director_connection_test_requires_saved_key(monkeypatch):
+    import backend.app.workspace as workspace
+
+    monkeypatch.setattr(workspace.project_database, "enabled", lambda: True)
+    monkeypatch.setattr(workspace.project_database, "get_cinema_director_api_key", lambda _uid: None)
+
+    response = client.post("/api/settings/cinema-director/test")
+    assert response.status_code == 409
+    assert "Save a Gemini API key" in response.json()["detail"]
+
+
+def test_cinema_director_connection_test_maps_invalid_key_without_leaking_secret(monkeypatch):
+    import backend.app.workspace as workspace
+    import backend.app.cinema_director as cinema_director
+
+    secret = "manual-gemini-invalid-key"
+    monkeypatch.setattr(workspace.project_database, "enabled", lambda: True)
+    monkeypatch.setattr(workspace.project_database, "get_cinema_director_api_key", lambda _uid: secret)
+
+    def reject_key(_key):
+        from backend.app.cinema_director import CinemaDirectorError
+        raise CinemaDirectorError("Gemini rejected the saved API key or its permissions.")
+
+    monkeypatch.setattr(cinema_director, "verify_director_connection", reject_key)
+    response = client.post("/api/settings/cinema-director/test")
+    assert response.status_code == 401
+    assert secret not in response.text

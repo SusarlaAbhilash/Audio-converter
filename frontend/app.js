@@ -1557,18 +1557,40 @@ async function removeSubtitleTranslationKey() {
 
 async function loadCinemaDirectorSettings() {
   const removeButton = $("removeCinemaDirectorKeyBtn");
+  const testButton = $("testCinemaDirectorConnectionBtn");
   try {
     const settings = await api("/api/settings/cinema-director");
     if (removeButton) removeButton.disabled = !settings.configured;
+    if (testButton) testButton.disabled = !settings.configured;
     status(
       "cinemaDirectorKeyStatus",
       settings.configured
-        ? "Gemini AI Director is configured (" + settings.model + "). The saved key is hidden."
+        ? "Gemini AI Director key is saved (" + settings.model + "). Test the connection before starting a movie."
         : "No Gemini key saved. Add one to use AI Director mode. Rule-based mode does not need a key."
     );
   } catch (error) {
     if (removeButton) removeButton.disabled = true;
+    if (testButton) testButton.disabled = true;
     status("cinemaDirectorKeyStatus", error.message, true);
+  }
+}
+
+async function testCinemaDirectorConnection() {
+  const button = $("testCinemaDirectorConnectionBtn");
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  status("cinemaDirectorKeyStatus", "Testing the saved Gemini key and structured shot-planning access…");
+  try {
+    const result = await api("/api/settings/cinema-director/test", { method: "POST" });
+    status(
+      "cinemaDirectorKeyStatus",
+      "Connection successful · " + result.provider + " · " + result.model + ". AI Director is ready for a test production."
+    );
+    showToast("Gemini AI Director connection verified.");
+  } catch (error) {
+    status("cinemaDirectorKeyStatus", "Gemini connection test failed: " + error.message, true);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1786,6 +1808,7 @@ $("productionIncludeSubtitles")?.addEventListener("change", () => {
 $("startProductionBtn").addEventListener("click", startProduction);
 $("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);
 $("cinemaDirectorKeyForm")?.addEventListener("submit", saveCinemaDirectorKey);
+$("testCinemaDirectorConnectionBtn")?.addEventListener("click", testCinemaDirectorConnection);
 $("removeCinemaDirectorKeyBtn")?.addEventListener("click", removeCinemaDirectorKey);
 $("removeSubtitleTranslationKeyBtn").addEventListener("click", removeSubtitleTranslationKey);
 $("selectAllSubtitleLanguages").addEventListener("click", () => {
