@@ -1708,7 +1708,8 @@ async function startProduction() {
         character_id: $("productionCharacterSelect").value || null,
         background_asset_id: $("productionBackgroundSelect").value || null,
         character_model_assets: readCharacterModelAssignments(),
-        director_mode: $("productionDirectorMode")?.value || "rules"
+        director_mode: $("productionEngine").value === "conventional" && $("productionVisualStyle").value === "3d"
+          ? ($("productionDirectorMode")?.value || "rules") : "rules"
       })
     });
     status("productionSubmitStatus",
