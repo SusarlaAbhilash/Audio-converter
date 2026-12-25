@@ -1848,6 +1848,16 @@ $("productionVisualStyle").addEventListener("change", () => {
 ["productionResolution", "productionFrameRate", "productionAspectRatio", "productionFitMode", "productionVideoCodec", "productionAudioProfile"].forEach((id) => {
   $(id).addEventListener("change", updateCinemaExportPreview);
 });
+const toggleApiKeysPanel = (open) => {
+  const panel = $("apiKeysPanel");
+  const btn = $("apiKeysBtn");
+  if (!panel || !btn) return;
+  const nextOpen = typeof open === "boolean" ? open : panel.hidden;
+  panel.hidden = !nextOpen;
+  btn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+};
+if ($("apiKeysBtn")) $("apiKeysBtn").addEventListener("click", () => toggleApiKeysPanel());
+if ($("closeApiKeysBtn")) $("closeApiKeysBtn").addEventListener("click", () => toggleApiKeysPanel(false));
 updateCinemaExportPreview();
 updateConventional3DPanel();
 updateProductionEngineNote();

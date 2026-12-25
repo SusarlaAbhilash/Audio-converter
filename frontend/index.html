@@ -12,7 +12,7 @@
     <a class="brand" href="/"><span class="brand-mark">SV</span><span><strong>StudioVoice</strong><small>Screenplay · Audio · Cinema</small></span></a>
     <div class="account-area">
       <span class="status"><span class="dot" id="statusDot"></span><span id="statusText">Connecting…</span></span>
-      <div id="signedInUser" class="signed-in-user" hidden><span id="userLabel"></span><button class="ghost small-button" id="signOutBtn">Sign out</button></div>
+      <div id="signedInUser" class="signed-in-user" hidden><span id="userLabel"></span><button class="ghost small-button" id="apiKeysBtn" type="button" aria-expanded="false" aria-controls="apiKeysPanel">API keys</button><button class="ghost small-button" id="signOutBtn">Sign out</button></div>
     </div>
   </header>
 
@@ -59,6 +59,46 @@
       <div class="renderer-actions">
         <button id="startRendererBtn" class="secondary" type="button">Start server</button>
         <button id="stopRendererBtn" class="danger-button" type="button">Stop server</button>
+      </div>
+    </section>
+
+    <section id="apiKeysPanel" class="panel api-keys-panel" hidden>
+      <div class="panel-head">
+        <div><span class="kicker">ACCOUNT SETTINGS</span><h2>API keys</h2></div>
+        <button id="closeApiKeysBtn" class="ghost small-button" type="button">Close</button>
+      </div>
+      <div class="subtitle-key-settings">
+        <div class="spatial-audio-heading">
+          <div><span class="kicker">TRANSLATION CREDENTIAL</span><h3>Sarvam Translate API key</h3></div>
+          <span class="count">Account setting</span>
+        </div>
+        <p class="helper">Enter your own Sarvam API key to translate subtitle tracks. The key is saved to your signed-in StudioVoice account and is never sent back to the browser after saving.</p>
+        <form id="subtitleTranslationKeyForm" class="subtitle-key-form">
+          <label class="field-label" for="sarvamTranslationApiKey">API key</label>
+          <div class="subtitle-key-controls">
+            <input id="sarvamTranslationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Sarvam API key" maxlength="512">
+            <button id="saveSubtitleTranslationKeyBtn" class="secondary" type="submit">Save API key</button>
+            <button id="removeSubtitleTranslationKeyBtn" class="ghost" type="button" disabled>Remove</button>
+          </div>
+        </form>
+        <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
+      </div>
+      <div class="subtitle-key-settings">
+        <div class="spatial-audio-heading">
+          <div><span class="kicker">AI FILMMAKING INTELLIGENCE</span><h3>Gemini AI Director API key</h3></div>
+          <span class="count">Private account setting</span>
+        </div>
+        <p class="helper">The AI Director analyses each screenplay shot and creates validated camera, lighting, action, blocking, prop and continuity instructions. Your key is stored in the private Firestore settings area and is never returned to the browser or copied into production jobs.</p>
+        <form id="cinemaDirectorKeyForm" class="subtitle-key-form">
+          <label class="field-label" for="cinemaDirectorApiKey">Gemini API key</label>
+          <div class="subtitle-key-controls">
+            <input id="cinemaDirectorApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Google Gemini API key" maxlength="512">
+            <button id="saveCinemaDirectorKeyBtn" class="secondary" type="submit">Save API key</button>
+            <button id="testCinemaDirectorConnectionBtn" class="ghost" type="button" disabled>Test connection</button>
+            <button id="removeCinemaDirectorKeyBtn" class="ghost" type="button" disabled>Remove</button>
+          </div>
+        </form>
+        <div id="cinemaDirectorKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
       </div>
     </section>
 
@@ -299,39 +339,6 @@
               <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ta-IN"><span>Tamil</span></label>
               <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="te-IN" checked><span>Telugu</span></label>
               <label class="subtitle-language-option"><input type="checkbox" name="subtitleLanguages" value="ur-IN"><span>Urdu</span></label>
-          </div>
-          <div class="subtitle-key-settings">
-            <div class="spatial-audio-heading">
-              <div><span class="kicker">TRANSLATION CREDENTIAL</span><h3>Sarvam Translate API key</h3></div>
-              <span class="count">Account setting</span>
-            </div>
-            <p class="helper">Enter your own Sarvam API key to translate subtitle tracks. The key is saved to your signed-in StudioVoice account and is never sent back to the browser after saving.</p>
-            <form id="subtitleTranslationKeyForm" class="subtitle-key-form">
-              <label class="field-label" for="sarvamTranslationApiKey">API key</label>
-              <div class="subtitle-key-controls">
-                <input id="sarvamTranslationApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Sarvam API key" maxlength="512">
-                <button id="saveSubtitleTranslationKeyBtn" class="secondary" type="submit">Save API key</button>
-                <button id="removeSubtitleTranslationKeyBtn" class="ghost" type="button" disabled>Remove</button>
-              </div>
-            </form>
-            <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
-          </div>
-          <div class="subtitle-key-settings">
-            <div class="spatial-audio-heading">
-              <div><span class="kicker">AI FILMMAKING INTELLIGENCE</span><h3>Gemini AI Director API key</h3></div>
-              <span class="count">Private account setting</span>
-            </div>
-            <p class="helper">The AI Director analyses each screenplay shot and creates validated camera, lighting, action, blocking, prop and continuity instructions. Your key is stored in the private Firestore settings area and is never returned to the browser or copied into production jobs.</p>
-            <form id="cinemaDirectorKeyForm" class="subtitle-key-form">
-              <label class="field-label" for="cinemaDirectorApiKey">Gemini API key</label>
-              <div class="subtitle-key-controls">
-                <input id="cinemaDirectorApiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste your Google Gemini API key" maxlength="512">
-                <button id="saveCinemaDirectorKeyBtn" class="secondary" type="submit">Save API key</button>
-                <button id="testCinemaDirectorConnectionBtn" class="ghost" type="button" disabled>Test connection</button>
-                <button id="removeCinemaDirectorKeyBtn" class="ghost" type="button" disabled>Remove</button>
-              </div>
-            </form>
-            <div id="cinemaDirectorKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
           </div>
           </div>
         </section>
