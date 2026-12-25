@@ -39,6 +39,10 @@ class SubtitleTranslationKeyRequest(BaseModel):
     api_key: SecretStr
 
 
+class CinemaDirectorApiKeyRequest(BaseModel):
+    api_key: SecretStr
+
+
 
 class UploadSessionRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=180)
@@ -96,6 +100,7 @@ class ProductionRequest(BaseModel):
     character_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     background_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     character_model_assets: dict[str, str] = Field(default_factory=dict, max_length=12)
+    director_mode: str = Field(default="rules", pattern=r"^(rules|ai)$")
 
 
 def _upload_size(file: UploadFile) -> int:
@@ -165,6 +170,50 @@ def remove_subtitle_translation_settings(user: dict = Depends(get_current_user))
         return {"configured": False}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not remove the private subtitle setting.") from exc
+
+
+@router.get("/settings/cinema-director")
+def get_cinema_director_settings(user: dict = Depends(get_current_user)):
+    """Expose only credential status and the configured model name."""
+    if not project_database.enabled():
+        raise HTTPException(status_code=503, detail="Private AI Director settings require Firestore.")
+    try:
+        from .cinema_director import director_model
+        return {
+            "configured": bool(project_database.get_cinema_director_api_key(user["uid"])),
+            "provider": "Google Gemini",
+            "model": director_model(),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not read private AI Director settings.") from exc
+
+
+@router.put("/settings/cinema-director")
+def save_cinema_director_settings(
+    request: CinemaDirectorApiKeyRequest,
+    user: dict = Depends(get_current_user),
+):
+    if not project_database.enabled():
+        raise HTTPException(status_code=503, detail="Private AI Director settings require Firestore.")
+    api_key = request.api_key.get_secret_value().strip()
+    if len(api_key) < 8 or len(api_key) > 512:
+        raise HTTPException(status_code=422, detail="Gemini API key must contain 8–512 characters.")
+    try:
+        project_database.set_cinema_director_api_key(user["uid"], api_key)
+        return {"configured": True, "message": "Gemini AI Director key saved privately."}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save the private AI Director key.") from exc
+
+
+@router.delete("/settings/cinema-director")
+def remove_cinema_director_settings(user: dict = Depends(get_current_user)):
+    if not project_database.enabled():
+        raise HTTPException(status_code=503, detail="Private AI Director settings require Firestore.")
+    try:
+        project_database.delete_cinema_director_api_key(user["uid"])
+        return {"configured": False}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not remove the private AI Director key.") from exc
 
 
 @router.post("/projects", status_code=201)
@@ -393,6 +442,7 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             script=script,
             engine=request.engine,
             visual_style=request.visual_style,
+            director_mode=request.director_mode,
             shot_duration=request.shot_duration,
             orientation=request.orientation,
             resolution=request.resolution,

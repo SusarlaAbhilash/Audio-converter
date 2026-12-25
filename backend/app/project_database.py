@@ -101,6 +101,40 @@ def delete_subtitle_translation_api_key(uid: str) -> None:
     _subtitle_translation_secret_ref(uid).delete()
 
 
+def _cinema_director_secret_ref(uid: str):
+    """Private account-level Gemini credential; never place it in job documents."""
+    return _user(uid).collection("privateSettings").document("cinemaDirector")
+
+
+def get_cinema_director_api_key(uid: str) -> str | None:
+    if not enabled():
+        raise DatabaseError("Private AI Director key storage requires the Firestore backend.")
+    snapshot = _cinema_director_secret_ref(uid).get()
+    if not snapshot.exists:
+        return None
+    value = str((snapshot.to_dict() or {}).get("api_key") or "").strip()
+    return value or None
+
+
+def set_cinema_director_api_key(uid: str, api_key: str) -> None:
+    if not enabled():
+        raise DatabaseError("Private AI Director key storage requires the Firestore backend.")
+    value = str(api_key or "").strip()
+    if len(value) < 8 or len(value) > 512:
+        raise DatabaseError("Gemini API key must contain 8–512 characters.")
+    _cinema_director_secret_ref(uid).set({
+        "api_key": value,
+        "provider": "google_gemini",
+        "updated_at": now(),
+    })
+
+
+def delete_cinema_director_api_key(uid: str) -> None:
+    if not enabled():
+        raise DatabaseError("Private AI Director key storage requires the Firestore backend.")
+    _cinema_director_secret_ref(uid).delete()
+
+
 TEXT_CHUNK_CHARS = 180_000
 
 def _replace_text_chunks(collection, chunks: list[str]) -> None:

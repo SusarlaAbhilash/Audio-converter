@@ -62,6 +62,7 @@ def submit_production(
     script: str,
     engine: str,
     visual_style: str,
+    director_mode: str = "rules",
     shot_duration: int = 8,
     orientation: str = "landscape",
     resolution: str = "720p",
@@ -84,6 +85,17 @@ def submit_production(
         raise ProductionError("Choose Conventional Cinema or AI Cinema.")
     if visual_style not in {"realistic", "3d", "2d"}:
         raise ProductionError("Visual style must be realistic, 3D or 2D.")
+    if director_mode not in {"rules", "ai"}:
+        raise ProductionError("Director mode must be AI Director or rule-based.")
+    if director_mode == "ai":
+        if engine != "conventional" or visual_style != "3d":
+            raise ProductionError("AI Director mode currently requires Conventional Cinema with the 3D visual style.")
+        try:
+            director_key = project_database.get_cinema_director_api_key(owner_uid)
+        except Exception as exc:
+            raise ProductionError(str(exc)) from exc
+        if not director_key:
+            raise ProductionError("Save your Gemini API key in Settings before selecting AI Director mode.")
     if shot_duration not in {5, 8, 10}:
         raise ProductionError("Choose a 5, 8 or 10 second shot duration.")
     if orientation not in {"landscape", "portrait"}:
@@ -229,6 +241,7 @@ def submit_production(
         "project_id": project_id,
         "engine": engine,
         "visual_style": visual_style,
+        "director_mode": director_mode,
         "status": "queued",
         "progress": 0,
         "current_stage": "queued",
@@ -293,6 +306,7 @@ def submit_production(
                 "scene_id": scene["scene_id"],
                 "scene_index": scene["scene_index"],
                 "heading": scene["heading"],
+                "scene_text": str(scene.get("scene_text") or "")[:6000],
                 "shot_count": scene["shot_count"],
                 "shots_completed": 0,
                 "next_shot_index": 1,
@@ -322,7 +336,7 @@ def submit_production(
         })
         project_database.update_job(job_id, {
             "queue_published_at": _now(),
-            "stage_detail": "Storyboard saved. First shot queued.",
+            "stage_detail": ("AI Director enabled. First shot queued for direction and rendering." if director_mode == "ai" else "Storyboard saved. First shot queued."),
         })
     except Exception as exc:
         try:
