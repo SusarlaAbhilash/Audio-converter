@@ -168,6 +168,7 @@ async function onAuthReady(event) {
   await loadRendererStatus();
   await loadProductionHistory();
   await loadSubtitleTranslationSettings();
+  await loadCinemaDirectorSettings();
 }
 
 $("togglePasswordVisibility").addEventListener("click", () => {
@@ -1554,6 +1555,62 @@ async function removeSubtitleTranslationKey() {
 }
 
 
+async function loadCinemaDirectorSettings() {
+  const removeButton = $("removeCinemaDirectorKeyBtn");
+  try {
+    const settings = await api("/api/settings/cinema-director");
+    if (removeButton) removeButton.disabled = !settings.configured;
+    status(
+      "cinemaDirectorKeyStatus",
+      settings.configured
+        ? "Gemini AI Director is configured (" + settings.model + "). The saved key is hidden."
+        : "No Gemini key saved. Add one to use AI Director mode. Rule-based mode does not need a key."
+    );
+  } catch (error) {
+    if (removeButton) removeButton.disabled = true;
+    status("cinemaDirectorKeyStatus", error.message, true);
+  }
+}
+
+async function saveCinemaDirectorKey(event) {
+  event.preventDefault();
+  const input = $("cinemaDirectorApiKey");
+  const button = $("saveCinemaDirectorKeyBtn");
+  const apiKey = input.value.trim();
+  if (!apiKey) return status("cinemaDirectorKeyStatus", "Paste your Gemini API key first.", true);
+  button.disabled = true;
+  status("cinemaDirectorKeyStatus", "Saving the key to private account settings…");
+  try {
+    await api("/api/settings/cinema-director", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: apiKey })
+    });
+    input.value = "";
+    await loadCinemaDirectorSettings();
+    showToast("Gemini AI Director key saved privately.");
+  } catch (error) {
+    status("cinemaDirectorKeyStatus", error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function removeCinemaDirectorKey() {
+  const button = $("removeCinemaDirectorKeyBtn");
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await api("/api/settings/cinema-director", { method: "DELETE" });
+    $("cinemaDirectorApiKey").value = "";
+    await loadCinemaDirectorSettings();
+    showToast("Gemini AI Director key removed.");
+  } catch (error) {
+    status("cinemaDirectorKeyStatus", error.message, true);
+    button.disabled = false;
+  }
+}
+
 function cinemaExportDimensions() {
   const resolution = $("productionResolution").value;
   const aspect = $("productionAspectRatio").value;
@@ -1650,7 +1707,8 @@ async function startProduction() {
         audio_cues: readSpatialAudioCues(),
         character_id: $("productionCharacterSelect").value || null,
         background_asset_id: $("productionBackgroundSelect").value || null,
-        character_model_assets: readCharacterModelAssignments()
+        character_model_assets: readCharacterModelAssignments(),
+        director_mode: $("productionDirectorMode")?.value || "rules"
       })
     });
     status("productionSubmitStatus",
@@ -1726,6 +1784,8 @@ $("productionIncludeSubtitles")?.addEventListener("change", () => {
 
 $("startProductionBtn").addEventListener("click", startProduction);
 $("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);
+$("cinemaDirectorKeyForm")?.addEventListener("submit", saveCinemaDirectorKey);
+$("removeCinemaDirectorKeyBtn")?.addEventListener("click", removeCinemaDirectorKey);
 $("removeSubtitleTranslationKeyBtn").addEventListener("click", removeSubtitleTranslationKey);
 $("selectAllSubtitleLanguages").addEventListener("click", () => {
   setSubtitleLanguages([...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]')].map((input) => input.value));
