@@ -37,6 +37,7 @@ class FakeFirestore:
 def test_shot_claim_prevents_two_workers_from_rendering_same_shot(monkeypatch):
     ref = FakeRef({"status": "queued", "attempt_count": 0})
     monkeypatch.setattr(project_database, "client", lambda: FakeFirestore())
+    monkeypatch.setattr(project_database, "job_ref", lambda job_id: FakeRef({"status": "processing", "cancel_requested": False}))
     monkeypatch.setattr(project_database, "_shot_ref", lambda *args: ref)
 
     first = project_database.claim_shot("job", "scene", "shot", "worker-a")
@@ -52,6 +53,7 @@ def test_expired_shot_lease_can_be_reclaimed_after_worker_crash(monkeypatch):
     expired = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
     ref = FakeRef({"status": "processing", "lease_owner": "dead-worker", "lease_expires_at": expired, "attempt_count": 1})
     monkeypatch.setattr(project_database, "client", lambda: FakeFirestore())
+    monkeypatch.setattr(project_database, "job_ref", lambda job_id: FakeRef({"status": "processing", "cancel_requested": False}))
     monkeypatch.setattr(project_database, "_shot_ref", lambda *args: ref)
 
     result = project_database.claim_shot("job", "scene", "shot", "replacement-worker")

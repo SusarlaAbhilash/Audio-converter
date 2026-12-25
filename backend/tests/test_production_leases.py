@@ -154,3 +154,89 @@ def test_assembly_lease_blocks_duplicate_and_allows_expired_takeover(monkeypatch
     ).isoformat()
     assert project_database.claim_assembly("job-assembly", "worker-two") == "claimed"
     assert job.data["assembly_owner"] == "worker-two"
+
+
+def test_cancel_finalization_waits_for_an_active_shot_lease(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    job = Ref({
+        "job_id": "job-cancel-active",
+        "owner_uid": "owner",
+        "job_type": "movie_production",
+        "status": "processing",
+        "cancel_requested": True,
+    })
+    scene = job.collection("scenes").document("scene-0001")
+    scene.update({"status": "processing"})
+    shot = Ref({
+        "status": "processing",
+        "lease_owner": "worker-a",
+        "lease_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+    })
+
+    monkeypatch.setattr(project_database, "client", lambda: Firestore())
+    monkeypatch.setattr(project_database, "job_ref", lambda job_id: job)
+    monkeypatch.setattr(project_database, "_shot_ref", lambda *args: shot)
+
+    result = project_database.finalize_production_cancellation(
+        "job-cancel-active", scene_id="scene-0001", shot_id="shot-0001"
+    )
+
+    assert result["status"] == "cancellation_pending"
+    assert job.data["status"] == "processing"
+    assert shot.data["status"] == "processing"
+    assert shot.data["lease_owner"] == "worker-a"
+
+
+def test_cancel_finalization_by_active_worker_marks_job_cancelled_and_releases_lease(monkeypatch):
+    job = Ref({
+        "job_id": "job-cancel-owner",
+        "owner_uid": "owner",
+        "job_type": "movie_production",
+        "status": "processing",
+        "cancel_requested": True,
+        "progress": 40,
+    })
+    scene = job.collection("scenes").document("scene-0001")
+    scene.update({"status": "processing"})
+    shot = Ref({"status": "processing", "lease_owner": "worker-a", "lease_expires_at": "later"})
+
+    monkeypatch.setattr(project_database, "client", lambda: Firestore())
+    monkeypatch.setattr(project_database, "job_ref", lambda job_id: job)
+    monkeypatch.setattr(project_database, "_shot_ref", lambda *args: shot)
+    monkeypatch.setattr(project_database, "_append_job_event", lambda *args: None)
+
+    result = project_database.finalize_production_cancellation(
+        "job-cancel-owner",
+        owner_uid="owner",
+        scene_id="scene-0001",
+        shot_id="shot-0001",
+        worker_id="worker-a",
+    )
+
+    assert result["status"] == "cancelled"
+    assert result["current_stage"] == "cancelled"
+    assert shot.data["status"] == "cancelled"
+    assert shot.data["lease_owner"] is None
+    assert scene.data["status"] == "cancelled"
+
+
+def test_claim_shot_refuses_new_work_after_job_cancellation(monkeypatch):
+    job = Ref({
+        "job_id": "job-cancel-claim",
+        "status": "processing",
+        "cancel_requested": True,
+    })
+    shot = Ref({"status": "queued", "attempt_count": 0})
+
+    monkeypatch.setattr(project_database, "client", lambda: Firestore())
+    monkeypatch.setattr(project_database, "job_ref", lambda job_id: job)
+    monkeypatch.setattr(project_database, "_shot_ref", lambda *args: shot)
+
+    result = project_database.claim_shot(
+        "job-cancel-claim", "scene-0001", "shot-0001", "worker-b"
+    )
+
+    assert result == "cancelled"
+    assert shot.data["status"] == "queued"
+    assert shot.data["attempt_count"] == 0

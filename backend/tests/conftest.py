@@ -7,6 +7,7 @@ import pytest
 
 from backend.app.main import app
 from backend.app.auth import get_current_user
+from backend.app import auth
 from backend.app import user_storage
 
 TEST_USER = {
@@ -68,3 +69,11 @@ def isolate_user_storage(monkeypatch):
         record for (stored_uid, stored_pid, _), record in manifests.items()
         if stored_uid == uid and stored_pid == pid and (media_type is None or record["media_type"] == media_type)
     ])
+
+
+@pytest.fixture(autouse=True)
+def authenticate_test_api_requests(monkeypatch):
+    """Provide a synthetic owner session to legacy API tests without weakening production auth."""
+    session = {"user": TEST_USER, "csrf_hash": "test-only-csrf-hash"}
+    monkeypatch.setattr(auth, "_load_session", lambda request: session)
+    monkeypatch.setattr(auth, "_csrf_valid", lambda request, current_session: True)

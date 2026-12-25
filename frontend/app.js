@@ -100,13 +100,20 @@ function uploadToCloudStorage(url, file, contentType, onProgress) {
     if (onProgress) onProgress(1);
   })();
 }
+function readCookie(name) {
+  const prefix = name + "=";
+  const item = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith(prefix));
+  return item ? decodeURIComponent(item.slice(prefix.length)) : "";
+}
+
 async function api(url, options = {}) {
   const headers = new Headers(options.headers || {});
-  if (window.SVAuth?.currentUser) {
-    const token = await window.SVAuth.getIdToken();
-    if (token) headers.set("Authorization", "Bearer " + token);
+  const method = String(options.method || "GET").toUpperCase();
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrf = readCookie("sv_csrf");
+    if (csrf) headers.set("X-CSRF-Token", csrf);
   }
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   const type = response.headers.get("content-type") || "";
   const body = type.includes("application/json")
     ? await response.json().catch(() => ({}))
@@ -119,12 +126,7 @@ async function api(url, options = {}) {
 }
 
 async function fetchBlob(url) {
-  const headers = {};
-  if (window.SVAuth?.currentUser) {
-    const token = await window.SVAuth.getIdToken();
-    if (token) headers.Authorization = "Bearer " + token;
-  }
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   if (!response.ok) throw new Error("File request failed (" + response.status + ").");
   return response.blob();
 }
@@ -132,6 +134,7 @@ function status(id, message, error = false) {
   const el = $(id);
   if (!el) return;
   el.textContent = message || "";
+  el.hidden = !message;
   el.classList.toggle("error", Boolean(error));
 }
 function showToast(message, error = false) {
@@ -162,39 +165,108 @@ async function onAuthReady(event) {
   $("statusText").textContent = "Signed in · cloud workspace"; $("statusDot").classList.add("ready");
   status("authError", "");
   await loadProjects(); await loadVoices(); await loadLexicon(); await checkHealth();
+  await loadRendererStatus();
   await loadProductionHistory();
   await loadSubtitleTranslationSettings();
 }
 
-$("googleSignInBtn").addEventListener("click", async () => {
-  status("authError", "");
-  try { await window.SVAuth.signInGoogle(); } catch (e) { status("authError", e.message, true); }
+$("togglePasswordVisibility").addEventListener("click", () => {
+  const password = $("authPassword");
+  const show = password.type === "password";
+  password.type = show ? "text" : "password";
+  $("togglePasswordVisibility").textContent = show ? "Hide" : "Show";
+  $("togglePasswordVisibility").setAttribute("aria-pressed", String(show));
 });
-let registerMode = false;
-$("toggleRegisterBtn").addEventListener("click", () => {
-  registerMode = !registerMode;
-  $("emailAuthBtn").textContent = registerMode ? "Create account" : "Sign in";
-  $("toggleRegisterBtn").textContent = registerMode ? "I already have an account" : "Create an account";
-  $("authPassword").autocomplete = registerMode ? "new-password" : "current-password";
-});
+
 $("emailAuthForm").addEventListener("submit", async (event) => {
-  event.preventDefault(); status("authError", "");
-  try {
-    const email = $("authEmail").value.trim(), password = $("authPassword").value;
-    if (registerMode) await window.SVAuth.registerEmail(email, password);
-    else await window.SVAuth.signInEmail(email, password);
-  } catch (e) { status("authError", e.message, true); }
-});
-$("forgotPasswordBtn").addEventListener("click", async () => {
+  event.preventDefault();
+  status("authError", "");
+  const button = $("emailAuthBtn");
   const email = $("authEmail").value.trim();
-  if (!email) return status("authError", "Enter your email address first.", true);
-  try { await window.SVAuth.resetPassword(email); status("authError", "Password reset email sent. Check your inbox."); }
-  catch (e) { status("authError", e.message, true); }
+  const password = $("authPassword").value;
+  button.disabled = true;
+  button.textContent = "Signing in…";
+  try {
+    if (!window.SVAuth) throw new Error("The sign-in service is still loading. Refresh and try again.");
+    await window.SVAuth.signInEmail(email, password);
+    $("authPassword").value = "";
+  } catch (error) {
+    status("authError", error?.message || "Could not sign in. Please try again.", true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Sign in";
+  }
 });
 $("signOutBtn").addEventListener("click", async () => {
   try { await window.SVAuth.signOut(); $("appShell").hidden = true; $("authPanel").hidden = false; }
   catch (e) { showToast(e.message, true); }
 });
+
+let rendererPollTimer = null;
+function applyRendererState(info) {
+  const bar = $("rendererToolbar");
+  if (!bar) return;
+  if (!info || info.configured === false) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const st = String(info.status || "UNKNOWN").toUpperCase();
+  const labels = {
+    RUNNING: "Running (" + (info.instance || "renderer") + ")",
+    TERMINATED: "Stopped (off-duty)",
+    STOPPED: "Stopped (off-duty)",
+    PROVISIONING: "Starting…",
+    STAGING: "Starting…",
+    STOPPING: "Stopping…",
+    SUSPENDING: "Stopping…",
+  };
+  $("rendererStatusText").textContent = labels[st] || st;
+  const startBtn = $("startRendererBtn");
+  const stopBtn = $("stopRendererBtn");
+  const isTransition = ["PROVISIONING", "STAGING", "STOPPING", "SUSPENDING"].includes(st);
+  if (startBtn) startBtn.disabled = isTransition || st === "RUNNING";
+  if (stopBtn) stopBtn.disabled = isTransition || st === "TERMINATED" || st === "STOPPED";
+  clearTimeout(rendererPollTimer);
+  if (isTransition) {
+    rendererPollTimer = setTimeout(async () => {
+      await loadRendererStatus();
+      await checkHealth();
+      await loadProductionHistory();
+    }, 5000);
+  }
+}
+
+async function loadRendererStatus() {
+  if (!authUser) return;
+  try {
+    const info = await api("/api/renderer/status");
+    applyRendererState(info);
+  } catch (e) {
+    const bar = $("rendererToolbar");
+    if (bar) bar.hidden = false;
+    if ($("rendererStatusText")) $("rendererStatusText").textContent = e.message || "Status unavailable";
+  }
+}
+
+async function controlRendererServer(action) {
+  if (action === "stop" && !window.confirm("Stop the renderer server? Make sure no shot is actively rendering.")) return;
+  const startBtn = $("startRendererBtn");
+  const stopBtn = $("stopRendererBtn");
+  if (startBtn) startBtn.disabled = true;
+  if (stopBtn) stopBtn.disabled = true;
+  try {
+    const info = await api("/api/renderer/" + action, { method: "POST" });
+    applyRendererState(info);
+    showToast(action === "start" ? "Renderer server starting. Queued jobs will begin shortly." : "Renderer server stopping.");
+  } catch (e) {
+    showToast(e.message, true);
+    await loadRendererStatus();
+  }
+}
+
+$("startRendererBtn")?.addEventListener("click", () => controlRendererServer("start"));
+$("stopRendererBtn")?.addEventListener("click", () => controlRendererServer("stop"));
 
 function setPage(page) {
   const views = {
@@ -561,8 +633,49 @@ async function cancelAudioRenderJob(jobId, button) {
   } catch (error) {
     showToast(error.message, true);
     button.disabled = false;
+    button.textContent = "Cancel job";
   }
 }
+
+async function pauseProduction(jobId, button) {
+  button.disabled = true;
+  button.textContent = "Pausing…";
+  try {
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/pause", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "paused"
+      ? "Production paused. Saved checkpoints are preserved."
+      : "Pause requested. Will pause after the current shot finishes.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = "Pause";
+  }
+}
+
+async function resumeProductionJob(jobId, button, includeSubtitles = null) {
+  button.disabled = true;
+  button.textContent = "Resuming…";
+  try {
+    const body = includeSubtitles === null ? {} : { include_subtitles: includeSubtitles };
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    replaceProductionCard(updated);
+    showToast("Production resumed from saved checkpoints.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = includeSubtitles === false ? "Resume without subtitles" : "Resume";
+  }
+}
+
+$("productionIncludeSubtitles")?.addEventListener("change", () => {
+  const box = $("subtitleOptionsContainer");
+  if (box) box.hidden = !$("productionIncludeSubtitles").checked;
+});
 async function saveLexicon(event) {
   event.preventDefault();
   try {
@@ -729,7 +842,7 @@ async function uploadSceneArtwork(event) {
       encodeURIComponent(session.asset_id) + "/complete-upload", { method: "POST" });
     await loadProductionOptions();
     $("productionBackgroundSelect").value = session.asset_id;
-    status("sceneImageUploadStatus", "Scene artwork saved to this project and selected as the production background.");
+    status("sceneImageUploadStatus", "Original scene artwork saved unchanged. AI Cinema will derive a protected 16:9 source frame before generating expanded cinema coverage.");
     await loadCounters();
   } catch (error) {
     status("sceneImageUploadStatus", error.message, true);
@@ -1203,7 +1316,9 @@ function productionCard(job) {
   percent.textContent = Math.max(0, Math.min(100, Number(job.progress || 0))) + "%";
   const stage = document.createElement("p");
   stage.className = "production-stage";
-  stage.textContent = job.stage_detail || job.current_stage || "Waiting for a worker.";
+  stage.textContent = job.cancel_requested && !["cancelled", "completed", "failed"].includes(job.status)
+    ? "Cancellation requested. The current shot will finish safely; the next queued production will start automatically."
+    : job.stage_detail || job.current_stage || "Waiting for a worker.";
   const meta = document.createElement("div");
   meta.className = "production-job-meta";
   meta.textContent =
@@ -1213,6 +1328,15 @@ function productionCard(job) {
     " · Estimated remaining " + (job.status === "completed" ? "0 sec" : formatDuration(job.remaining_seconds));
 
   card.append(top, progress, percent, stage, meta);
+  const profile = job.export_profile || {};
+  if (profile.width && profile.height) {
+    const exportMeta = document.createElement("div");
+    exportMeta.className = "production-export-meta";
+    exportMeta.textContent = String(profile.width) + " × " + String(profile.height) + " · " +
+      String(profile.frame_rate || 24) + " FPS · " + String(profile.aspect_ratio || "16:9") + " · " +
+      String(profile.video_codec || "h264").toUpperCase() + " · " + String(profile.audio_profile || "stereo_aac").replaceAll("_", " ");
+    card.append(exportMeta);
+  }
   if (job.error) {
     const error = document.createElement("p");
     error.className = "error-text";
@@ -1229,12 +1353,34 @@ function productionCard(job) {
   storyboardButton.addEventListener("click", () => toggleProductionStoryboard(job.job_id, card, storyboardButton));
   actions.append(storyboardButton);
   if ((job.status === "queued" || job.status === "processing") && job.current_stage !== "assembling") {
+    const pause = document.createElement("button");
+    pause.className = "ghost";
+    pause.type = "button";
+    pause.textContent = job.pause_requested ? "Pausing after shot…" : "Pause";
+    pause.disabled = Boolean(job.pause_requested || job.cancel_requested);
+    if (!pause.disabled) {
+      pause.addEventListener("click", () => pauseProduction(job.job_id, pause));
+    }
+    actions.append(pause);
+
     const cancel = document.createElement("button");
     cancel.className = "danger-button";
     cancel.type = "button";
-    cancel.textContent = "Cancel at next shot boundary";
-    cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
+    cancel.textContent = job.cancel_requested ? "Stopping after current shot…" : "Cancel job";
+    cancel.disabled = Boolean(job.cancel_requested);
+    if (!job.cancel_requested) {
+      cancel.addEventListener("click", () => cancelProduction(job.job_id, cancel));
+    }
     actions.append(cancel);
+  }
+  if (["paused", "failed", "cancelled"].includes(job.status)) {
+    const resume = document.createElement("button");
+    resume.className = "secondary";
+    resume.type = "button";
+    const needsNoSubs = Boolean(job.error && String(job.error).toLowerCase().includes("sarvam"));
+    resume.textContent = needsNoSubs ? "Resume without subtitles" : "Resume";
+    resume.addEventListener("click", () => resumeProductionJob(job.job_id, resume, needsNoSubs ? false : null));
+    actions.append(resume);
   }
   if (job.status === "completed" && job.output_asset_id) {
     const view = document.createElement("button");
@@ -1407,6 +1553,64 @@ async function removeSubtitleTranslationKey() {
   }
 }
 
+
+function cinemaExportDimensions() {
+  const resolution = $("productionResolution").value;
+  const aspect = $("productionAspectRatio").value;
+  const heights = { "720p": 720, "1080p": 1080, "2k_dci": 1080, "qhd": 1440, "4k_uhd": 2160, "4k_dci": 2160 };
+  const ratios = { "1.43": 1.43, "1.90": 1.90, "2.39": 2.39, "16:9": 16 / 9 };
+  const height = heights[resolution] || 720;
+  const ratio = ratios[aspect] || (16 / 9);
+  let width;
+  let outputHeight = height;
+  if (resolution === "2k_dci") {
+    width = 2048;
+    outputHeight = aspect === "1.90" ? 1080 : Math.round((width / ratio) / 2) * 2;
+  } else if (resolution === "4k_dci") {
+    width = 4096;
+    outputHeight = aspect === "1.90" ? 2160 : Math.round((width / ratio) / 2) * 2;
+  } else {
+    width = Math.max(2, Math.round((height * ratio) / 2) * 2);
+  }
+  return { width: width, height: outputHeight };
+}
+
+function updateCinemaExportPreview() {
+  const size = cinemaExportDimensions();
+  const frame = $("cinemaExportPreviewFrame");
+  const dimensions = $("cinemaExportDimensions");
+  const summary = $("cinemaExportSummary");
+  const note = $("cinemaExportNote");
+  if (!frame || !dimensions || !summary || !note) return;
+  frame.style.aspectRatio = String(size.width) + " / " + String(size.height);
+  dimensions.textContent = String(size.width) + " × " + String(size.height);
+  const resolution = $("productionResolution");
+  const resolutionLabel = resolution.options[resolution.selectedIndex].text.split(" · ")[0];
+  const fps = $("productionFrameRate").value;
+  const fpsLabel = fps === "60" ? "60 FPS (interpolated)" : "24 FPS (native)";
+  const aspect = $("productionAspectRatio").value;
+  const codec = $("productionVideoCodec").value.toUpperCase();
+  const audio = $("productionAudioProfile").selectedOptions[0].text;
+  summary.textContent = resolutionLabel + " · " + fpsLabel + " · " + aspect + " · " + codec + " · " + audio;
+  const engine = $("productionEngine").value;
+  const visualStyle = $("productionVisualStyle").value;
+  if (aspect !== "16:9" && engine === "conventional" && visualStyle !== "3d") {
+    note.textContent = "Expanded framing requires AI Cinema outpainting or Conventional 3D camera coverage. Conventional 2D/2.5D image plates are limited to 16:9.";
+  } else if (aspect !== "16:9") {
+    if (aspect === "1.43") {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area above and below for the 1.43:1 master, and save a matching 16:9 movie.";
+    } else if (aspect === "1.90") {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 1.90:1 master, and save a matching 16:9 movie.";
+    } else {
+      note.textContent = "Paired output: preserve a 16:9 source frame, generate extra scene area at the sides for the 2.39:1 CinemaScope master, and save a matching 16:9 movie.";
+    }
+  } else {
+    note.textContent = $("productionFitMode").value === "fit"
+      ? "16:9 standard output. Fit preserves the complete source image."
+      : "16:9 standard output. Fill crops the centre of the source image.";
+  }
+}
+
 function selectedSubtitleLanguages() {
   return [...document.querySelectorAll('#subtitleLanguageOptions input[name="subtitleLanguages"]:checked')].map((input) => input.value);
 }
@@ -1417,8 +1621,9 @@ function setSubtitleLanguages(codes) {
 async function startProduction() {
   const button = $("startProductionBtn");
   if (!input.value.trim()) return status("productionSubmitStatus", "Import or paste a screenplay before starting a movie.", true);
-  const subtitleLanguages = selectedSubtitleLanguages();
-  if (!subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
+  const includeSubtitles = Boolean($("productionIncludeSubtitles")?.checked);
+  const subtitleLanguages = includeSubtitles ? selectedSubtitleLanguages() : [];
+  if (includeSubtitles && !subtitleLanguages.length) return status("productionSubmitStatus", "Select at least one subtitle language.", true);
   await saveProject();
   button.disabled = true;
   status("productionSubmitStatus", "Saving screenplay and creating a persistent storyboard job…");
@@ -1432,7 +1637,13 @@ async function startProduction() {
         engine: $("productionEngine").value,
         visual_style: $("productionVisualStyle").value,
         shot_duration: Number($("productionShotDuration").value),
-        orientation: $("productionOrientation").value,
+        orientation: "landscape",
+        resolution: $("productionResolution").value,
+        frame_rate: Number($("productionFrameRate").value),
+        aspect_ratio: $("productionAspectRatio").value,
+        fit_mode: $("productionFitMode").value,
+        video_codec: $("productionVideoCodec").value,
+        audio_profile: $("productionAudioProfile").value,
         subtitle_languages: subtitleLanguages,
         audio_asset_id: $("productionAudioSelect").value || null,
         main_audio_azimuth: Number($("productionMainAudioPosition").value || 0),
@@ -1455,16 +1666,63 @@ async function startProduction() {
 }
 
 async function cancelProduction(jobId, button) {
-  if (!window.confirm("Request cancellation? The current shot will finish safely, then the production will stop.")) return;
+  if (!window.confirm(
+    "Cancel this movie job? If a shot is currently rendering, it will finish at the next safe shot boundary. Remaining shots will be skipped, completed shots will be preserved, and the worker will continue with the next queued production automatically."
+  )) return;
   button.disabled = true;
+  button.textContent = "Requesting cancellation…";
   try {
-    await api("/api/productions/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
-    showToast("Cancellation requested. Completed shots will be preserved.");
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/cancel", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "cancelled"
+      ? "Production cancelled. The worker will continue with the next queued production."
+      : "Cancellation requested. The current shot will finish safely before the next queued production starts.");
   } catch (error) {
     showToast(error.message, true);
     button.disabled = false;
+    button.textContent = "Cancel job";
   }
 }
+
+async function pauseProduction(jobId, button) {
+  button.disabled = true;
+  button.textContent = "Pausing…";
+  try {
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/pause", { method: "POST" });
+    replaceProductionCard(updated);
+    showToast(updated.status === "paused"
+      ? "Production paused. Saved checkpoints are preserved."
+      : "Pause requested. Will pause after the current shot finishes.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = "Pause";
+  }
+}
+
+async function resumeProductionJob(jobId, button, includeSubtitles = null) {
+  button.disabled = true;
+  button.textContent = "Resuming…";
+  try {
+    const body = includeSubtitles === null ? {} : { include_subtitles: includeSubtitles };
+    const updated = await api("/api/productions/" + encodeURIComponent(jobId) + "/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    replaceProductionCard(updated);
+    showToast("Production resumed from saved checkpoints.");
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+    button.textContent = includeSubtitles === false ? "Resume without subtitles" : "Resume";
+  }
+}
+
+$("productionIncludeSubtitles")?.addEventListener("change", () => {
+  const box = $("subtitleOptionsContainer");
+  if (box) box.hidden = !$("productionIncludeSubtitles").checked;
+});
 
 $("startProductionBtn").addEventListener("click", startProduction);
 $("subtitleTranslationKeyForm").addEventListener("submit", saveSubtitleTranslationKey);
@@ -1481,9 +1739,13 @@ document.querySelectorAll('input[name="visualStyle"]').forEach((radio) => {
   radio.addEventListener("change", loadProductionOptions);
 });
 $("productionEngine").addEventListener("change", () => {
+  if ($("productionEngine").value === "conventional" && $("productionVisualStyle").value === "realistic") {
+    $("productionVisualStyle").value = "3d";
+  }
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+  updateCinemaExportPreview();
 });
 document.querySelectorAll('input[name="productionEngineChoice"]').forEach((radio) => {
   radio.addEventListener("change", () => {
@@ -1496,7 +1758,12 @@ $("productionVisualStyle").addEventListener("change", () => {
   loadProductionOptions();
   updateConventional3DPanel();
   updateProductionEngineNote();
+  updateCinemaExportPreview();
 });
 
+["productionResolution", "productionFrameRate", "productionAspectRatio", "productionFitMode", "productionVideoCodec", "productionAudioProfile"].forEach((id) => {
+  $(id).addEventListener("change", updateCinemaExportPreview);
+});
+updateCinemaExportPreview();
 updateConventional3DPanel();
 updateProductionEngineNote();

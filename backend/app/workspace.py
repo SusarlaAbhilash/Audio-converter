@@ -9,8 +9,17 @@ from pydantic import BaseModel, Field, SecretStr
 from .auth import get_current_user
 from . import user_storage
 from .media_jobs import MediaJobError, submit_video_generation
-from .production_service import ProductionError, submit_production, get_production, request_cancel
+from .production_service import (
+    ProductionError,
+    get_production,
+    list_productions,
+    request_cancel,
+    request_pause,
+    resume_production,
+    submit_production,
+)
 from . import project_database
+from . import renderer_control
 
 router = APIRouter(prefix="/api", tags=["workspace"])
 
@@ -74,6 +83,12 @@ class ProductionRequest(BaseModel):
     visual_style: str = Field(default="realistic", pattern=r"^(realistic|3d|2d)$")
     shot_duration: int = Field(default=8, ge=5, le=10)
     orientation: str = Field(default="landscape", pattern=r"^(landscape|portrait)$")
+    resolution: str = Field(default="720p", pattern=r"^(720p|1080p|2k_dci|qhd|4k_uhd|4k_dci)$")
+    frame_rate: int = Field(default=24, ge=24, le=60)
+    aspect_ratio: str = Field(default="16:9", pattern=r"^(1\.43|1\.90|2\.39|16:9)$")
+    fit_mode: str = Field(default="fit", pattern=r"^(fit|fill)$")
+    video_codec: str = Field(default="h264", pattern=r"^(h264|hevc)$")
+    audio_profile: str = Field(default="stereo_aac", pattern=r"^(dual_ac3|stereo_aac|surround_ac3|wav_master)$")
     subtitle_languages: list[str] = Field(default_factory=lambda: ["en-IN", "te-IN"], min_length=1, max_length=23)
     audio_asset_id: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{32}$")
     audio_cues: list[SpatialAudioCueRequest] = Field(default_factory=list, max_length=80)
@@ -380,6 +395,12 @@ def create_movie_production(request: ProductionRequest, user: dict = Depends(get
             visual_style=request.visual_style,
             shot_duration=request.shot_duration,
             orientation=request.orientation,
+            resolution=request.resolution,
+            frame_rate=request.frame_rate,
+            aspect_ratio=request.aspect_ratio,
+            fit_mode=request.fit_mode,
+            video_codec=request.video_codec,
+            audio_profile=request.audio_profile,
             subtitle_languages=request.subtitle_languages,
             audio_asset_id=request.audio_asset_id,
             audio_cues=[cue.model_dump() for cue in request.audio_cues],
@@ -406,7 +427,7 @@ def list_movie_productions(project_id: str, user: dict = Depends(get_current_use
     try:
         if not project_database.enabled():
             return {"items": []}
-        return {"items": project_database.list_jobs(user["uid"], project_id)}
+        return {"items": list_productions(user["uid"], project_id)}
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not list production jobs: {exc}") from exc
 
@@ -423,10 +444,35 @@ def movie_production_status(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+class ProductionResumeRequest(BaseModel):
+    include_subtitles: bool | None = None
+
+
 @router.post("/productions/{job_id}/cancel")
 def cancel_movie_production(job_id: str, user: dict = Depends(get_current_user)):
     try:
         return request_cancel(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/productions/{job_id}/pause")
+def pause_movie_production(job_id: str, user: dict = Depends(get_current_user)):
+    try:
+        return request_pause(job_id, user["uid"])
+    except ProductionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/productions/{job_id}/resume")
+def resume_movie_production(
+    job_id: str,
+    request: ProductionResumeRequest | None = None,
+    user: dict = Depends(get_current_user),
+):
+    try:
+        include_subtitles = request.include_subtitles if request else None
+        return resume_production(job_id, user["uid"], include_subtitles=include_subtitles)
     except ProductionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -486,3 +532,27 @@ def media_signed_url(
     except user_storage.UserStorageError as exc:
         status = 404 if "not found" in str(exc).lower() else 503
         raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.get("/renderer/status")
+def renderer_status(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.get_renderer_status()
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/renderer/start")
+def start_renderer(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.control_renderer("start")
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/renderer/stop")
+def stop_renderer(user: dict = Depends(get_current_user)):
+    try:
+        return renderer_control.control_renderer("stop")
+    except renderer_control.RendererControlError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

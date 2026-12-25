@@ -7,25 +7,47 @@ StudioVoice is a browser-based film-previsualization and narration workspace. Pr
 
 Both engines share the screenplay, characters, project media library, storyboard/job database and production progress UI.
 
-## Accounts, projects and cross-device persistence
+## Single-owner access, projects and cross-device persistence
 
-- Firebase Authentication supports Google and email/password login.
-- FastAPI verifies Firebase ID tokens and derives the user ID from the verified token.
-- Firestore is the database of record when STUDIOVOICE_DATABASE_BACKEND=firestore.
+- StudioVoice uses a private single-owner sign-in. There is no public registration, Firebase Authentication, or Google Sign-In flow.
+- FastAPI verifies a revocable, server-side session cookie. Session records and login throttling are stored in Firestore.
+- The owner email and scrypt password hash are configured through Secret Manager-backed environment variables. The session signing secret is also stored in Secret Manager.
+- All projects, jobs, settings and media belong to one stable `STUDIOVOICE_OWNER_ID`. The ID is server-configured; the browser cannot supply or change it.
+- Firestore is the database of record when `STUDIOVOICE_DATABASE_BACKEND=firestore`.
 - Projects, screenplay text, voice assignments, characters, media manifests, storage counters, production jobs, scene/shot checkpoints, progress events and output IDs are stored in Firestore.
 - Long screenplay and attached text are split into ordered Firestore chunks.
 - Audio, video and image bytes are stored in private Cloud Storage; Firestore stores their object references and metadata.
-- Signing in with the same account on another device retrieves the same projects, production jobs and media.
-- Large uploads use authenticated Cloud Storage resumable sessions.
+- Signing in with the same owner credentials on another device retrieves the same projects, production jobs and media.
+- Large uploads use authenticated Cloud Storage resumable sessions protected by the owner session and CSRF token.
 - Playback/download uses short-lived signed GCS URLs issued after server-side ownership verification.
+- Logout revokes the server-side Firestore session; expired or revoked sessions cannot access protected API routes.
 - Users can delete media from Audio Library or Video Library. The API deletes the object, its object generations, attached text and Firestore metadata, then frees the storage quota.
 
 Default Firestore-mode quotas:
 - 12 GiB per project.
-- 18 GiB per Firebase account across projects.
+- 18 GiB for the single StudioVoice owner.
 - 8 GiB maximum final MP4 output.
 
-Override with STUDIOVOICE_PROJECT_QUOTA_BYTES, STUDIOVOICE_USER_QUOTA_BYTES and STUDIOVOICE_MAX_OUTPUT_BYTES. These are media-library quotas, not VM boot-disk capacity.
+Override with `STUDIOVOICE_PROJECT_QUOTA_BYTES`, `STUDIOVOICE_USER_QUOTA_BYTES` and `STUDIOVOICE_MAX_OUTPUT_BYTES`. These are media-library quotas, not VM boot-disk capacity.
+
+### Configure the single-owner login
+
+Generate a password hash locally (the password itself is entered through a hidden terminal prompt):
+
+```bash
+python tools/generate_admin_password_hash.py
+```
+
+Store the generated hash and a high-entropy session secret in Secret Manager. Do not commit either value or paste the owner password into source code:
+
+```bash
+gcloud secrets create studiovoice-admin-password-hash --replication-policy=automatic
+python tools/generate_admin_password_hash.py | gcloud secrets versions add studiovoice-admin-password-hash --data-file=-
+gcloud secrets create studiovoice-session-secret --replication-policy=automatic
+openssl rand -hex 32 | gcloud secrets versions add studiovoice-session-secret --data-file=-
+```
+
+Grant the Cloud Run API service account `roles/secretmanager.secretAccessor` on those two secrets. Configure the existing service with `STUDIOVOICE_OWNER_EMAIL`, a stable `STUDIOVOICE_OWNER_ID`, and the two Secret Manager references. The default owner ID is `studiovoice-owner`; when preserving data created under an earlier Firebase UID, set `STUDIOVOICE_OWNER_ID` to that exact old UID instead. Do not change the owner ID after creating projects or media.
 
 ## Separate workspaces
 
@@ -129,7 +151,7 @@ gcloud config set project "$GCP_PROJECT_ID"
 bash deploy/gcp/bootstrap.sh
 ~~~
 
-Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore. Configure Firebase sign-in and migrate existing GCS project metadata using tools/migrate_gcs_to_firestore.py --uid FIREBASE_UID. Then build/deploy the speech, Conventional Cinema and AI Cinema workers according to the deployment guide.
+Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore and the single-owner session secrets described above. If existing GCS project manifests were created under a previous owner ID, migrate them using tools/migrate_gcs_to_firestore.py --uid STUDIOVOICE_OWNER_ID. For previously existing Firestore projects, retain the same owner ID so their documents remain under the same studiovoiceUsers/{owner_id} namespace. Then build/deploy the speech, Conventional Cinema and AI Cinema workers according to the deployment guide.
 
 ### Container images
 
@@ -139,7 +161,7 @@ Deploy the API with STUDIOVOICE_DATABASE_BACKEND=firestore. Configure Firebase s
 - workers/gpu/video.Dockerfile: Wan 2.2 AI Cinema GPU worker.
 - workers/conventional/Dockerfile: CPU Conventional Cinema worker with headless Blender, FFmpeg, Cycles CPU rendering and model-import support.
 
-Do not expose worker ports or the Cloud Storage bucket publicly. Cloud Run must allow users to load the sign-in UI; protected data endpoints verify Firebase ID tokens. Keep STUDIOVOICE_AUTH_DISABLED unset/false in production.
+Do not expose worker ports or the Cloud Storage bucket publicly. Cloud Run allows the browser to load the sign-in UI, while FastAPI protects every API route except public health/config and the sign-in bootstrap routes. Keep the single-owner session secrets configured in production; there is no authentication-disable switch.
 
 ## Main production API routes
 

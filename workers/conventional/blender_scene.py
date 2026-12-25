@@ -833,7 +833,7 @@ def add_image_backdrop(image_path):
     return plate
 
 
-def add_camera_and_lighting(shot, width, height, frame_count):
+def add_camera_and_lighting(shot, width, height, frame_count, aspect_ratio="16:9"):
     shot_type = shot.get("shot_type", "action_coverage")
     if shot_type == "establishing":
         target = Vector((0, 1.8, 1.15))
@@ -858,6 +858,14 @@ def add_camera_and_lighting(shot, width, height, frame_count):
     camera = bpy.context.object
     camera.name = "Cinematic camera"
     camera.data.lens = focal
+    # Large-format 1.43 preserves the horizontal view and reveals more above/below.
+    # Digital 1.90 preserves the vertical view and reveals additional side coverage.
+    if aspect_ratio == "1.43":
+        camera.data.sensor_fit = "HORIZONTAL"
+    elif aspect_ratio in {"1.90", "2.39"}:
+        camera.data.sensor_fit = "VERTICAL"
+    else:
+        camera.data.sensor_fit = "AUTO"
     camera.data.dof.use_dof = shot_type == "dialogue_closeup"
     camera.data.dof.focus_object = focus
     camera.data.dof.aperture_fstop = 3.2
@@ -896,10 +904,20 @@ def main():
     frames = 3 if smoke_test else duration * 24
     fps = 3 if smoke_test else 24
     orientation = config.get("orientation", "landscape")
+    aspect_text = str(config.get("aspect_ratio") or ("9:16" if orientation == "portrait" else "16:9"))
+    aspect_ratio = (float(aspect_text.split(":")[0]) / float(aspect_text.split(":")[1])) if ":" in aspect_text else float(aspect_text)
+    if aspect_text == "16:9" and orientation == "portrait":
+        aspect_ratio = 9 / 16
     if smoke_test:
-        width, height = (180, 320) if orientation == "portrait" else (320, 180)
+        if aspect_ratio < 1:
+            width, height = 180, int(round((180 / aspect_ratio) / 2) * 2)
+        else:
+            height, width = 180, int(round((180 * aspect_ratio) / 2) * 2)
     else:
-        width, height = (720, 1280) if orientation == "portrait" else (1280, 720)
+        if aspect_ratio < 1:
+            width, height = 720, int(round((720 / aspect_ratio) / 2) * 2)
+        else:
+            height, width = 720, int(round((720 * aspect_ratio) / 2) * 2)
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 
@@ -936,7 +954,7 @@ def main():
     world.node_tree.nodes["Background"].inputs[0].default_value = (0.028, 0.038, 0.055, 1)
     world.node_tree.nodes["Background"].inputs[1].default_value = 0.32
     bpy.context.scene.world = world
-    add_camera_and_lighting(shot, width, height, frames)
+    add_camera_and_lighting(shot, width, height, frames, aspect_ratio=aspect_text)
 
     scene = bpy.context.scene
     # Conventional workers may be CPU-only GCE VMs. Cycles CPU avoids relying on
@@ -944,7 +962,7 @@ def main():
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = max(4, min(128, int(os.environ.get("STUDIOVOICE_3D_SAMPLES", "12"))))
-    scene.cycles.use_denoising = True
+    scene.cycles.use_denoising = bool(getattr(bpy.app.build_options, "openimagedenoise", False))
     scene.cycles.max_bounces = 4
     scene.cycles.diffuse_bounces = 2
     scene.cycles.glossy_bounces = 2

@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
 import uuid
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,9 +18,48 @@ from google.cloud import pubsub_v1, storage
 
 from backend.app import project_database
 from backend.app.production_service import advance_production, complete_shot, fail_production, recover_stale_productions
+from backend.app.speech.maya_http import LocalTTSHTTP
 from workers.conventional.renderer import render_conventional_shot
 from workers.conventional.blender_engine import render_conventional_3d_shot
-from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_clip
+from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_audio, save_intermediate_clip
+
+_DEFAULT_DIALOGUE_VOICES = ("Satvik", "Charvi", "Anirban", "Ahana", "Nakul", "Vaidehi")
+
+
+def _infer_speech_language(text: str) -> str:
+    return "te" if re.search(r"[\u0c00-\u0c7f]", text or "") else "en"
+
+
+def _resolve_dialogue_voice(assignments: dict[str, Any], speaker: str, text: str) -> tuple[str, str]:
+    language = _infer_speech_language(text)
+    key = str(speaker or "NARRATOR").strip().upper()
+    assignment = next(
+        (value for name, value in (assignments or {}).items() if str(name).strip().upper() == key),
+        None,
+    )
+    voice = ((assignment or {}).get("voices") or {}).get(language)
+    if voice:
+        return language, str(voice)
+    if key in {"NARRATOR", ""}:
+        return language, "Satvik"
+    index = sum(ord(ch) for ch in key) % len(_DEFAULT_DIALOGUE_VOICES)
+    return language, _DEFAULT_DIALOGUE_VOICES[index]
+
+
+def _write_pcm_wav(audio_bytes: bytes, destination: Path, sample_rate: int = 24000) -> float:
+    """Persist TTS output (raw 24 kHz mono 16-bit PCM or RIFF WAV) as a valid WAV file."""
+    if not audio_bytes:
+        raise ValueError("TTS service returned empty audio.")
+    if audio_bytes[:4] == b"RIFF":
+        destination.write_bytes(audio_bytes)
+        with wave.open(str(destination), "rb") as wav_file:
+            return wav_file.getnframes() / float(wav_file.getframerate())
+    with wave.open(str(destination), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(audio_bytes)
+    return len(audio_bytes) / float(sample_rate * 2)
 
 LOG = logging.getLogger("studiovoice.conventional_worker")
 PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ["GCP_PROJECT_ID"]
@@ -74,6 +115,35 @@ class ConventionalCinemaWorker:
         thread.start()
         return thread
 
+    def _finalize_cancelled_shot(
+        self, job_id: str, scene_id: str, shot_id: str
+    ) -> bool:
+        """Stop a cancelled movie at the current shot boundary.
+
+        The callback acknowledges this Pub/Sub message after returning. With
+        max_messages=1, the next queued production message is then delivered
+        to this worker automatically.
+        """
+        latest = project_database.get_job(job_id)
+        if not latest or not latest.get("cancel_requested"):
+            return False
+        result = project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=self.worker_id,
+            stage_detail=(
+                "Production cancelled at a safe shot boundary. "
+                "Completed checkpoints are preserved; the worker will process the next queued production."
+            ),
+        )
+        LOG.info(
+            "Conventional production cancellation finalized for %s (status=%s)",
+            job_id,
+            result.get("status"),
+        )
+        return result.get("status") in {"cancelled", "completed", "failed", "superseded"}
+
     def process_shot(self, event: dict[str, Any]) -> None:
         job_id = str(event.get("job_id", ""))
         scene_id = str(event.get("scene_id", ""))
@@ -81,10 +151,25 @@ class ConventionalCinemaWorker:
         job = project_database.get_job(job_id)
         if not job or job.get("engine") != "conventional" or job.get("job_type") != "movie_production":
             raise ValueError("Conventional production job was not found.")
-        if job.get("status") in {"completed", "failed", "cancelled"}:
+        if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
+            return
+        if job.get("pause_requested"):
+            project_database.update_job(job_id, {
+                "status": "paused",
+                "current_stage": "paused",
+                "stage_detail": "Production paused at a safe shot boundary. Completed checkpoints are preserved.",
+            })
             return
         if job.get("cancel_requested"):
-            advance_production(job_id)
+            project_database.finalize_production_cancellation(
+                job_id,
+                scene_id=scene_id,
+                shot_id=shot_id,
+                stage_detail=(
+                    "Production cancelled before this queued shot started. "
+                    "The worker will continue with the next queued production."
+                ),
+            )
             return
         scenes = project_database.list_scenes(job_id)
         scene = next((item for item in scenes if item["scene_id"] == scene_id), None)
@@ -97,6 +182,9 @@ class ConventionalCinemaWorker:
             return
         claim = project_database.claim_shot(job_id, scene_id, shot_id, self.worker_id)
         if claim == "busy":
+            return
+        if claim == "cancelled":
+            project_database.finalize_production_cancellation(job_id)
             return
         if claim == "completed":
             advance_production(job_id)
@@ -132,7 +220,9 @@ class ConventionalCinemaWorker:
                 background_path = download_gcs_uri(background_uri, Path(temp) / "scene-background")
             output = Path(temp) / f"{shot_id}.mp4"
             duration = int(job.get("shot_duration_seconds", 8))
-            if job.get("visual_style") == "3d":
+            if self._finalize_cancelled_shot(job_id, scene_id, shot_id):
+                return
+            if job.get("visual_style") in {"3d", "realistic"}:
                 # Resolve only private model assets attached to this authenticated
                 # project/job. The renderer never sees client-provided URLs or paths.
                 profiles = list(job.get("character_profiles") or [])
@@ -149,6 +239,7 @@ class ConventionalCinemaWorker:
                     shot=shot,
                     visual_style="3d",
                     orientation=job.get("orientation", "landscape"),
+                    aspect_ratio=str((job.get("export_profile") or {}).get("aspect_ratio") or ("9:16" if job.get("orientation") == "portrait" else "16:9")),
                     duration_seconds=duration,
                     destination=output,
                     characters=profiles,
@@ -158,13 +249,52 @@ class ConventionalCinemaWorker:
                 render_conventional_shot(
                     scene=scene,
                     shot=shot,
-                    visual_style=job.get("visual_style", "realistic"),
+                    visual_style=job.get("visual_style", "2d"),
                     orientation=job.get("orientation", "landscape"),
+                    aspect_ratio=str((job.get("export_profile") or {}).get("aspect_ratio") or ("9:16" if job.get("orientation") == "portrait" else "16:9")),
                     duration_seconds=duration,
                     destination=output,
                     reference_image=str(reference_path) if reference_path else None,
                     background_image=str(background_path) if background_path else None,
                 )
+            # Rendering is intentionally allowed to finish the current shot
+            # before stopping. Re-check before uploading its clip so a cancelled
+            # job does not leave an unreferenced temporary object in GCS.
+            if self._finalize_cancelled_shot(job_id, scene_id, shot_id):
+                return
+            dialogue_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
+            if dialogue_text and not job.get("audio_uri") and not shot.get("dialogue_audio_cue"):
+                if not os.environ.get("STUDIOVOICE_TTS_URL") or not os.environ.get("STUDIOVOICE_TTS_TOKEN"):
+                    raise RuntimeError(
+                        "Conventional Cinema dialogue requires STUDIOVOICE_TTS_URL and STUDIOVOICE_TTS_TOKEN "
+                        "for the authenticated private speech service."
+                    )
+                speech_speaker = str(shot.get("speech_speaker") or shot.get("speaker") or "NARRATOR")
+                language, voice_id = _resolve_dialogue_voice(
+                    job.get("voice_assignments") or {}, speech_speaker, dialogue_text
+                )
+                tts_bytes = LocalTTSHTTP().synthesize(dialogue_text, language, voice_id)
+                audio_path = Path(temp) / f"{shot_id}-dialogue.wav"
+                audio_duration = _write_pcm_wav(tts_bytes, audio_path)
+                audio_record = save_intermediate_audio(job_id, scene_id, shot_id, audio_path)
+                dialogue_cue = {
+                    "gs_uri": audio_record["uri"],
+                    "start_seconds": float(shot.get("timeline_start_seconds", 0)) + 0.25,
+                    "duration_seconds": audio_duration,
+                    "from_azimuth": 0,
+                    "to_azimuth": 0,
+                    "gain_db": 0,
+                    "lfe_send": 0,
+                    "mode": "point",
+                    "speaker": speech_speaker,
+                    "language": language,
+                    "voice": voice_id,
+                }
+                project_database.update_shot(job_id, scene_id, shot_id, {
+                    "dialogue_audio_cue": dialogue_cue,
+                    "speech_language": language,
+                    "speech_voice": voice_id,
+                })
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output)
 
         complete_shot(

@@ -26,7 +26,7 @@ from .audio_jobs import (
     request_cancel_audio_render,
 )
 from .media_jobs import MediaJobError, submit_character_design, get_media_job, download_media_asset, approve_character_design
-from .auth import get_current_user
+from .auth import get_current_user, router as auth_router, single_owner_auth_middleware
 from . import user_storage
 from .workspace import router as workspace_router
 
@@ -43,8 +43,9 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="StudioVoice", version="0.2.0",
-              description="English and Telugu screenplay narration studio", lifespan=lifespan)
+app = FastAPI(title="StudioVoice", version="0.3.0",
+              description="Single-owner screenplay, audio and cinema studio", lifespan=lifespan)
+app.middleware("http")(single_owner_auth_middleware)
 
 
 class ParseRequest(BaseModel):
@@ -90,14 +91,11 @@ class VoicePreviewRequest(BaseModel):
 
 @app.get("/api/config")
 def public_config():
+    # Public bootstrap configuration contains no credentials or secret material.
     return {
-        "firebase": {
-            "apiKey": os.environ.get("STUDIOVOICE_FIREBASE_API_KEY", ""),
-            "authDomain": os.environ.get("STUDIOVOICE_FIREBASE_AUTH_DOMAIN", ""),
-            "projectId": os.environ.get("FIREBASE_PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT", ""),
-            "appId": os.environ.get("STUDIOVOICE_FIREBASE_APP_ID", ""),
-        },
-        "auth_required": os.environ.get("STUDIOVOICE_AUTH_DISABLED", "").lower() != "true",
+        "auth_mode": "single_owner",
+        "auth_required": True,
+        "database_backend": os.environ.get("STUDIOVOICE_DATABASE_BACKEND", "gcs").lower(),
     }
 
 
@@ -339,6 +337,7 @@ def index():
     return FileResponse(FRONTEND / "index.html")
 
 
+app.include_router(auth_router)
 app.include_router(workspace_router)
 
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")

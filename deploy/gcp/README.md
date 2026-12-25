@@ -6,7 +6,7 @@ This is a deployment scaffold for the GCP-first StudioVoice architecture. It cre
 
 | Service | Runtime | Responsibility |
 |---|---|---|
-| API + web UI | Cloud Run CPU service | Firebase login, screenplay parsing, project API, job submission and progress |
+| API + web UI | Cloud Run CPU service | Single-owner session login, screenplay parsing, project API, job submission and progress |
 | Database | Firestore Native | Project, screenplay, character, media, scene/shot, job, lease, quota and ETA metadata |
 | Speech worker | Private CPU VM/container | Mithi v1 Edge English/Telugu WAV generation |
 | Conventional Cinema worker | Private CPU VM/container | Blender Cycles 3D actors/environments and imported rigs, plus retained 2D/2.5D shots; FFmpeg assembly |
@@ -94,11 +94,11 @@ gcloud run deploy studiovoice-api \
   --region "$GCP_REGION" \
   --service-account "studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com" \
   --allow-unauthenticated \
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,FIREBASE_PROJECT_ID=$GCP_PROJECT_ID,STUDIOVOICE_DATABASE_BACKEND=firestore,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080,STUDIOVOICE_FIREBASE_API_KEY=$FIREBASE_WEB_API_KEY,STUDIOVOICE_FIREBASE_AUTH_DOMAIN=$FIREBASE_AUTH_DOMAIN,STUDIOVOICE_FIREBASE_APP_ID=$FIREBASE_WEB_APP_ID" \
-  --set-secrets "STUDIOVOICE_TTS_TOKEN=studiovoice-tts-token:latest"
+  --update-env-vars "GOOGLE_CLOUD_PROJECT=$GCP_PROJECT_ID,STUDIOVOICE_DATABASE_BACKEND=firestore,STUDIOVOICE_GCS_BUCKET=$STUDIOVOICE_GCS_BUCKET,STUDIOVOICE_MEDIA_TOPIC=$STUDIOVOICE_MEDIA_TOPIC,STUDIOVOICE_TTS_URL=http://PRIVATE_SPEECH_WORKER_IP:8080,STUDIOVOICE_OWNER_EMAIL=YOUR_OWNER_EMAIL,STUDIOVOICE_OWNER_ID=studiovoice-owner,STUDIOVOICE_SESSION_TTL_SECONDS=604800" \
+  --update-secrets "STUDIOVOICE_TTS_TOKEN=studiovoice-tts-token:latest,STUDIOVOICE_ADMIN_PASSWORD_HASH=studiovoice-admin-password-hash:latest,STUDIOVOICE_SESSION_SECRET=studiovoice-session-secret:latest"
 ```
 
-Cloud Run must allow the browser to load the sign-in page and public Firebase configuration. Protected project, media, audio-render and video-generation endpoints verify Firebase ID tokens in FastAPI; do not disable that application-level authentication. Configure Cloud Run egress/VPC connectivity so the API can reach the private speech worker. Do not expose the speech worker port to the public internet.
+Cloud Run must allow the browser to load the sign-in page. FastAPI protects all API routes except the public health/config and single-owner login/session bootstrap routes. The owner password hash and session-signing secret are injected from Secret Manager; do not put the plaintext password or session secret in environment values, source code, images or shell history. Configure Cloud Run egress/VPC connectivity so the API can reach the private speech worker. Do not expose the speech worker port to the public internet.
 
 ## 4. Run the private CPU speech worker
 
@@ -164,25 +164,37 @@ Use Secret Manager or the VM's attached identity rather than storing a long-live
 - The character worker and speech worker are private services. Do not use `--allow-unauthenticated`, public bucket ACLs, or public firewall rules for either worker.
 - This repository implements WAV narration, original character portrait generation, and individual Wan 2.2 text/image-to-video shot generation. The full screenplay-to-storyboard planner, multi-shot timeline editor, EchoMimic talking-character animation, Telugu lip-sync and final multi-scene MP4 assembly remain future milestones.
 
-## Firebase Authentication setup
+## Single-owner authentication setup
 
-Firebase Authentication is the login provider for the cross-device project library. In Firebase Console:
+StudioVoice does not use single-owner authentication. The browser signs in with one owner email and password. FastAPI issues an HTTP-only, Secure, SameSite=Lax session cookie; session records are stored in Firestore so logout revokes the session across instances. Unsafe API requests must include the matching CSRF cookie value in the `X-CSRF-Token` header.
 
-1. Add Firebase Authentication to the same Firebase project as this GCP deployment.
-2. Under Authentication → Sign-in method, enable Google and Email/Password providers.
-3. Add the Cloud Run domain (and any custom StudioVoice domain) to Authentication → Settings → Authorized domains.
-4. Register a Firebase Web app and copy its apiKey, authDomain and appId values.
-5. Set FIREBASE_PROJECT_ID to the Firebase project ID. The STUDIOVOICE_FIREBASE_* values in the Cloud Run deploy command are the Firebase web app configuration.
-
-Example environment values before the deploy command:
+Generate the owner password hash on a trusted machine. The helper prompts without echoing the password and prints only a scrypt hash:
 
 ```bash
-export FIREBASE_WEB_API_KEY="your-firebase-web-api-key"
-export FIREBASE_AUTH_DOMAIN="your-project.firebaseapp.com"
-export FIREBASE_WEB_APP_ID="1:...:web:..."
+python tools/generate_admin_password_hash.py
 ```
 
-The web API key and app ID are public Firebase application configuration, not server secrets. Firebase Admin verifies ID tokens using the Cloud Run service account's Application Default Credentials. Do not set STUDIOVOICE_AUTH_DISABLED=true in production. The same Google/email login on each device resolves to the same Firebase UID and therefore the same private GCS project prefix.
+Create the two secrets if they do not already exist, add secret versions, and grant the Cloud Run API service account access to only these secrets:
+
+```bash
+gcloud secrets create studiovoice-admin-password-hash --replication-policy=automatic
+python tools/generate_admin_password_hash.py | gcloud secrets versions add studiovoice-admin-password-hash --data-file=-
+gcloud secrets create studiovoice-session-secret --replication-policy=automatic
+openssl rand -hex 32 | gcloud secrets versions add studiovoice-session-secret --data-file=-
+
+API_SA="studiovoice-api@$GCP_PROJECT_ID.iam.gserviceaccount.com"
+for SECRET in studiovoice-admin-password-hash studiovoice-session-secret; do
+  gcloud secrets add-iam-policy-binding "$SECRET" \
+    --member="serviceAccount:$API_SA" \
+    --role="roles/secretmanager.secretAccessor"
+done
+```
+
+Set `STUDIOVOICE_OWNER_EMAIL` to the one email address allowed to sign in. Set `STUDIOVOICE_OWNER_ID` to a stable owner namespace (default: `studiovoice-owner`). Do not change it after projects or media have been created. If earlier data already exists beneath `studiovoice/users/{legacy_uid}/` or `studiovoiceUsers/{legacy_uid}`, use that exact legacy UID as `STUDIOVOICE_OWNER_ID` to keep it accessible; do not create a new namespace until the old data has been inspected.
+
+Use Cloud Run `--update-secrets` for `STUDIOVOICE_ADMIN_PASSWORD_HASH` and `STUDIOVOICE_SESSION_SECRET`, and `--update-env-vars` for the owner email, stable owner ID and session TTL. Keep the existing TTS secret mapping. The API service account must retain Firestore access (`roles/datastore.user`) for owner sessions and StudioVoice data. No Firebase project, Firebase Web App, Firebase Auth provider or Firebase API key is required.
+
+For local HTTP development only, set `STUDIOVOICE_COOKIE_SECURE=false`; leave the default secure-cookie behavior enabled on the HTTPS Cloud Run service.
 
 ## Deploy the Wan 2.2 video worker
 
@@ -211,10 +223,10 @@ The worker consumes from the dedicated video subscription, writes progress/scene
 Project metadata, screenplay text, voice assignments, uploaded reference images, generated audio, generated video and uploaded media are stored in the private bucket beneath:
 
 ```
-studiovoice/users/FIREBASE_UID/projects/PROJECT_ID/...
+studiovoice/users/STUDIOVOICE_OWNER_ID/projects/PROJECT_ID/...
 ```
 
-The Firebase UID is obtained from a verified ID token; the application does not trust a user-supplied UID. Audio and Video Library pages list media for the selected project. Playback/download links are short-lived signed Cloud Storage URLs issued only after an ownership check.
+The owner ID is read only from server configuration; the application never trusts a browser-supplied owner ID. Audio and Video Library pages list media for the selected project. Playback/download links are short-lived signed Cloud Storage URLs issued only after an ownership check.
 
 Large audio/video uploads use a GCS resumable session: FastAPI authenticates the user and creates a session for an object under that user's project path, then the browser PUTs the file directly to Cloud Storage. This avoids proxying a 500 MB audio or 2 GB video through the Cloud Run request, which has a 32 MiB HTTP/1 request size limit. The browser notifies FastAPI after the upload completes, and the server verifies object size/type before creating its media manifest. The session URI is a bearer upload credential, so keep it private and use HTTPS. The bucket CORS config is required for browser uploads.
 
@@ -222,7 +234,7 @@ Deleting a library item removes its media object, all object generations, attach
 
 ## Long-form movie production: Firestore, CPU Conventional Cinema and AI Cinema
 
-Movie production and Audio Studio WAV rendering are durable server-side workflows. The browser only submits a task and displays Firestore job state; it does not own, render or cancel accepted work. Switching tabs, closing Chrome, backgrounding a phone, switching apps or signing out does not cancel a task. Only the authenticated project owner can cancel from the explicit Cancel control. Pub/Sub retains messages for seven days, Firestore stores durable job state and leases, and worker recovery requeues abandoned work. A later login with the same Firebase account retrieves the same project, task history and Library media. Workers continue while their VM/container remains running; if a VM is stopped, the job remains saved but processing pauses until that worker starts again.
+Movie production and Audio Studio WAV rendering are durable server-side workflows. The browser only submits a task and displays Firestore job state; it does not own, render or cancel accepted work. Switching tabs, closing Chrome, backgrounding a phone, switching apps or signing out does not cancel a task. Only the authenticated project owner can cancel from the explicit Cancel control. Pub/Sub retains messages for seven days, Firestore stores durable job state and leases, and worker recovery requeues abandoned work. A later login with the configured single-owner credentials retrieves the same project, task history and Library media. Workers continue while their VM/container remains running; if a VM is stopped, the job remains saved but processing pauses until that worker starts again.
 
 ### Database and file storage
 
@@ -242,16 +254,16 @@ Firestore is the database of record for:
 
 Long screenplay and attached script text are split into ordered Firestore chunks to stay below the per-document size limit. Actual WAV, MP4 and image bytes are not stored inside Firestore documents. They remain in the private Cloud Storage bucket, with references recorded in Firestore.
 
-After deploying the new API, migrate existing GCS JSON project manifests for each Firebase account before relying on Firestore as the only metadata backend:
+After deploying the new API, migrate existing GCS JSON project manifests for the configured StudioVoice owner before relying on Firestore as the only metadata backend:
 
 ```bash
 export STUDIOVOICE_DATABASE_BACKEND=firestore
 export GOOGLE_CLOUD_PROJECT="$GCP_PROJECT_ID"
 export STUDIOVOICE_GCS_BUCKET="your-private-bucket"
-python tools/migrate_gcs_to_firestore.py --uid "FIREBASE_AUTH_UID"
+python tools/migrate_gcs_to_firestore.py --uid "$STUDIOVOICE_OWNER_ID"
 ```
 
-Run this once for every existing Firebase user who has previous cloud projects. Existing binary files stay at their current Cloud Storage object names; the migration imports their metadata and any attached screenplay text. It does not migrate files that existed only on a local computer.
+Run this once for the chosen owner ID if that GCS namespace already contains project manifests. Existing binary files stay at their current Cloud Storage object names; the migration imports their metadata and any attached screenplay text. It does not migrate files that existed only on a local computer. Do not run it against a new owner namespace unless that prefix actually contains legacy project manifests.
 
 ### Queue and independent background workers
 

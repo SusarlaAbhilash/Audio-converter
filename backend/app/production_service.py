@@ -17,6 +17,7 @@ from .storyboard import StoryboardError, build_storyboard
 from .speech.language import infer_speech_language
 from .voices import get_voice
 from .subtitles import DEFAULT_SUBTITLE_LANGUAGES, normalize_subtitle_languages
+from .cinema_export import normalize_export_profile
 
 
 class ProductionError(RuntimeError):
@@ -63,6 +64,12 @@ def submit_production(
     visual_style: str,
     shot_duration: int = 8,
     orientation: str = "landscape",
+    resolution: str = "720p",
+    frame_rate: int = 24,
+    aspect_ratio: str = "16:9",
+    fit_mode: str = "fit",
+    video_codec: str = "h264",
+    audio_profile: str = "stereo_aac",
     subtitle_languages: list[str] | None = None,
     audio_asset_id: str | None = None,
     audio_cues: list[dict[str, Any]] | None = None,
@@ -82,8 +89,21 @@ def submit_production(
     if orientation not in {"landscape", "portrait"}:
         raise ProductionError("Choose landscape or portrait output.")
     try:
+        export_profile = normalize_export_profile(
+            resolution=resolution, frame_rate=frame_rate, aspect_ratio=aspect_ratio,
+            fit_mode=fit_mode, video_codec=video_codec, audio_profile=audio_profile,
+        )
+    except ValueError as exc:
+        raise ProductionError(str(exc)) from exc
+    if engine == "conventional" and visual_style != "3d" and aspect_ratio != "16:9":
+        raise ProductionError(
+            "True expanded 1.43:1, 1.90:1 or 2.39:1 scene coverage requires AI Cinema outpainting or Conventional 3D camera rendering. "
+            "Conventional 2D/2.5D image plates currently support standard 16:9 only; they will not be cropped and labelled as IMAX."
+        )
+    try:
         selected_subtitle_languages = normalize_subtitle_languages(
-            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES
+            subtitle_languages if subtitle_languages is not None else DEFAULT_SUBTITLE_LANGUAGES,
+            allow_empty=True,
         )
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
@@ -224,6 +244,15 @@ def submit_production(
         "remaining_seconds": int(estimated_total),
         "shot_duration_seconds": shot_duration,
         "orientation": orientation,
+        "export_profile": export_profile,
+        "resolution": export_profile["resolution"],
+        "width": export_profile["width"],
+        "height": export_profile["height"],
+        "fps": export_profile["frame_rate"],
+        "aspect_ratio": export_profile["aspect_ratio"],
+        "fit_mode": export_profile["fit_mode"],
+        "video_codec": export_profile["video_codec"],
+        "audio_profile": export_profile["audio_profile"],
         "subtitle_languages": selected_subtitle_languages,
         "subtitle_translation_model": "sarvam-translate:v1",
         "audio_asset_id": audio_asset_id,
@@ -232,10 +261,9 @@ def submit_production(
         "main_audio_azimuth": float(main_audio_azimuth),
         "audio_export": {
             "container": "mp4",
-            "tracks": [
-                {"codec": "ac3", "channels": 6, "channel_layout": "5.1", "bitrate": 640000, "sample_rate": 48000},
-                {"codec": "ac3", "channels": 2, "channel_layout": "stereo", "bitrate": 224000, "sample_rate": 48000},
-            ],
+            "profile": export_profile["audio_profile"],
+            "tracks": export_profile["audio_tracks"],
+            "separate_master": export_profile["audio_master"],
         },
         "character_id": character_id,
         "character_reference_uri": character_reference_uri,
@@ -310,10 +338,39 @@ def submit_production(
     return document
 
 
+def _finalize_if_never_started_cancelled(
+    job: dict[str, Any],
+    owner_uid: str | None = None,
+) -> dict[str, Any]:
+    """Finalize a queued job whose cancellation was requested before any shot ran."""
+    if (
+        job.get("job_type") == "movie_production"
+        and job.get("cancel_requested")
+        and job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    ):
+        return project_database.finalize_production_cancellation(
+            job["job_id"],
+            owner_uid=owner_uid,
+            stage_detail=(
+                "Queued production cancelled before rendering started. "
+                "The worker will skip this task and continue with the next queued production."
+            ),
+        )
+    return job
+
+
+def list_productions(owner_uid: str, project_id: str) -> list[dict[str, Any]]:
+    jobs = project_database.list_jobs(owner_uid, project_id)
+    return [_finalize_if_never_started_cancelled(job, owner_uid=owner_uid) for job in jobs]
+
+
 def get_production(job_id: str, owner_uid: str, include_shots: bool = False) -> dict[str, Any]:
     job = project_database.get_job(job_id, owner_uid=owner_uid)
     if not job or job.get("job_type") != "movie_production":
         raise ProductionError("Production job was not found.")
+    job = _finalize_if_never_started_cancelled(job, owner_uid=owner_uid)
     scenes = project_database.list_scenes(job_id)
     if include_shots:
         for scene in scenes:
@@ -330,10 +387,105 @@ def request_cancel(job_id: str, owner_uid: str) -> dict[str, Any]:
         raise ProductionError("This production is already finished.")
     if job.get("current_stage") == "assembling":
         raise ProductionError("Final movie assembly has already started and cannot be cancelled safely.")
-    return project_database.update_job(job_id, {
+    if job.get("cancel_requested"):
+        return _finalize_if_never_started_cancelled(job, owner_uid=owner_uid)
+
+    project_database.update_job(job_id, {
         "cancel_requested": True,
-        "stage_detail": "Cancellation requested. The current shot will finish safely.",
+        "cancel_requested_at": _now(),
+        "cancel_requested_by_user": owner_uid,
+        "stage_detail": (
+            "Cancellation requested. The current shot will finish safely; "
+            "the next queued production will start after this task is acknowledged."
+        ),
     }, owner_uid=owner_uid)
+
+    # A never-started queued job has no active render to wait for. Finalize it
+    # immediately; its already-published Pub/Sub event becomes a harmless no-op.
+    never_started = (
+        job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    )
+    if never_started:
+        return project_database.finalize_production_cancellation(
+            job_id,
+            owner_uid=owner_uid,
+            stage_detail=(
+                "Queued production cancelled before rendering started. "
+                "The worker will skip this task and continue with the next queued production."
+            ),
+        )
+    return project_database.get_job(job_id, owner_uid=owner_uid) or job
+
+
+def request_pause(job_id: str, owner_uid: str) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
+        return job
+    if job.get("current_stage") == "assembling":
+        raise ProductionError("Final movie assembly has already started and cannot be paused safely.")
+    never_started = (
+        job.get("status") == "queued"
+        and not job.get("started_at")
+        and job.get("current_stage") in {None, "", "queued"}
+    )
+    if never_started:
+        return project_database.update_job(job_id, {
+            "status": "paused",
+            "current_stage": "paused",
+            "pause_requested": True,
+            "paused_at": _now(),
+            "stage_detail": "Production paused before rendering started. Click Resume when ready.",
+        }, owner_uid=owner_uid)
+    return project_database.update_job(job_id, {
+        "pause_requested": True,
+        "paused_at": _now(),
+        "stage_detail": "Pause requested. Will pause safely after the current shot finishes.",
+    }, owner_uid=owner_uid)
+
+
+def resume_production(
+    job_id: str,
+    owner_uid: str,
+    include_subtitles: bool | None = None,
+) -> dict[str, Any]:
+    job = project_database.get_job(job_id, owner_uid=owner_uid)
+    if not job or job.get("job_type") != "movie_production":
+        raise ProductionError("Production job was not found.")
+    if job.get("status") not in {"paused", "failed", "cancelled"}:
+        raise ProductionError("Only paused, failed, or cancelled productions can be resumed.")
+
+    updates: dict[str, Any] = {
+        "status": "queued",
+        "current_stage": "queued",
+        "pause_requested": False,
+        "cancel_requested": False,
+        "error": None,
+        "assembly_attempts": 0,
+        "stage_detail": "Resuming production from saved checkpoints.",
+    }
+    if include_subtitles is False:
+        updates["subtitle_languages"] = []
+
+    project_database.update_job(job_id, updates, owner_uid=owner_uid)
+
+    for scene in project_database.list_scenes(job_id):
+        if scene.get("status") in {"cancelled", "failed", "paused"}:
+            project_database.update_scene(job_id, scene["scene_id"], {"status": "queued"})
+        for shot in project_database.list_shots(job_id, scene["scene_id"]):
+            if shot.get("status") != "completed":
+                project_database.update_shot(job_id, scene["scene_id"], shot["shot_id"], {
+                    "status": "queued",
+                    "lease_owner": None,
+                    "lease_expires_at": None,
+                    "error": None,
+                })
+
+    advance_production(job_id)
+    return project_database.get_job(job_id, owner_uid=owner_uid) or job
 
 
 def _all_shots(job_id: str) -> list[dict[str, Any]]:
@@ -346,15 +498,21 @@ def advance_production(job_id: str) -> dict[str, Any]:
     if not job:
         raise ProductionError("Production job was not found.")
     if job.get("cancel_requested"):
-        project_database.update_job(job_id, {
-            "status": "cancelled",
-            "current_stage": "cancelled",
-            "progress": min(95, int(job.get("progress", 0))),
-            "stage_detail": "Production cancelled at a safe shot boundary.",
-            "remaining_seconds": 0,
+        return project_database.finalize_production_cancellation(
+            job_id,
+            stage_detail=(
+                "Production cancelled at a safe shot boundary. "
+                "The current Pub/Sub task can now be acknowledged and the next queued production can start."
+            ),
+        )
+    if job.get("pause_requested") or job.get("status") == "paused":
+        return project_database.update_job(job_id, {
+            "status": "paused",
+            "current_stage": "paused",
+            "paused_at": _now(),
+            "stage_detail": "Production paused at a safe shot boundary. Completed checkpoints are preserved.",
         })
-        return {"status": "cancelled"}
-    if job.get("status") in {"completed", "failed", "cancelled"}:
+    if job.get("status") in {"completed", "failed", "cancelled", "paused"}:
         return {"status": job["status"]}
 
     completed = int(job.get("shots_completed", 0))
@@ -455,7 +613,16 @@ def complete_shot(
     if outcome.get("lease_lost"):
         return {"status": "superseded"}
     if outcome.get("cancel_requested"):
-        return advance_production(job_id)
+        return project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=worker_id,
+            stage_detail=(
+                "Production cancelled after the current shot reached its safe boundary. "
+                "Completed shot checkpoints were preserved; the next queued production can start."
+            ),
+        )
     if not outcome.get("newly_completed"):
         # Pub/Sub redelivery after a durable shot checkpoint must not double-count.
         return advance_production(job_id)
@@ -471,6 +638,17 @@ def fail_production(
 ) -> None:
     job = project_database.get_job(job_id)
     if not job:
+        return
+    if job.get("cancel_requested"):
+        project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            stage_detail=(
+                "Production cancelled after the worker stopped. "
+                "Completed shot checkpoints were preserved; the next queued production can start."
+            ),
+        )
         return
     max_retries = int(os.environ.get("STUDIOVOICE_MAX_SHOT_RETRIES", "3"))
     if retryable and scene_id and shot_id:
@@ -519,7 +697,11 @@ def fail_production(
             "stage_detail": "Production task retry limit reached. Completed scene checkpoints are preserved.",
         })
 
-def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, Any]:
+def finish_production(
+    job_id: str,
+    media_record: dict[str, Any],
+    additional_media_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     job = project_database.get_job(job_id)
     if not job:
         raise ProductionError("Production job was not found.")
@@ -533,14 +715,20 @@ def finish_production(job_id: str, media_record: dict[str, Any]) -> dict[str, An
         "shots_completed": job.get("shots_total", 0),
         "scenes_completed": job.get("scenes_total", 0),
         "output_asset_id": media_record["asset_id"],
-        "assets": [{
-            "asset_id": media_record["asset_id"],
-            "project_id": media_record["project_id"],
-            "media_type": "video",
-            "title": media_record["title"],
-            "size_bytes": media_record["size_bytes"],
-            "gs_uri": media_record["gs_uri"],
-        }],
+        "assets": [
+            {
+                "asset_id": item["asset_id"],
+                "project_id": item["project_id"],
+                "media_type": "video",
+                "title": item["title"],
+                "size_bytes": item["size_bytes"],
+                "gs_uri": item["gs_uri"],
+            }
+            for item in [media_record, *(additional_media_records or [])]
+        ],
+        "alternate_output_asset_ids": [
+            item["asset_id"] for item in (additional_media_records or [])
+        ],
         "stage_detail": "Movie completed and saved in the Video Library.",
         "completed_at": _now(),
     })

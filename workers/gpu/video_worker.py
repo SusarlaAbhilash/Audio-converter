@@ -30,12 +30,16 @@ from backend.app import project_database
 from backend.app.production_service import advance_production, complete_shot, fail_production, recover_stale_productions
 from workers.gpu.ai_cinema import (
     build_ai_shot_prompt,
+    build_ai_standard_frame_prompt,
     resolve_voice_assignment,
     select_character_reference,
     stable_shot_seed,
     validate_wan_hardware,
 )
-from workers.production_runtime import assemble_production, save_intermediate_audio, save_intermediate_clip
+from workers.production_runtime import (
+    assemble_production, save_intermediate_audio, save_intermediate_clip, save_intermediate_image,
+)
+from workers.gpu.imax_expansion import generate_scene_frame_variants
 
 LOG = logging.getLogger("studiovoice.video_worker")
 MODEL_ID = "Wan-AI/Wan2.2-TI2V-5B"
@@ -305,6 +309,25 @@ class WanVideoWorker:
         })
 
 
+    def _finalize_cancelled_production_shot(
+        self, job_id: str, scene_id: str, shot_id: str
+    ) -> bool:
+        latest = project_database.get_job(job_id)
+        if not latest or not latest.get("cancel_requested"):
+            return False
+        result = project_database.finalize_production_cancellation(
+            job_id,
+            scene_id=scene_id,
+            shot_id=shot_id,
+            worker_id=self.worker_id,
+            stage_detail=(
+                "AI Cinema production cancelled at a safe shot boundary. "
+                "Completed checkpoints are preserved; the worker will process the next queued production."
+            ),
+        )
+        LOG.info("AI Cinema cancellation finalized for %s (status=%s)", job_id, result.get("status"))
+        return result.get("status") in {"cancelled", "completed", "failed", "superseded"}
+
     def process_production_shot(self, event: dict[str, Any]) -> None:
         job_id = str(event.get("job_id", ""))
         scene_id = str(event.get("scene_id", ""))
@@ -315,7 +338,15 @@ class WanVideoWorker:
         if job.get("status") in {"completed", "failed", "cancelled"}:
             return
         if job.get("cancel_requested"):
-            advance_production(job_id)
+            project_database.finalize_production_cancellation(
+                job_id,
+                scene_id=scene_id,
+                shot_id=shot_id,
+                stage_detail=(
+                    "AI Cinema production cancelled before this queued shot started. "
+                    "The worker will continue with the next queued production."
+                ),
+            )
             return
         scene = next((item for item in project_database.list_scenes(job_id) if item["scene_id"] == scene_id), None)
         shots = project_database.list_shots(job_id, scene_id)
@@ -327,6 +358,9 @@ class WanVideoWorker:
             return
         claim = project_database.claim_shot(job_id, scene_id, shot_id, self.worker_id)
         if claim == "busy":
+            return
+        if claim == "cancelled":
+            project_database.finalize_production_cancellation(job_id)
             return
         if claim == "completed":
             advance_production(job_id)
@@ -349,17 +383,63 @@ class WanVideoWorker:
             })
 
         visual_style = str(job.get("visual_style", "realistic"))
+        export_profile = job.get("export_profile") or {}
+        aspect_ratio = str(export_profile.get("aspect_ratio") or "16:9")
         prompt = build_ai_shot_prompt(job, scene, shot)
         duration = int(shot.get("duration_seconds", job.get("shot_duration_seconds", 8)))
         orientation = str(job.get("orientation", "landscape"))
         frames = frame_count(duration)
         size = video_size(orientation)
-        reference_uri = select_character_reference(job, shot)
         seed = stable_shot_seed(job_id, scene_id, shot_id)
+        reference_uri = select_character_reference(job, shot)
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-ai-shot-{job_id[:8]}-") as temp:
             temp_dir = Path(temp)
             output_path = temp_dir / f"{shot_id}.mp4"
+            scene_image_path = None
+
+            if aspect_ratio in {"1.43", "1.90", "2.39"}:
+                # Generate a protected standard frame first, then outpaint the missing
+                # top/bottom (1.43) or side (1.90 / 2.39) scene content.
+                standard_frame_path = temp_dir / f"{shot_id}-standard-16x9.png"
+                expanded_frame_path = temp_dir / f"{shot_id}-expanded-{aspect_ratio}.png"
+                background_path = None
+                if job.get("background_uri"):
+                    background_path = temp_dir / f"{shot_id}-uploaded-background"
+                    self._reference_image(str(job["background_uri"]), background_path)
+                frame_result = generate_scene_frame_variants(
+                    prompt=build_ai_standard_frame_prompt(job, scene, shot),
+                    aspect_ratio=aspect_ratio,
+                    seed=seed,
+                    standard_output=standard_frame_path,
+                    expanded_output=expanded_frame_path,
+                    source_image=background_path,
+                )
+                standard_record = save_intermediate_image(
+                    job_id, scene_id, shot_id, "standard-16x9", standard_frame_path
+                )
+                expanded_variant = "expanded-" + aspect_ratio
+                expanded_record = save_intermediate_image(
+                    job_id, scene_id, shot_id, expanded_variant, expanded_frame_path
+                )
+                project_database.update_shot(job_id, scene_id, shot_id, {
+                    "standard_frame_uri": standard_record["uri"],
+                    "expanded_frame_uri": expanded_record["uri"],
+                    "expanded_frame_aspect": aspect_ratio,
+                    "scene_frame_generation": {
+                        "source_aspect": "16:9",
+                        "expanded_aspect": aspect_ratio,
+                        "model": frame_result["model"],
+                        "method": frame_result["method"],
+                        "width": frame_result["expanded_width"],
+                        "height": frame_result["expanded_height"],
+                    },
+                })
+                # Wan TI2V image-to-video derives its output aspect from this
+                # expanded image while using --size as the supported area tier.
+                scene_image_path = expanded_frame_path
+                reference_uri = None
+
             dialogue_text = str(shot.get("dialogue_text") or shot.get("narration_text") or "").strip()
             dialogue_cue = shot.get("dialogue_audio_cue")
             if dialogue_text and not dialogue_cue:
@@ -410,7 +490,9 @@ class WanVideoWorker:
                 "--save_file", str(output_path),
                 "--prompt", prompt,
             ]
-            if reference_uri:
+            if scene_image_path is not None:
+                command.extend(["--image", str(scene_image_path)])
+            elif reference_uri:
                 image_path = temp_dir / "shot-reference.png"
                 self._reference_image(str(reference_uri), image_path)
                 command.extend(["--image", str(image_path)])
@@ -422,6 +504,8 @@ class WanVideoWorker:
                 "frame_count": frames,
             })
             LOG.info("Wan shot %s / %s: %ss at %s", job_id, shot_id, duration, size)
+            if self._finalize_cancelled_production_shot(job_id, scene_id, shot_id):
+                return
             with self._lock:
                 result = subprocess.run(
                     command,
@@ -436,6 +520,10 @@ class WanVideoWorker:
                 raise RuntimeError(f"Wan inference failed (exit {result.returncode}): {tail}")
             if not output_path.is_file() or output_path.stat().st_size < 1024:
                 raise RuntimeError("Wan completed without producing a valid scene clip.")
+            # The current Wan shot finishes before cancellation is committed.
+            # Do not upload a clip if the owner cancelled during inference.
+            if self._finalize_cancelled_production_shot(job_id, scene_id, shot_id):
+                return
             stored = save_intermediate_clip(job_id, scene_id, shot_id, output_path)
 
         complete_shot(

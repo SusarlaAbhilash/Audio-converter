@@ -21,17 +21,19 @@
       <div class="auth-brand-mark">SV</div>
       <p class="eyebrow">YOUR PRIVATE FILM WORKSPACE</p>
       <h1>Welcome to <em>StudioVoice.</em></h1>
-      <p class="sub">Sign in to access your projects, reference images, audio and videos from any device.</p>
-      <div id="authError" class="notice error-notice" hidden></div>
-      <button id="googleSignInBtn" class="google-button" type="button"><span>G</span> Continue with Google</button>
-      <div class="auth-divider"><span>or use email</span></div>
+      <p class="sub">Sign in to your private, single-owner cinema workspace.</p>
+      <div id="authError" class="notice error-notice" role="alert" aria-live="polite" hidden></div>
       <form id="emailAuthForm" class="auth-form">
-        <label>Email address<input id="authEmail" type="email" autocomplete="email" required placeholder="you@example.com" /></label>
-        <label>Password<input id="authPassword" type="password" minlength="6" autocomplete="current-password" required placeholder="At least 6 characters" /></label>
+        <label>Owner email<input id="authEmail" type="email" autocomplete="username" required placeholder="Your configured owner email" /></label>
+        <label>Password
+          <span class="password-field">
+            <input id="authPassword" type="password" autocomplete="current-password" required placeholder="Your private StudioVoice password" />
+            <button class="text-button password-toggle" id="togglePasswordVisibility" type="button" aria-controls="authPassword" aria-pressed="false">Show</button>
+          </span>
+        </label>
         <button class="primary" id="emailAuthBtn" type="submit">Sign in</button>
       </form>
-      <div class="auth-links"><button id="toggleRegisterBtn" class="text-button" type="button">Create an account</button><button id="forgotPasswordBtn" class="text-button" type="button">Forgot password?</button></div>
-      <p class="auth-footnote">Your project library is private to your sign-in. Signing in on another device opens the same server-stored files.</p>
+      <p class="auth-footnote">Private single-owner access. Account registration and public sign-in are disabled. Your projects and media remain stored in your Google Cloud project and are available on your other devices after sign-in.</p>
     </section>
   </main>
 
@@ -46,6 +48,18 @@
       <input id="newProjectName" type="text" maxlength="120" placeholder="New project name" aria-label="New project name" />
       <button id="newProjectBtn" class="secondary" type="button">＋ New project</button>
       <span id="projectSaveStatus" class="save-status">Cloud project not loaded</span><span id="projectStorageStatus" class="storage-status"></span>
+    </section>
+
+    <section class="renderer-toolbar" id="rendererToolbar" hidden>
+      <div class="renderer-info">
+        <span class="kicker">RENDERER SERVER</span>
+        <strong id="rendererStatusText">Checking server…</strong>
+        <small class="renderer-hint">On-demand e2-standard-4 (max 4 hrs/day). Stop after rendering.</small>
+      </div>
+      <div class="renderer-actions">
+        <button id="startRendererBtn" class="secondary" type="button">Start server</button>
+        <button id="stopRendererBtn" class="danger-button" type="button">Stop server</button>
+      </div>
     </section>
 
     <nav class="studio-nav" aria-label="Studio sections">
@@ -147,8 +161,8 @@
           </select>
           <label>Visual style
             <select id="productionVisualStyle">
+              <option value="3d" selected>3D animated characters (Blender 3D)</option>
               <option value="realistic">Realistic human characters</option>
-              <option value="3d">3D animated characters</option>
               <option value="2d">2D illustrated characters</option>
             </select>
           </label>
@@ -157,12 +171,6 @@
               <option value="5">5 seconds</option>
               <option value="8" selected>8 seconds</option>
               <option value="10">10 seconds</option>
-            </select>
-          </label>
-          <label>Movie format
-            <select id="productionOrientation">
-              <option value="landscape">Landscape · 16:9</option>
-              <option value="portrait">Portrait · 9:16</option>
             </select>
           </label>
           <label>Optional music / soundtrack
@@ -176,14 +184,93 @@
           </label>
           <label class="upload-scene-art">Upload scene artwork
             <input id="sceneImageUpload" type="file" accept="image/jpeg,image/png,image/webp" />
+            <small class="helper">The original upload is retained unchanged. For AI Cinema large-format scenes, StudioVoice derives a protected 16:9 source frame, then generates additional scene area above/below or at the sides.</small>
           </label>
         </div>
+        <section class="spatial-audio-panel cinema-export-panel" aria-labelledby="cinemaExportHeading">
+          <div class="spatial-audio-heading">
+            <div><span class="kicker">CINEMA MASTERING</span><h3 id="cinemaExportHeading">Resolution, frame rate, screen and sound</h3></div>
+            <span class="count">Saved with this production</span>
+          </div>
+          <p class="helper">Choose one final master profile. StudioVoice renders only the selected output. The economical default remains 720p at 24 FPS. 4K and 60 FPS exports are CPU-intensive; render time is subject to the on-demand renderer limit.</p>
+          <div class="cinema-export-grid">
+            <label>Resolution
+              <select id="productionResolution">
+                <option value="720p" selected>720p HD · 1280 × 720 tier</option>
+                <option value="1080p">1080p Full HD · 1920 × 1080 tier</option>
+                <option value="2k_dci">2K DCI · 2048 px width · exact 2048 × 1080 at 1.90:1</option>
+                <option value="qhd">QHD · 2560 × 1440 tier</option>
+                <option value="4k_uhd">4K UHD · 3840 × 2160 tier</option>
+                <option value="4k_dci">4K DCI · 4096 px width · exact 4096 × 2160 at 1.90:1</option>
+              </select>
+            </label>
+            <label>Frame rate
+              <select id="productionFrameRate">
+                <option value="24" selected>24 FPS · Native cinematic</option>
+                <option value="60">60 FPS · Interpolated from 24 FPS</option>
+              </select>
+            </label>
+            <label>Screen format
+              <select id="productionAspectRatio">
+                <option value="16:9" selected>16:9 · Standard widescreen</option>
+                <option value="1.90">1.90:1 · Digital IMAX-style</option>
+                <option value="1.43">1.43:1 · Large-format IMAX-style</option>
+                <option value="2.39">2.39:1 · CinemaScope widescreen</option>
+              </select>
+            </label>
+            <label>Aspect handling
+              <select id="productionFitMode">
+                <option value="fit" selected>Fit · Preserve full image with bars</option>
+                <option value="fill">Fill / centre crop</option>
+              </select>
+            </label>
+            <label>Video codec
+              <select id="productionVideoCodec">
+                <option value="h264" selected>H.264 / AVC · Compatible MP4</option>
+                <option value="hevc">H.265 / HEVC · Smaller high-resolution file</option>
+              </select>
+            </label>
+            <label>Audio master
+              <select id="productionAudioProfile">
+                <option value="dual_ac3">Dual AC-3 · 5.1 + Stereo tracks</option>
+                <option value="stereo_aac" selected>AAC Stereo 2.0 · 320 kbps · economical default</option>
+                <option value="surround_ac3">AC-3 Surround 5.1 · 640 kbps (VLC / desktop / TV; use AAC or Dual for browser)</option>
+                <option value="wav_master">Stereo MP4 + separate 24-bit 5.1 WAV master</option>
+              </select>
+            </label>
+          </div>
+          <div class="cinema-export-preview">
+            <div class="cinema-export-preview-frame" id="cinemaExportPreviewFrame"><span>Final cinema frame</span></div>
+            <div class="cinema-export-preview-copy">
+              <strong id="cinemaExportDimensions">1280 × 720</strong>
+              <span id="cinemaExportSummary">720p HD · 24 FPS · 16:9 · H.264 · AAC Stereo 2.0</span>
+              <small id="cinemaExportNote">Fit preserves the full picture; Fill crops the edges to fill the selected screen.</small>
+            </div>
+          </div>
+          <details class="cinema-format-guide">
+            <summary>Learn about cinema formats, frame rates and sound</summary>
+            <div class="cinema-guide-content">
+              <h4>Resolution and raster</h4>
+              <p>720p, 1080p and QHD are common HD display tiers. DCI 2K and DCI 4K are cinema raster families. UHD 4K is 3840 × 2160; DCI 4K scope is 4096 × 2160. If you choose a different screen ratio, StudioVoice calculates a custom canvas at the selected vertical tier and labels it as a custom raster.</p>
+              <h4>Screen format</h4>
+              <p>1.43:1 is a tall large-format composition, 1.90:1 is a digital large-format composition, and 2.39:1 is CinemaScope widescreen. For AI Cinema, StudioVoice derives a protected 16:9 source frame, outpaints additional scene area above/below for 1.43 or at the sides for 1.90/2.39, animates the expanded frame, and saves a matching 16:9 companion movie. Conventional 3D renders the same scene with a camera gate adjusted to reveal extra vertical or horizontal coverage. Conventional 2D/2.5D image plates remain 16:9 because they cannot truthfully invent missing scene area. These are framing formats, not IMAX certification.</p>
+              <h4>Frame rate</h4>
+              <p>24 FPS is the default cinematic cadence. 60 FPS is a smoother high-frame-rate delivery. Existing generated shots are 24 FPS, so StudioVoice uses motion-compensated interpolation to estimate intermediate frames. This can create motion artifacts and is not the same as native 60 FPS capture.</p>
+              <h4>Sound</h4>
+              <p>AC-3 5.1 has front left/right, centre, LFE and surround left/right channels. Stereo AAC has two channels. Dual AC-3 keeps both selectable tracks. The WAV option saves a separate 24-bit PCM, 48 kHz, six-channel WAV master and a stereo AAC MP4. A 5.1 mix is not Dolby Atmos or a certification claim.</p>
+              <h4>Encoding and source detail</h4>
+              <p>H.264 is broadly compatible; H.265 can reduce file size but is slower to encode and less widely supported. Upscaling a lower-resolution shot changes the output raster but does not recreate original detail. 4K output does not mean every source shot was natively generated in 4K.</p>
+            </div>
+          </details>
+        </section>
         <section class="subtitle-language-panel" aria-labelledby="subtitleLanguagesHeading">
           <div class="spatial-audio-heading">
-            <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Choose subtitle languages</h3></div>
-            <span class="count">Embedded MP4 tracks</span>
+            <div><span class="kicker">MULTILINGUAL SUBTITLES</span><h3 id="subtitleLanguagesHeading">Optional subtitle tracks</h3></div>
+            <span class="count">Optional</span>
           </div>
-          <p class="helper">English and Telugu are selected by default. You can add any of India's 22 scheduled languages. Each selected language is embedded as a separate switchable subtitle track in the final movie. Additional languages use translation credits.</p>
+          <label class="subtitle-toggle"><input type="checkbox" id="productionIncludeSubtitles"> <span>Include subtitles in final video (optional)</span></label>
+          <div id="subtitleOptionsContainer" hidden>
+          <p class="helper">Select any of India's 22 scheduled languages. Each selected language is embedded as a separate switchable subtitle track in the final movie. Additional languages use translation credits.</p>
           <div class="subtitle-language-actions">
             <button id="selectAllSubtitleLanguages" class="ghost" type="button">Select all languages</button>
             <button id="defaultSubtitleLanguages" class="ghost" type="button">English + Telugu only</button>
@@ -228,6 +315,7 @@
               </div>
             </form>
             <div id="subtitleTranslationKeyStatus" class="render-status" role="status" aria-live="polite">Checking saved key…</div>
+          </div>
           </div>
         </section>
         <section id="conventional3DPanel" class="spatial-audio-panel" hidden aria-labelledby="conventional3DHeading">
