@@ -574,7 +574,9 @@ def animate_procedural_rig(arm, mouth, animation, duration_frames, dialogue_text
 def classify_action(shot):
     text = " ".join([
         shot.get("visual_direction", ""), shot.get("prompt", ""),
-        shot.get("dialogue_text", ""), shot.get("delivery", ""), shot.get("cue", "")
+        shot.get("dialogue_text", ""), shot.get("delivery", ""), shot.get("cue", ""),
+        (shot.get("director") or {}).get("action", ""), (shot.get("director") or {}).get("emotion", ""),
+        (shot.get("director") or {}).get("blocking", "")
     ]).lower()
     if any(word in text for word in ("run", "running", "sprint", "chase")):
         return "run"
@@ -801,6 +803,46 @@ def make_actor(config, index, position, animation, frames, shot):
     return {"root": rig, "armatures": [rig], "actions": []}
 
 
+def add_director_props(shot):
+    """Build a small allow-listed set of readable practical props from AI direction."""
+    director = shot.get("director") or {}
+    props = [str(item).lower() for item in (director.get("props") or []) if isinstance(item, str)]
+    visual_text = " ".join(props + [str(director.get("visual_direction") or "")]).lower()
+    wood = material("Director prop wood", (0.19, 0.085, 0.035), 0.82)
+    dark = material("Director prop dark finish", (0.025, 0.032, 0.042), 0.5)
+    paper = material("Photograph paper", (0.62, 0.55, 0.43), 0.92)
+    brass = material("Old brass", (0.42, 0.25, 0.07), 0.32, 0.72)
+
+    if any(word in visual_text for word in ("door", "wooden door", "entry door")):
+        add_cube("Director prop wooden door", (5.8, 6.72, 1.35), (1.85, 0.16, 2.65), wood, 0.06)
+        for z in (0.55, 1.25, 2.0):
+            add_cube("Door inset panel", (5.8, 6.62, z), (1.45, 0.035, 0.48), brass, 0.025)
+        add_sphere("Door handle", (5.15, 6.53, 1.28), (0.08, 0.07, 0.08), brass, 16, 10)
+
+    if any(word in visual_text for word in ("photograph", "photo frame", "framed photo", "portrait", "picture frame")):
+        add_cube("Wall photograph frame", (3.8, 6.72, 2.45), (1.15, 0.10, 1.48), wood, 0.035)
+        add_cube("Wall photograph image placeholder", (3.8, 6.655, 2.45), (0.94, 0.025, 1.25), paper)
+        add_cube("Photograph inner shadow", (3.8, 6.635, 2.45), (0.82, 0.012, 1.12), dark)
+
+    if any(word in visual_text for word in ("lantern", "hurricane lamp")):
+        add_cylinder("Old brass lantern base", (2.6, 1.0, 0.65), 0.20, 0.16, brass, 16)
+        add_cylinder("Lantern glass", (2.6, 1.0, 1.02), 0.14, 0.55, paper, 16)
+        bpy.ops.object.light_add(type="POINT", location=(2.6, 0.8, 1.35))
+        bpy.context.object.data.energy = 85
+        bpy.context.object.data.color = (1.0, 0.48, 0.16)
+
+    if any(word in visual_text for word in ("candle", "diya", "oil lamp")):
+        add_cylinder("Practical candle", (-2.2, 0.8, 0.25), 0.08, 0.5, paper, 16)
+        bpy.ops.object.light_add(type="POINT", location=(-2.2, 0.8, 0.62))
+        bpy.context.object.data.energy = 35
+        bpy.context.object.data.color = (1.0, 0.34, 0.08)
+
+    if any(word in visual_text for word in ("book", "diary")):
+        add_cube("Director prop book", (-1.6, 1.4, 0.92), (0.42, 0.30, 0.07), dark, 0.025)
+    if any(word in visual_text for word in ("mobile phone", "smartphone", "phone")):
+        add_cube("Director prop mobile phone", (1.3, 0.95, 0.96), (0.12, 0.06, 0.24), dark, 0.015)
+
+
 def add_image_backdrop(image_path):
     """Place a user-owned still as a distant environment/backdrop plate."""
     if not image_path or not Path(image_path).is_file():
@@ -835,21 +877,78 @@ def add_image_backdrop(image_path):
 
 def add_camera_and_lighting(shot, width, height, frame_count, aspect_ratio="16:9"):
     shot_type = shot.get("shot_type", "action_coverage")
-    if shot_type == "establishing":
+    director = shot.get("director") or {}
+    camera_plan = director.get("camera") or {}
+    lighting_plan = director.get("lighting") or {}
+    shot_size = camera_plan.get("shot_size") or director.get("shot_size") or (
+        "wide" if shot_type == "establishing" else "close_up" if shot_type == "dialogue_closeup" else "medium"
+    )
+
+    if shot_size in {"close_up", "extreme_close", "medium_close", "insert"}:
+        target = Vector((0, 0.0, 1.74 if shot_size != "insert" else 1.05))
+        start = Vector((0.45, -4.7, 2.18 if shot_size != "insert" else 1.45))
+        end = Vector((0.08, -3.8, 2.0 if shot_size != "insert" else 1.40))
+        default_lens = 85 if shot_size == "extreme_close" else 72 if shot_size in {"close_up", "insert"} else 58
+    elif shot_size in {"extreme_wide", "wide"}:
         target = Vector((0, 1.8, 1.15))
         start = Vector((0, -12.5, 5.2))
         end = Vector((0.4, -10.5, 4.6))
-        focal = 32
-    elif shot_type == "dialogue_closeup":
-        target = Vector((0, 0.0, 1.74))
-        start = Vector((0.45, -4.7, 2.18))
-        end = Vector((0.08, -3.8, 2.0))
-        focal = 72
+        default_lens = 24 if shot_size == "extreme_wide" else 32
+    elif shot_size == "over_shoulder":
+        target = Vector((0, 0.4, 1.68))
+        start = Vector((1.45, -4.8, 2.05))
+        end = Vector((1.25, -4.2, 1.98))
+        default_lens = 50
+    elif shot_size == "two_shot":
+        target = Vector((0, 0.9, 1.35))
+        start = Vector((0.2, -7.2, 3.0))
+        end = Vector((0.1, -6.5, 2.7))
+        default_lens = 40
     else:
         target = Vector((0, 0.7, 1.0))
         start = Vector((3.8, -7.5, 3.2))
         end = Vector((2.4, -6.3, 2.7))
-        focal = 42
+        default_lens = 42
+
+    angle = camera_plan.get("angle", "eye_level")
+    if angle == "low_angle":
+        start.z = max(0.7, start.z - 1.0)
+        end.z = max(0.7, end.z - 0.8)
+    elif angle == "high_angle":
+        start.z += 2.0
+        end.z += 1.5
+    elif angle == "overhead":
+        start = Vector((0.0, -2.0, 10.0))
+        end = Vector((0.0, -1.8, 9.8))
+    elif angle == "pov":
+        start = Vector((0.0, -1.0, 1.65))
+        end = Vector((0.0, -0.9, 1.65))
+    elif angle == "dutch":
+        pass
+
+    movement = camera_plan.get("movement", "dolly_in")
+    if movement == "static":
+        end = start.copy()
+    elif movement == "dolly_out":
+        start, end = end.copy(), start.copy()
+    elif movement == "pan_left":
+        end.x = start.x - 1.6
+    elif movement == "pan_right":
+        end.x = start.x + 1.6
+    elif movement == "tilt_up":
+        end.z = start.z + 0.8
+    elif movement == "tilt_down":
+        end.z = max(0.6, start.z - 0.8)
+    elif movement == "orbit":
+        end.x = start.x + 1.2
+    elif movement == "handheld":
+        end.x = start.x + 0.16
+        end.z = start.z + 0.10
+
+    try:
+        focal = max(18.0, min(135.0, float(camera_plan.get("lens_mm", default_lens))))
+    except (TypeError, ValueError):
+        focal = default_lens
 
     bpy.ops.object.empty_add(type="PLAIN_AXES", location=target)
     focus = bpy.context.object
@@ -858,38 +957,55 @@ def add_camera_and_lighting(shot, width, height, frame_count, aspect_ratio="16:9
     camera = bpy.context.object
     camera.name = "Cinematic camera"
     camera.data.lens = focal
-    # Large-format 1.43 preserves the horizontal view and reveals more above/below.
-    # Digital 1.90 preserves the vertical view and reveals additional side coverage.
     if aspect_ratio == "1.43":
         camera.data.sensor_fit = "HORIZONTAL"
     elif aspect_ratio in {"1.90", "2.39"}:
         camera.data.sensor_fit = "VERTICAL"
     else:
         camera.data.sensor_fit = "AUTO"
-    camera.data.dof.use_dof = shot_type == "dialogue_closeup"
+    camera.data.dof.use_dof = shot_size in {"close_up", "extreme_close", "medium_close", "insert"}
     camera.data.dof.focus_object = focus
-    camera.data.dof.aperture_fstop = 3.2
+    camera.data.dof.aperture_fstop = 2.8 if camera.data.dof.use_dof else 5.6
     camera.rotation_euler = (focus.location - camera.location).to_track_quat("-Z", "Y").to_euler()
-    camera.location = start
+    if angle == "dutch":
+        camera.rotation_euler[2] += math.radians(8)
     camera.keyframe_insert(data_path="location", frame=1)
     camera.location = end
     camera.rotation_euler = (focus.location - camera.location).to_track_quat("-Z", "Y").to_euler()
+    if angle == "dutch":
+        camera.rotation_euler[2] += math.radians(8)
     camera.keyframe_insert(data_path="location", frame=frame_count)
     camera.keyframe_insert(data_path="rotation_euler", frame=frame_count)
     bpy.context.scene.camera = camera
+
+    mood = lighting_plan.get("mood", "natural")
+    temperature = lighting_plan.get("color_temperature", "neutral")
+    if mood in {"moonlight", "storm"} or temperature == "cool":
+        key_color, fill_color, rim_color = (0.68, 0.78, 1.0), (0.42, 0.60, 1.0), (0.72, 0.82, 1.0)
+    elif mood in {"warm_interior", "golden_hour", "candlelight"} or temperature == "warm":
+        key_color, fill_color, rim_color = (1.0, 0.68, 0.42), (1.0, 0.82, 0.65), (1.0, 0.48, 0.22)
+    elif mood == "noir" or mood == "low_key":
+        key_color, fill_color, rim_color = (0.72, 0.78, 0.90), (0.30, 0.38, 0.52), (0.88, 0.90, 1.0)
+    else:
+        key_color, fill_color, rim_color = (1.0, 0.80, 0.65), (0.58, 0.72, 1.0), (1.0, 0.55, 0.32)
+
+    power_scale = 0.62 if mood in {"noir", "low_key"} else 1.2 if mood == "high_key" else 1.0
+    if mood == "candlelight":
+        power_scale = 0.72
 
     def area(name, location, energy, size, color, target_point):
         bpy.ops.object.light_add(type="AREA", location=location)
         light = bpy.context.object
         light.name = name
-        light.data.energy = energy
+        light.data.energy = energy * power_scale
         light.data.shape = "DISK"
         light.data.size = size
         light.data.color = color
         light.rotation_euler = (Vector(target_point) - light.location).to_track_quat("-Z", "Y").to_euler()
-    area("Soft key light", ( -4.0, -4.5, 7.5), 1500, 5.5, (1.0, 0.80, 0.65), (0, 0, 1.1))
-    area("Cool fill light", (4.2, -2.5, 4.5), 850, 4.0, (0.58, 0.72, 1.0), (0, 0, 1.2))
-    area("Back rim light", (0.0, 5.0, 6.0), 1900, 3.5, (1.0, 0.55, 0.32), (0, 0, 1.3))
+
+    area("Soft key light", (-4.0, -4.5, 7.5), 1500, 5.5, key_color, (0, 0, 1.1))
+    area("Cool fill light", (4.2, -2.5, 4.5), 850, 4.0, fill_color, (0, 0, 1.2))
+    area("Back rim light", (0.0, 5.0, 6.0), 1900, 3.5, rim_color, (0, 0, 1.3))
     return camera
 
 
@@ -921,8 +1037,9 @@ def main():
     seed = seed_for(scene_data.get("scene_id") or heading)
     random.seed(seed)
 
-    shot_text = " ".join([shot.get("visual_direction", ""), shot.get("prompt", ""), shot.get("dialogue_text", "")])
+    shot_text = " ".join([shot.get("visual_direction", ""), shot.get("prompt", ""), shot.get("dialogue_text", ""), str((shot.get("director") or {}).get("environment_detail", ""))])
     add_environment(heading, seed, shot_text, frames)
+    add_director_props(shot)
     add_vehicle_prop(shot_text, frames, random.Random(seed), heading)
     add_weather_effects(shot_text, frames, seed)
     add_image_backdrop(config.get("background_image"))
@@ -951,8 +1068,16 @@ def main():
 
     world = bpy.data.worlds.new("StudioVoice cinematic world")
     world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs[0].default_value = (0.028, 0.038, 0.055, 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = 0.32
+    mood = str(((shot.get("director") or {}).get("lighting") or {}).get("mood") or "natural")
+    if mood in {"moonlight", "storm", "noir"}:
+        world.node_tree.nodes["Background"].inputs[0].default_value = (0.012, 0.025, 0.065, 1)
+        world.node_tree.nodes["Background"].inputs[1].default_value = 0.16
+    elif mood in {"warm_interior", "golden_hour", "candlelight"}:
+        world.node_tree.nodes["Background"].inputs[0].default_value = (0.09, 0.045, 0.018, 1)
+        world.node_tree.nodes["Background"].inputs[1].default_value = 0.24
+    else:
+        world.node_tree.nodes["Background"].inputs[0].default_value = (0.028, 0.038, 0.055, 1)
+        world.node_tree.nodes["Background"].inputs[1].default_value = 0.32
     bpy.context.scene.world = world
     add_camera_and_lighting(shot, width, height, frames, aspect_ratio=aspect_text)
 

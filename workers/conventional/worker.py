@@ -21,6 +21,7 @@ from backend.app.production_service import advance_production, complete_shot, fa
 from backend.app.speech.maya_http import LocalTTSHTTP
 from workers.conventional.renderer import render_conventional_shot
 from workers.conventional.blender_engine import render_conventional_3d_shot
+from backend.app.cinema_director import CinemaDirectorError, compile_shot_instruction, generate_shot_direction
 from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_audio, save_intermediate_clip
 
 _DEFAULT_DIALOGUE_VOICES = ("Satvik", "Charvi", "Anirban", "Ahana", "Nakul", "Vaidehi")
@@ -173,8 +174,9 @@ class ConventionalCinemaWorker:
             return
         scenes = project_database.list_scenes(job_id)
         scene = next((item for item in scenes if item["scene_id"] == scene_id), None)
-        shots = project_database.list_shots(job_id, scene_id)
-        shot = next((item for item in shots if item["shot_id"] == shot_id), None)
+        shots = sorted(project_database.list_shots(job_id, scene_id), key=lambda item: int(item.get("shot_index", 0)))
+        shot_position = next((index for index, item in enumerate(shots) if item["shot_id"] == shot_id), -1)
+        shot = shots[shot_position] if shot_position >= 0 else None
         if not scene or not shot:
             raise ValueError("Storyboard scene or shot was not found.")
         if shot.get("status") == "completed":
@@ -204,6 +206,36 @@ class ConventionalCinemaWorker:
                 "status": "processing",
                 "current_stage": "rendering",
                 "stage_detail": "Blender 3D CPU renderer started." if job.get("visual_style") == "3d" else "Conventional Cinema CPU renderer started.",
+            })
+
+        if job.get("director_mode") == "ai" and not isinstance(shot.get("director"), dict):
+            project_database.update_job(job_id, {
+                "current_stage": "directing",
+                "stage_detail": "AI Director is planning the current shot with screenplay and continuity context.",
+            })
+            director_key = project_database.get_cinema_director_api_key(job["owner_uid"])
+            if not director_key:
+                raise CinemaDirectorError("Gemini AI Director key is missing from private account settings.")
+            previous_shot = shots[shot_position - 1] if shot_position > 0 else None
+            next_shot = shots[shot_position + 1] if shot_position + 1 < len(shots) else None
+            direction = generate_shot_direction(
+                director_key,
+                scene=scene,
+                shot=shot,
+                character_profiles=list(job.get("character_profiles") or []),
+                previous_shot=previous_shot,
+                next_shot=next_shot,
+            )
+            shot = compile_shot_instruction(scene, shot, direction)
+            project_database.update_shot(job_id, scene_id, shot_id, {
+                "director": direction,
+                "visual_direction": shot["visual_direction"],
+                "prompt": shot["prompt"],
+                "director_generated_at": datetime.now(timezone.utc).isoformat(),
+            })
+            project_database.update_job(job_id, {
+                "current_stage": "rendering",
+                "stage_detail": "AI Director plan saved. Blender is constructing and rendering this shot.",
             })
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
