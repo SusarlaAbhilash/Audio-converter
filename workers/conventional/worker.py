@@ -21,7 +21,7 @@ from backend.app.production_service import advance_production, complete_shot, fa
 from backend.app.speech.maya_http import LocalTTSHTTP
 from workers.conventional.renderer import render_conventional_shot
 from workers.conventional.blender_engine import render_conventional_3d_shot
-from backend.app.cinema_director import CinemaDirectorError, compile_shot_instruction, generate_shot_direction
+from backend.app.cinema_director import CinemaDirectorError, compile_shot_instruction, generate_scene_shot_directions
 from workers.production_runtime import assemble_production, download_gcs_uri, save_intermediate_audio, save_intermediate_clip
 
 _DEFAULT_DIALOGUE_VOICES = ("Satvik", "Charvi", "Anirban", "Ahana", "Nakul", "Vaidehi")
@@ -208,35 +208,39 @@ class ConventionalCinemaWorker:
                 "stage_detail": "Blender 3D CPU renderer started." if job.get("visual_style") == "3d" else "Conventional Cinema CPU renderer started.",
             })
 
-        if job.get("director_mode") == "ai" and not isinstance(shot.get("director"), dict):
-            project_database.update_job(job_id, {
-                "current_stage": "directing",
-                "stage_detail": "AI Director is planning the current shot with screenplay and continuity context.",
-            })
-            director_key = project_database.get_cinema_director_api_key(job["owner_uid"])
-            if not director_key:
-                raise CinemaDirectorError("Gemini AI Director key is missing from private account settings.")
-            previous_shot = shots[shot_position - 1] if shot_position > 0 else None
-            next_shot = shots[shot_position + 1] if shot_position + 1 < len(shots) else None
-            direction = generate_shot_direction(
-                director_key,
-                scene=scene,
-                shot=shot,
-                character_profiles=list(job.get("character_profiles") or []),
-                previous_shot=previous_shot,
-                next_shot=next_shot,
-            )
-            shot = compile_shot_instruction(scene, shot, direction)
-            project_database.update_shot(job_id, scene_id, shot_id, {
-                "director": direction,
-                "visual_direction": shot["visual_direction"],
-                "prompt": shot["prompt"],
-                "director_generated_at": datetime.now(timezone.utc).isoformat(),
-            })
-            project_database.update_job(job_id, {
-                "current_stage": "rendering",
-                "stage_detail": "AI Director plan saved. Blender is constructing and rendering this shot.",
-            })
+        if job.get("director_mode") == "ai":
+            unplanned_shots = [item for item in shots if not isinstance(item.get("director"), dict)]
+            if unplanned_shots:
+                project_database.update_job(job_id, {
+                    "current_stage": "directing",
+                    "stage_detail": "AI Director is planning this scene in bounded batches and saving each shot plan.",
+                })
+                director_key = project_database.get_cinema_director_api_key(job["owner_uid"])
+                if not director_key:
+                    raise CinemaDirectorError("Gemini AI Director key is missing from private account settings.")
+                directions = generate_scene_shot_directions(
+                    director_key,
+                    scene=scene,
+                    shots=unplanned_shots,
+                    character_profiles=list(job.get("character_profiles") or []),
+                )
+                for unplanned in unplanned_shots:
+                    planned = compile_shot_instruction(scene, unplanned, directions[unplanned["shot_id"]])
+                    project_database.update_shot(job_id, scene_id, unplanned["shot_id"], {
+                        "director": directions[unplanned["shot_id"]],
+                        "visual_direction": planned["visual_direction"],
+                        "prompt": planned["prompt"],
+                        "director_generated_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    if unplanned["shot_id"] == shot_id:
+                        shot = planned
+                project_database.update_job(job_id, {
+                    "current_stage": "rendering",
+                    "stage_detail": "AI Director scene plan saved. Blender is constructing and rendering this shot.",
+                })
+            elif isinstance(shot.get("director"), dict):
+                # Rebuild the renderer contract from the durable AI direction after a worker retry.
+                shot = compile_shot_instruction(scene, shot, shot["director"])
 
         with tempfile.TemporaryDirectory(prefix=f"studiovoice-conv-{job_id[:8]}-") as temp:
             reference_path = None
