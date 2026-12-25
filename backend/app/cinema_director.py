@@ -21,7 +21,7 @@ def director_model() -> str:
     return model
 
 def _text(value: Any, limit: int, fallback: str = "") -> str:
-    value = str(value or "").replace("\\x00", "").strip()
+    value = str(value or "").replace("\x00", "").strip()
     return value[:limit] if value else fallback
 
 def _choice(value: Any, allowed: set[str], fallback: str) -> str:
@@ -154,6 +154,126 @@ def generate_shot_direction(api_key: str, *, scene: dict[str, Any], shot: dict[s
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise CinemaDirectorError("AI Director returned malformed JSON. No unvalidated code was executed.") from exc
     return normalize_direction(decoded)
+
+def generate_scene_shot_directions(
+    api_key: str,
+    *,
+    scene: dict[str, Any],
+    shots: list[dict[str, Any]],
+    character_profiles: list[dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Plan a scene in small batches so a ten-minute sequence does not need one model call per shot."""
+    key = str(api_key or "").strip()
+    if len(key) < 8 or len(key) > 512:
+        raise CinemaDirectorError("A valid Gemini API key is required for AI Director mode.")
+    ordered = sorted(
+        [item for item in shots if isinstance(item, dict)],
+        key=lambda item: int(item.get("shot_index") or 0),
+    )
+    result: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(ordered), 8):
+        batch = ordered[offset:offset + 8]
+        shot_inputs = []
+        for index, item in enumerate(batch):
+            shot_inputs.append({
+                "shot_id": _text(item.get("shot_id"), 100),
+                "shot_index": int(item.get("shot_index") or 1),
+                "shot_type": _text(item.get("shot_type"), 60),
+                "visual_direction": _text(item.get("visual_direction"), 1200),
+                "dialogue": _text(item.get("dialogue_text") or item.get("narration_text"), 1200),
+                "speaker": _text(item.get("speaker"), 80),
+                "delivery": _text(item.get("delivery"), 120),
+                "cue": _text(item.get("cue"), 80),
+                "previous_beat": _text(ordered[offset + index - 1].get("visual_direction"), 300) if offset + index > 0 else "",
+                "next_beat": _text(ordered[offset + index + 1].get("visual_direction"), 300) if offset + index + 1 < len(ordered) else "",
+            })
+        payload = {
+            "scene_heading": _text(scene.get("heading"), 500, "UNTITLED SCENE"),
+            "scene_context": _text(scene.get("scene_text"), 5000),
+            "characters": [
+                {"name": _text(item.get("name"), 80), "description": _text(item.get("description"), 500)}
+                for item in (character_profiles or [])[:12] if isinstance(item, dict)
+            ],
+            "shots": shot_inputs,
+        }
+        prompt = (
+            "You are a film director and cinematographer planning one coherent live-action-style 3D scene. "
+            "Return one direction for EVERY supplied shot and preserve every shot_id exactly once. "
+            "Keep character identity, geography, costume and screen direction consistent across the list. "
+            "Respect the screenplay; do not add conflicting events or change dialogue. Give shots varied "
+            "but motivated coverage, appropriate camera size/angle/movement/lens, lighting mood, action, "
+            "emotion, blocking, environment details, practical props and continuity notes. "
+            "Return ONLY a JSON object shaped as {shots:[{shot_id,shot_size,action,emotion,blocking,"
+            "visual_direction,environment_detail,camera:{shot_size,angle,movement,lens_mm},"
+            "lighting:{mood,key_direction,color_temperature,lighting_notes},props,ambience,continuity_notes}]}. "
+            "Allowed shot sizes: extreme_wide, wide, medium, medium_close, close_up, extreme_close, "
+            "over_shoulder, insert, two_shot. Allowed angles: eye_level, low_angle, high_angle, overhead, dutch, pov. "
+            "Allowed movements: static, dolly_in, dolly_out, pan_left, pan_right, tilt_up, tilt_down, tracking, orbit, handheld. "
+            "Allowed lighting moods: natural, warm_interior, moonlight, noir, golden_hour, storm, candlelight, high_key, low_key. "
+            "All output fields are descriptive instructions, never code. Input:\n"
+            + json.dumps(payload, ensure_ascii=False)
+        )
+        model = director_model()
+        endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.35,
+                "maxOutputTokens": 6000,
+                "responseMimeType": "application/json",
+            },
+        }
+        try:
+            response = httpx.post(
+                endpoint,
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json=body,
+                timeout=httpx.Timeout(85.0, connect=10.0),
+            )
+        except httpx.TimeoutException as exc:
+            raise CinemaDirectorError("AI Director timed out while planning a scene batch.") from exc
+        except httpx.HTTPError as exc:
+            raise CinemaDirectorError("AI Director could not reach the Gemini service.") from exc
+        if response.status_code >= 400:
+            if response.status_code == 429:
+                detail = "Gemini rate limit or quota reached while planning the scene."
+            elif response.status_code in {401, 403}:
+                detail = "Gemini rejected the saved API key or its permissions."
+            elif response.status_code == 404:
+                detail = "Configured Gemini model is unavailable. Check STUDIOVOICE_DIRECTOR_MODEL."
+            else:
+                detail = "Gemini returned HTTP " + str(response.status_code) + " while planning the scene."
+            raise CinemaDirectorError(detail)
+        try:
+            response_data = response.json()
+            candidates = response_data.get("candidates") or []
+            parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+            model_text = "\n".join(
+                str(part.get("text") or "") for part in parts if isinstance(part, dict)
+            ).strip()
+            decoded = json.loads(model_text) if model_text else {}
+            returned = decoded.get("shots") if isinstance(decoded, dict) else None
+            if not isinstance(returned, list):
+                raise ValueError("missing shots array")
+            expected_ids = {str(item.get("shot_id")) for item in batch}
+            batch_result: dict[str, dict[str, Any]] = {}
+            for item in returned:
+                if not isinstance(item, dict):
+                    continue
+                shot_id = str(item.get("shot_id") or "")
+                if shot_id not in expected_ids or shot_id in batch_result:
+                    continue
+                batch_result[shot_id] = normalize_direction(item)
+            if set(batch_result) != expected_ids:
+                missing = sorted(expected_ids - set(batch_result))
+                raise ValueError("missing shot directions: " + ", ".join(missing))
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise CinemaDirectorError(
+                "AI Director returned an incomplete or malformed scene plan. No shots in this batch were changed."
+            ) from exc
+        result.update(batch_result)
+    return result
+
 
 def compile_shot_instruction(scene: dict[str, Any], shot: dict[str, Any],
                              direction: dict[str, Any]) -> dict[str, Any]:
