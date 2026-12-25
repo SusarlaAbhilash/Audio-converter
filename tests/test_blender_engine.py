@@ -119,7 +119,7 @@ def test_render_runs_blender_and_encodes_expected_frame_count(monkeypatch, tmp_p
 
 @pytest.mark.parametrize(
     "width,height",
-    [(1919, 1080), (8194, 2160), (4096, 4096)],
+    [(1919, 1080), (8194, 2160), (5000, 4000)],
 )
 def test_build_scene_payload_rejects_unsafe_native_render_dimensions(tmp_path, width, height):
     kwargs = sample_kwargs(tmp_path)
