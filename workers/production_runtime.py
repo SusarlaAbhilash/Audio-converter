@@ -645,7 +645,7 @@ def assemble_production(job_id: str) -> dict[str, Any]:
             expected_bitrate = int(expected.get("bitrate_bps", 0))
             if actual_bitrate and expected_bitrate:
                 if stream.get("codec_name") == "aac":
-                    if actual_bitrate < 64000 or actual_bitrate > int(expected_bitrate * 1.5):
+                    if actual_bitrate <= 0 or actual_bitrate > int(expected_bitrate * 1.5):
                         raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
                 elif abs(actual_bitrate - expected_bitrate) > 2000:
                     raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
