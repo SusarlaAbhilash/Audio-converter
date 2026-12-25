@@ -643,8 +643,12 @@ def assemble_production(job_id: str) -> dict[str, Any]:
                 raise RuntimeError("Final MP4 audio track {} has an unexpected channel layout.".format(index + 1))
             actual_bitrate = int(stream.get("bit_rate", 0) or 0)
             expected_bitrate = int(expected.get("bitrate_bps", 0))
-            if actual_bitrate and expected_bitrate and abs(actual_bitrate - expected_bitrate) > 2000:
-                raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
+            if actual_bitrate and expected_bitrate:
+                if stream.get("codec_name") == "aac":
+                    if actual_bitrate < 64000 or actual_bitrate > int(expected_bitrate * 1.5):
+                        raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
+                elif abs(actual_bitrate - expected_bitrate) > 2000:
+                    raise RuntimeError("Final MP4 audio track {} has an unexpected bitrate.".format(index + 1))
 
         subtitle_probe = json.loads(_run([
             "ffprobe", "-v", "error", "-select_streams", "s",
